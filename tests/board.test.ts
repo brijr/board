@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../src/server";
 import type { BoardState } from "../src/shared/types";
+import { readNode } from "../src/server/node-payload";
 import { getT3DbPath, T3LocalReader } from "../src/t3/reader";
 
 describe("board server, REST API, and Streamable HTTP MCP", () => {
@@ -519,6 +520,9 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
     try {
       const snap = await reader.readSnapshot();
       expect(snap!.threads.map((t) => t.id).sort()).toEqual(["kept-active", "open", "settled-asking", "settled-running"]);
+      // The board takes all of it from another machine too
+      const sent = JSON.parse(JSON.stringify(snap));
+      expect(readNode(sent)).toEqual(sent);
     } finally {
       reader.close();
       rmSync(t3Home, { recursive: true });

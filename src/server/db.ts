@@ -400,6 +400,7 @@ export class BoardDb {
     }
     this.db.exec(`
       CREATE INDEX IF NOT EXISTS idx_posts_scope ON posts(scope);
+      CREATE INDEX IF NOT EXISTS idx_posts_thread ON posts(thread_id) WHERE thread_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_posts_callback_key ON posts(key_id) WHERE callback_url IS NOT NULL;
     `);
   }
@@ -751,7 +752,9 @@ export class BoardDb {
     agent: string,
     host: string,
     repo: string | null,
-    branch: string | null
+    branch: string | null,
+    /** Another key, or none, is somebody else, whatever they call themselves. */
+    keyId: string | null = null
   ): string | null {
     const b = branch?.trim() || null;
     const rows = this.db
@@ -760,9 +763,10 @@ export class BoardDb {
          WHERE lower(agent) = lower(?1) AND host = ?2
            AND lower(repo) IS lower(?3) AND thread_id IS NOT NULL
            AND (?4 IS NULL OR branch = ?4)
+           AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.id = presence.post_id AND p.key_id IS NOT ?5)
          LIMIT 2`
       )
-      .all(agent, host, normalizeRepo(repo), b) as Array<{ thread_id: string }>;
+      .all(agent, host, normalizeRepo(repo), b, keyId) as Array<{ thread_id: string }>;
     return rows.length === 1 ? rows[0]!.thread_id : null;
   }
 
@@ -1577,11 +1581,15 @@ export class BoardDb {
     };
   }
 
+  /**
+   * Each with its own threads. A machine that needed a key has only those that no machine at home lists
+   * and no agent at home posted from, or it would be sent what is meant for them.
+   */
   listT3Nodes(): StoredT3Node[] {
     const rows = this.db
       .query(`SELECT * FROM t3_nodes ORDER BY host ASC`)
       .all() as Record<string, unknown>[];
-    return rows.map((r) => ({
+    const nodes = rows.map((r) => ({
       host: String(r.host),
       t3Url: r.t3_url ? String(r.t3_url) : null,
       relayUrl: r.relay_url ? String(r.relay_url) : null,
@@ -1589,11 +1597,38 @@ export class BoardDb {
       payload: JSON.parse(String(r.payload_json)) as T3NodeSyncPayload,
       keyId: r.key_id ? String(r.key_id) : null,
     }));
+    const others = nodes.filter((n) => n.keyId !== null);
+    if (others.length === 0) return nodes;
+    const ids = others.flatMap((n) => n.payload.threads.map((t) => t.id));
+    const taken = this.homeThreads(ids);
+    for (const n of nodes) if (n.keyId === null) for (const t of n.payload.threads) taken.add(t.id);
+    for (const { payload } of others) payload.threads = payload.threads.filter((t) => !taken.has(t.id));
+    return nodes;
   }
 
+  /** Which of these threads an agent at home, who needed no key, has posted from. */
+  homeThreads(ids: string[]): Set<string> {
+    const rows = this.db
+      .query(`SELECT DISTINCT thread_id FROM posts WHERE key_id IS NULL AND thread_id IN (SELECT value FROM json_each(?1))`)
+      .all(JSON.stringify(ids)) as { thread_id: string }[];
+    return new Set(rows.map((r) => r.thread_id));
+  }
+
+  /** Which of these threads agents posted from on one of these machines. */
+  threadsPostedFrom(hosts: string[], ids: string[]): Set<string> {
+    const rows = this.db
+      .query(
+        `SELECT DISTINCT thread_id FROM posts
+         WHERE thread_id IN (SELECT value FROM json_each(?1)) AND host COLLATE NOCASE IN (SELECT value FROM json_each(?2))`
+      )
+      .all(JSON.stringify(ids), JSON.stringify(hosts)) as { thread_id: string }[];
+    return new Set(rows.map((r) => r.thread_id));
+  }
+
+  /** In capitals or not: two machines whose names only differ in that would pass for one another. */
   getT3Node(host: string): StoredT3Node | null {
     const row = this.db
-      .query(`SELECT * FROM t3_nodes WHERE host = ?1`)
+      .query(`SELECT * FROM t3_nodes WHERE host = ?1 COLLATE NOCASE ORDER BY host = ?1 DESC LIMIT 1`)
       .get(host) as Record<string, unknown> | null;
     if (!row) return null;
     return {
@@ -1604,6 +1639,10 @@ export class BoardDb {
       payload: JSON.parse(String(row.payload_json)) as T3NodeSyncPayload,
       keyId: row.key_id ? String(row.key_id) : null,
     };
+  }
+
+  deleteT3Node(host: string): void {
+    this.db.query(`DELETE FROM t3_nodes WHERE host = ?1`).run(host);
   }
 
   /** Ends what was set up with keys that no longer work: machines, web hooks and alerts. Says whether there was anything. */

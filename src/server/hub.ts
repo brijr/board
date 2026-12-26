@@ -776,8 +776,8 @@ export class BoardHub {
    * Where a post really comes from. Its T3 thread settles it, then a machine we
    * know by that name, then the machine the request came from.
    */
-  normalizePost<T extends CreatePostInput>(input: T, peer: Peer | null, scope?: ScopeContext): T {
-    return this.normalizePostWithMeta(input, peer, scope).input;
+  normalizePost<T extends CreatePostInput>(input: T, peer: Peer | null, scope?: ScopeContext, keyId?: string | null): T {
+    return this.normalizePostWithMeta(input, peer, scope, keyId).input;
   }
 
   /**
@@ -787,7 +787,9 @@ export class BoardHub {
   normalizePostWithMeta<T extends CreatePostInput>(
     input: T,
     peer: Peer | null,
-    scope?: ScopeContext
+    scope?: ScopeContext,
+    /** The key it came in with, from a network that needs one. */
+    keyId: string | null = null
   ): { input: T; inferredThreadId: boolean; scopeError?: string } {
     const policy = scope?.policy;
     if (input.rexBlock) {
@@ -796,7 +798,8 @@ export class BoardHub {
         inferredThreadId: false,
       };
     }
-    const allNodes = this.db.listT3Nodes();
+    // An agent at home isn't on a machine that needed a key, whatever that one says it has
+    const allNodes = this.db.listT3Nodes().filter((n) => keyId !== null || n.keyId === null);
     const nodes = policy ? allNodes.filter((n) => policy.allowsNode(n)) : allNodes;
     const ownerIn = (list: StoredT3Node[], id: string) => {
       for (const node of list) {
@@ -862,7 +865,8 @@ export class BoardHub {
         agent,
         resolvedHost.trim(),
         resolvedRepo,
-        input.branch?.trim() || null
+        input.branch?.trim() || null,
+        keyId
       );
       if (inferred) {
         threadId = inferred;
@@ -1212,7 +1216,7 @@ export class BoardHub {
     const node =
       nodes.find((n) => n.payload.threads.some((t) => t.id === post.threadId)) ??
       // Settled threads aren't listed, but can still be messaged
-      nodes.find((n) => n.host === post.host);
+      nodes.find((n) => n.host === post.host && (n.keyId === null || this.db.homeThreads([post.threadId!]).size === 0));
     return node && (node.host === this.hubHost || node.relayUrl) ? node.host : null;
   }
 
@@ -1652,7 +1656,13 @@ export class BoardHub {
 
   /** Takes what a machine says about its T3. `keyId` is the key it came in with, on a network that needs one. */
   syncT3Node(payload: T3NodeSyncPayload, keyId: string | null = null): void {
-    const prev = this.db.getT3Node(payload.host);
+    let prev = this.db.getT3Node(payload.host);
+    if (prev && prev.host !== payload.host) {
+      // At home, capitals have always told two machines apart. One that needed a key makes way
+      if (prev.keyId !== null) this.db.deleteT3Node(prev.host);
+      prev = null;
+    }
+    if (keyId) payload = { ...payload, threads: this.ownThreads(payload) };
     this.db.upsertT3Node(payload, keyId);
     const live: string[] = [];
     const stopped: string[] = [];
@@ -1698,6 +1708,20 @@ export class BoardHub {
       });
     }
     this.broadcastStateAndAlerts();
+  }
+
+  /**
+   * What a machine that needed a key says about its threads, without those of others. It could have them
+   * sent to itself, or say that they failed so an answer goes out twice.
+   */
+  private ownThreads({ host, threads }: T3NodeSyncPayload): T3Thread[] {
+    const ids = threads.map((t) => t.id);
+    const others = this.db.listT3Nodes().filter((n) => n.host !== host);
+    const taken = this.db.threadsPostedFrom([this.hubHost, ...others.map((n) => n.host)], ids);
+    for (const id of this.db.homeThreads(ids)) taken.add(id);
+    for (const n of others) for (const t of n.payload.threads) taken.add(t.id);
+    for (const d of this.db.listDeliveries()) if (d.host !== host) taken.add(d.threadId);
+    return threads.filter((t) => !taken.has(t.id));
   }
 
   /** What went to a thread just before it failed didn't arrive, though T3 couldn't say so itself. */
@@ -1852,7 +1876,7 @@ export class BoardHub {
         redirect: "error",
         headers: { "content-type": "application/json" },
         // Always with a ticket: whether the machine wants one depends on how it joined, which only it knows
-        body: JSON.stringify({ ...req, ticket: this.signIns.ticket(targetHost, req) }),
+        body: JSON.stringify({ ...req, ticket: this.signIns.ticket(node.host, req) }),
         // Longer than the other side gives it, so a slow send isn't taken for a failed one
         signal: AbortSignal.timeout(req.mode ? 95_000 : req.action === "send" ? 75_000 : 30_000),
       });

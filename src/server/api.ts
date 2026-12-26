@@ -15,12 +15,12 @@ import type {
   SeenCard,
   SeenPost,
   T3ActionRequest,
-  T3NodeSyncPayload,
 } from "../shared/types";
 import { normalizeHookEvents } from "./db";
 import { taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
+import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Who } from "./access";
 import type { Peer } from "./peers";
@@ -527,7 +527,8 @@ export async function handleApiRequest(
       rawPost,
       // A phone's browser isn't where the work is
       human ? null : await peer(),
-      scope
+      scope,
+      who?.id
     );
     if (scopeError) return json({ error: scopeError }, 403);
     if (scope) {
@@ -815,33 +816,22 @@ export async function handleApiRequest(
   }
 
   if (pathname === "/api/nodes/sync" && req.method === "POST") {
-    const body = await readJson<T3NodeSyncPayload>(req);
-    if (!body || typeof body.host !== "string" || !body.host.trim()) {
-      return badRequest("`host` is required.");
-    }
-    const syncHost = body.host.trim();
+    const said = readNode(await readJson(req));
+    if (!said) return badRequest("`host` is required.");
+    const { signIn, ...node } = said;
     if (scope) {
-      if (!scope.policy.allowsHost(syncHost)) {
-        return json({ error: `Host "${syncHost}" is outside scope "${scope.policy.name}".` }, 403);
+      if (!scope.policy.allowsHost(node.host)) {
+        return json({ error: `Host "${node.host}" is outside scope "${scope.policy.name}".` }, 403);
       }
-      const relayErr = scope.policy.validateRelayUrl(body.relayUrl);
+      const relayErr = scope.policy.validateRelayUrl(node.relayUrl);
       if (relayErr) return json({ error: relayErr }, 403);
     }
     if (who) {
-      const why = syncHost !== who.name ? `This key is for a machine called ${who.name}, not ${syncHost}.` : hub.whyNotJoin(syncHost, who.id);
+      const why = node.host !== who.name ? `This key is for a machine called ${who.name}, not ${node.host}.` : hub.whyNotJoin(node.host, who.id);
       if (why) return json({ error: why }, 409);
     }
     // Letting Board further into T3 is only for the primary board
-    const signIn = !scope && ["off", "on", "partly", "ended"].includes(String(body.signIn?.state)) ? body.signIn! : null;
-    hub.syncT3Node({
-      host: syncHost,
-      t3Url: body.t3Url ?? null,
-      relayUrl: body.relayUrl ?? null,
-      projects: Array.isArray(body.projects) ? body.projects : [],
-      threads: Array.isArray(body.threads) ? body.threads : [],
-      workflowQuestions: Array.isArray(body.workflowQuestions) ? body.workflowQuestions : [],
-      ...(signIn && { signIn: { state: signIn.state, ...(typeof signIn.until === "string" && { until: signIn.until }) } }),
-    }, who?.id);
+    hub.syncT3Node({ ...node, ...(signIn && !scope && { signIn }) }, who?.id);
     return json({ ok: true });
   }
 

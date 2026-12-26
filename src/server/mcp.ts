@@ -625,7 +625,8 @@ async function callTool(
         source: "mcp",
       },
       await peer(),
-      scope
+      scope,
+      who?.id
     );
     if (scopeError) return fail(`board_ask: ${scopeError}`);
     if (scope) {
@@ -686,7 +687,8 @@ async function callTool(
         source: "mcp",
       },
       await peer(),
-      scope
+      scope,
+      who?.id
     );
     if (scopeError) return fail(`board_post: ${scopeError}`);
     if (scope) {

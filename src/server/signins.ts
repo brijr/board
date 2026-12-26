@@ -89,7 +89,7 @@ export class SignIns {
         method: "POST",
         redirect: "error",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...step, ticket: this.ticket(host, step) }),
+        body: JSON.stringify({ ...step, ticket: this.ticket(node.host, step) }),
         signal: AbortSignal.timeout(45_000),
       });
       const { ok, error, url, state, partly } = (await res.json()) as StepResult;

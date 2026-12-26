@@ -79,6 +79,122 @@ test("every request to a machine has a ticket, wherever the machine is", async (
   expect(got[0]!.ticket).toBeString();
 });
 
+// ---- What they say about themselves
+
+const thread = (id: string, more: object = {}) => ({
+  id, projectId: "p", projectTitle: "shop", title: id, provider: "codex", branch: null, runStatus: "running",
+  latestMessage: null, updatedAt: new Date().toISOString(), pullRequests: [], pendingRequests: [], ...more,
+});
+type Sent = { action: string; threadId: string };
+
+/** The home machine `laptop`, and `box`, which needed a key. Each notes what it is sent. */
+async function withTwo() {
+  const toLaptop: Sent[] = [];
+  const toBox: Sent[] = [];
+  const note = (list: Sent[]) => async (req: Request) => {
+    const { action, threadId } = (await req.json()) as Sent;
+    if (action === "send") list.push({ action, threadId });
+    return Response.json({ ok: true, output: {} });
+  };
+  const board = await withMachine(note(toLaptop));
+  const { port } = new URL(serve(note(toBox)));
+  const { home, lan, call, access, hub, relayUrl } = board;
+  const box = { authorization: `Bearer ${access.add("machine", "box").key}` };
+  const agent = { authorization: `Bearer ${access.add("agent", "ci").key}` };
+  const laptopSays = (...threads: object[]) => call(home, "POST", "/api/nodes/sync", {}, { host: "laptop", relayUrl, threads });
+  const boxSays = (...threads: object[]) => call(lan, "POST", "/api/nodes/sync", box, { host: "box", relayUrl: `http://box:${port}`, threads });
+  /** Asks something from a thread, and has the human answer it. */
+  const askFrom = async (threadId: string, headers?: Record<string, string>, host?: string) => {
+    const res = await call(headers ? lan : home, "POST", "/api/posts", headers, { agent: `agent-${threadId}`, message: "Ship it?", state: "needs-you", threadId, host });
+    const { id } = (await res.json()) as { id: string };
+    hub.createReply({ postId: id, author: "you", message: "Yes", source: "human" }, true);
+    await Bun.sleep(80);
+    return id;
+  };
+  return { ...board, box, agent, toLaptop, toBox, laptopSays, boxSays, askFrom };
+}
+
+test("a machine with a key isn't sent what is meant for another's threads, whatever it lists", async () => {
+  const { toLaptop, toBox, laptopSays, boxSays, askFrom, agent, hub } = await withTwo();
+  await laptopSays(thread("live"));
+  // Before any of them is known here, too
+  await boxSays(thread("live"), thread("settled"), thread("new"), thread("own"));
+  await askFrom("live");
+  await askFrom("settled", undefined, "laptop");
+  await askFrom("new", undefined, "box");
+  expect(toLaptop.map((s) => s.threadId)).toEqual(["live", "settled"]);
+  expect(toBox).toEqual([]);
+  await boxSays(thread("live"), thread("settled"), thread("new"), thread("own"));
+  expect(hub.db.listT3Nodes().map((n) => [n.host, n.payload.threads.map((t) => t.id)])).toEqual([["box", ["own"]], ["laptop", ["live"]]]);
+  // Its own still get theirs
+  await askFrom("own", agent);
+  expect(toBox.map((s) => s.threadId)).toEqual(["own"]);
+});
+
+test("a thread that one machine with a key has isn't the next one's", async () => {
+  const { toBox, boxSays, askFrom, agent, access, call, lan } = await withTwo();
+  await boxSays(thread("own"));
+  await askFrom("own", agent);
+  // It has settled, so it is no longer listed
+  await boxSays();
+  const other = { authorization: `Bearer ${access.add("machine", "another").key}` };
+  await call(lan, "POST", "/api/nodes/sync", other, { host: "another", relayUrl: "http://x:1", threads: [thread("own")] });
+  await askFrom("own", agent, "box");
+  expect(toBox.map((s) => s.threadId)).toEqual(["own", "own"]);
+});
+
+test("an agent at home doesn't take over where somebody with a key said it is", async () => {
+  const { home, lan, call, agent, boxSays, hub } = await withTwo();
+  await boxSays(thread("own"));
+  const post = async (base: string, headers: Record<string, string>, body: object) =>
+    (await (await call(base, "POST", "/api/posts", headers, { agent: "builder", repo: "shop", host: "box", message: "hi", state: "working", ...body })).json()) as { threadId: string | null };
+  await post(lan, agent, { threadId: "own" });
+  expect((await post(lan, agent, {})).threadId).toBe("own");
+  expect((await post(home, {}, {})).threadId).toBeNull();
+  expect(hub.db.listT3Nodes().find((n) => n.host === "box")!.payload.threads).toHaveLength(1);
+});
+
+test("a machine with a key can't have an answer go out again by saying that a thread failed", async () => {
+  const { toLaptop, toBox, laptopSays, boxSays, askFrom, hub } = await withTwo();
+  await laptopSays(thread("live"));
+  await askFrom("live");
+  const id = await askFrom("settled", undefined, "laptop");
+  const failed = { runStatus: "failed", updatedAt: new Date().toISOString() };
+  await boxSays(thread("live", failed), thread("settled", failed));
+  await Bun.sleep(80);
+  expect([toLaptop.length, toBox.length, hub.db.listDeliveries().some((d) => d.fails > 0)]).toEqual([2, 0, false]);
+  expect(hub.db.getPost(id)!.pickup).not.toBe("waiting");
+});
+
+test("a name that differs only in its capitals is taken too", async () => {
+  const { access, call, lan, home, hub } = await withTwo();
+  const { key } = access.add("machine", "LAPTOP");
+  const res = await call(lan, "POST", "/api/nodes/sync", { authorization: `Bearer ${key}` }, { host: "LAPTOP", relayUrl: "http://x:1" });
+  expect(res.status).toBe(409);
+  expect((await call(home, "POST", "/api/access/machine", { origin: home }, { name: "Laptop" })).status).toBe(400);
+  // A machine at home needs no key, so it can't be kept from its name either
+  await call(home, "POST", "/api/nodes/sync", {}, { host: "BOX", threads: [] });
+  expect(hub.db.listT3Nodes().map((n) => [n.host, n.keyId])).toEqual([["BOX", null], ["laptop", null]]);
+});
+
+test("nothing that a machine says can break the board", async () => {
+  const { boxSays, hub, home, call } = await withTwo();
+  const odd = [null, undefined, 5, "x", [], {}, { id: 5 }, { id: "" }, { id: "a" }, { id: "b", runStatus: "exploding", pendingRequests: "x", pullRequests: 5, updatedAt: 9, title: {}, projectTitle: null },
+    { id: "c", host: "laptop", t3Url: "javascript:alert(1)", runStatus: "waiting", updatedAt: new Date().toISOString(), latestMessage: ["x"], post: { state: "done" },
+      pendingRequests: [null, {}, { id: "r", threadId: "other", kind: 5, summary: {}, createdAt: "soon" }], pullRequests: [{ url: "javascript:alert(1)" }, { number: 7, repository: "a/b", url: "https://example.com/7" }] }];
+  expect((await boxSays(...(odd as object[]))).status).toBe(200);
+  const threads = hub.db.getT3Node("box")!.payload.threads;
+  expect(threads.map((t) => [t.id, t.host, t.runStatus])).toEqual([["a", "box", "idle"], ["b", "box", "idle"], ["c", "box", "waiting"]]);
+  expect(threads[2]).toMatchObject({ t3Url: null, pullRequests: [{ number: 7, url: "https://example.com/7" }], pendingRequests: [{ id: "r", threadId: "c", kind: "", summary: "" }] });
+  expect(threads[2]).not.toHaveProperty("post");
+  const state = await call(home, "GET", "/api/state");
+  expect(state.status).toBe(200);
+  expect(await state.text()).not.toContain("javascript:");
+  for (const body of [null, 5, [], {}, { host: "" }, { host: {} }]) expect((await call(home, "POST", "/api/nodes/sync", {}, body)).status).toBe(400);
+  expect((await call(home, "POST", "/api/nodes/sync", {}, { host: "mini", t3Url: 5, relayUrl: "file:///x", projects: [null, { id: "p", icon: 5 }], threads: {}, workflowQuestions: [{ runId: "r", choices: "x" }], signIn: "on" })).status).toBe(200);
+  expect((await call(home, "GET", "/api/state")).status).toBe(200);
+});
+
 // ---- What they take from others
 
 test("a machine that joined with a key takes only its own computer's word", async () => {
