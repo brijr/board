@@ -130,7 +130,8 @@ export interface Decision {
 export interface PostAnswer {
   postId: string;
   question: string;
-  replies: Array<{ author: string; message: string }>;
+  /** By `source`: "human" and "cli" are the human, whatever the name says. */
+  replies: Array<{ author: string; source: PostSource; message: string }>;
   /** On a task: what the human's last word on it means. */
   meaning?: string;
 }

@@ -1,4 +1,4 @@
-import { ALWAYS_AUTHOR } from "../shared/always";
+import { ALWAYS_AUTHOR, isAlwaysYes } from "../shared/always";
 import { sameRexBlock } from "../shared/rex";
 import type { Post } from "../shared/types";
 
@@ -18,7 +18,7 @@ function finishes(done: Post, started: Post): boolean {
 }
 
 /** Answered by a standing yes. The human never saw the question, so it stays in plain sight. */
-export const isAutoAnswered = (p: Post) => p.resolvedBy === ALWAYS_AUTHOR;
+export const isAutoAnswered = (p: Post) => p.resolvedBy === ALWAYS_AUTHOR && p.replies.some(isAlwaysYes);
 
 /** Part of a task rather than its result: where it started, a question it asked, a note. */
 const partOfTask = (p: Post) =>

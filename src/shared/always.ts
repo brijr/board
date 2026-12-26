@@ -1,4 +1,4 @@
-import type { Post } from "./types";
+import type { Post, Reply } from "./types";
 
 /** The kinds of question the human can hand over for a project. Each is one plain act. */
 export const ALWAYS_KINDS = ["merge", "push"] as const;
@@ -13,6 +13,8 @@ export interface AlwaysRule {
 
 /** Who an answer given by a standing yes is from, so it never passes for a tap. */
 export const ALWAYS_AUTHOR = "always yes";
+/** An agent can sign with it too, and that is no yes of the human's. */
+export const isAlwaysYes = (r: Pick<Reply, "author" | "source">) => r.author === ALWAYS_AUTHOR && r.source === "human";
 
 const COUNT = "(?: (?:it|this|both|all|them|now))?(?: (?:two|three|four|five|six|\\d+))?(?: prs?)?";
 const KIND_PATTERNS: Record<AlwaysKind, RegExp> = {

@@ -1,4 +1,4 @@
-import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
+import { ALWAYS_AUTHOR, alwaysKind, isAlwaysYes, mustAsk, type AlwaysKind } from "../shared/always";
 import type { AccessKind } from "../shared/access";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
@@ -1112,7 +1112,7 @@ export class BoardHub {
     if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {
       const words = replyWords(res.post);
       const text = [
-        `[Board reply to post:${res.post.id}] ${res.reply.source === "human" || res.reply.source === "cli" ? "The human" : res.reply.author} ${words.did} on Board.`,
+        `[Board reply to post:${res.post.id}] ${byHuman(res.reply) ? "The human" : `${res.reply.author}, an agent,`} ${words.did} on Board.`,
         `${words.about}: ${res.post.message}`,
         `${words.reply}: ${res.reply.message}`,
         `Answered by ${res.reply.author} (source: ${res.reply.source}) at ${res.reply.createdAt}.`,
@@ -1579,7 +1579,7 @@ export class BoardHub {
     const newest = post.replies.findLast(byHuman)!;
     const formattedMessage = [
       `[Board reply to post:${post.id}] ${
-        latest.author === ALWAYS_AUTHOR
+        isAlwaysYes(latest)
           ? "The human always says yes to this kind of question here, so Board answered it for them."
           : `The human ${words.did} on Board.`
       }`,

@@ -100,7 +100,7 @@ test("an answer is picked up when its agent receives it, and not before", async 
     await b.answer(id);
     const posted = await b.http("POST", "/api/posts", { agent: "claude", host: "mbp", repo: "shop", state: "done", message: "Shipped" });
     expect(posted.json.answers).toEqual([
-      { postId: id, question: "Ship it?", replies: [{ author: "you", message: "Yes" }] },
+      { postId: id, question: "Ship it?", replies: [{ author: "you", source: "human", message: "Yes" }] },
     ]);
     expect(b.pickup(id)).toBe("picked-up");
     const again = await b.http("POST", "/api/posts", { agent: "claude", host: "mbp", repo: "shop", message: "Note" });

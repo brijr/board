@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 import { RexTarget } from "./RexTarget";
-import { ALWAYS_AUTHOR } from "../../shared/always";
+import { isAlwaysYes } from "../../shared/always";
 import { kindOf, type PostKind } from "../../shared/kinds";
 import type { Post } from "../../shared/types";
 import { errorText, newSendKey, replyToPost } from "../api";
@@ -162,7 +162,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
           ...s.replies.map((r) => {
             const you = r.source === "human";
             return (
-              <ThreadPost key={r.id} you={you} name={r.author === ALWAYS_AUTHOR ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
+              <ThreadPost key={r.id} you={you} name={isAlwaysYes(r) ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
                 <Markdown text={r.message} className={postText} />
               </ThreadPost>
             );
@@ -201,7 +201,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
           note={handoffLabel(p)}
           text={plainText(p.message)}
           extra={p.images.length > 0 && <Gallery images={p.images} compact bleed={galleryBleed} className="mt-2" />}
-          answer={said ? { text: said.message, always: said.author === ALWAYS_AUTHOR } : null}
+          answer={said ? { text: said.message, always: isAlwaysYes(said) } : null}
           open={inPlace}
           onOpenChange={onOpenChange}
           meta={meta}

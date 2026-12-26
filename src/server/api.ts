@@ -1,4 +1,4 @@
-import { ALWAYS_AUTHOR, ALWAYS_KINDS } from "../shared/always";
+import { ALWAYS_KINDS, isAlwaysYes } from "../shared/always";
 import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
@@ -551,7 +551,7 @@ export async function handleApiRequest(
     if (human) return json(post, 201);
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
     if (wake) hints.unshift(wake);
-    if (post.replies.some((r) => r.author === ALWAYS_AUTHOR)) {
+    if (post.replies.some(isAlwaysYes)) {
       hints.unshift("Already answered: the human always says yes to this kind of question here. See `replies`.");
     }
     for (const o of hub.findTouchOverlaps(
@@ -572,7 +572,7 @@ export async function handleApiRequest(
         question: p.message,
         replies: p.replies
           .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight.has(r.id))
-          .map((r) => ({ author: r.author, message: r.message })),
+          .map((r) => ({ author: r.author, source: r.source, message: r.message })),
         meaning: taskStatus(p)[0],
       };
     });

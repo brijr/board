@@ -8,6 +8,7 @@
 import { networkInterfaces } from "node:os";
 import { bareIp, isLoopback, isPrivate, isTailnet } from "../shared/addresses";
 import type { AccessKind, AccessState } from "../shared/access";
+import { whyNotName } from "../shared/reserved-names";
 import { type Access, Guesses, type Who } from "./access";
 import type { BoardHub } from "./hub";
 import { rejectCrossSite, rejectOtherName } from "./origin";
@@ -121,10 +122,6 @@ const HELPER_HEADER = "x-board-helper";
 /** Whether an address is this computer's. */
 const isThisComputer = (ip: string) =>
   isLoopback(ip) || Object.values(networkInterfaces()).some((all) => all?.some(({ address }) => address === ip));
-
-/** What a reply calls the human. Also with invisible characters in it, or in another width. */
-const isYou = (name: unknown) =>
-  typeof name === "string" && name.normalize("NFKC").replace(/[\p{C}\p{Z}]/gu, "").replace(/^@/, "").toLowerCase() === "you";
 
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const refuse = (status: number, error: string, more: Record<string, string> = {}) =>
@@ -363,8 +360,9 @@ export class Guard {
 
     const { arguments: args } = (body.params ?? {}) as { arguments?: Record<string, unknown> };
     const said = pathname === "/mcp" ? (args ?? {}) : body;
-    if (isYou(said.agent) || isYou(said.author)) {
-      return refuse(403, "`you` is the human, and this is an agent's key. Use your own name.");
+    for (const name of [said.agent, said.author]) {
+      const why = typeof name === "string" ? whyNotName(name) : null;
+      if (why) return refuse(403, why);
     }
     // The board can call places where being there is the permission, so it must not be sent there from here
     for (const to of [said.url, said.callbackUrl, said.callback_url]) {

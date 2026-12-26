@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Post } from "../src/shared/types";
+import type { Post, PostSource } from "../src/shared/types";
 import { foldIntoDone, groupRepeats, deliveryNote, isUndelivered, looksLikeLog } from "../src/web/fold";
 
 let n = 0;
@@ -152,7 +152,10 @@ test("an answer Board is still sending says so, and is no alarm while it goes as
 });
 
 test("a question answered by a standing yes stays a row, so it is seen", () => {
-  const by = (resolvedBy: string) => post("needs-you", { resolvedAt: "x", resolvedBy });
+  const by = (resolvedBy: string, source: PostSource = "human") =>
+    post("needs-you", { resolvedAt: "x", resolvedBy, replies: [{ id: "r", postId: "p", createdAt: "x", author: resolvedBy, source, message: "Merge" }] });
   expect(fold([post("done"), by("you")])).toHaveLength(1);
   expect(fold([post("done"), by("always yes")])).toHaveLength(2);
+  // An agent that signs with it said no yes of the human's
+  expect(fold([post("done"), by("always yes", "http")])).toHaveLength(1);
 });

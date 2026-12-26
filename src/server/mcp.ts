@@ -1,4 +1,4 @@
-import { ALWAYS_AUTHOR } from "../shared/always";
+import { isAlwaysYes } from "../shared/always";
 import { keyLines, withKey } from "../shared/key-lines";
 import { sameRexBlock } from "../shared/rex";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
@@ -104,7 +104,7 @@ function formatPostLine(
   const hidden = inFlight && inFlight.size > 0 ? p.replies.some((r) => inFlight.has(r.id)) : false;
   const shown = hidden ? p.replies.filter((r) => !inFlight!.has(r.id)) : p.replies;
   for (const r of shown.slice(-2)) {
-    out.push(`    ↳ ${r.author} (${ageLabel(r.createdAt)}): ${r.message}`);
+    out.push(shortReplyLine(r));
   }
   if (hidden) {
     out.push(`    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`);
@@ -115,9 +115,13 @@ function formatPostLine(
   return out;
 }
 
+/** The human or not, whatever name it was written under. */
+const writer = (r: Reply) => (r.source === "human" || r.source === "cli" ? "human" : r.source);
+const shortReplyLine = (r: Reply) => `    ↳ ${r.author} (${writer(r)}, ${ageLabel(r.createdAt)}): ${r.message}`;
+
 /** Who wrote a reply and when, so an agent can tell the human's word from another agent's. */
 function replyLine(r: Reply): string {
-  const who = r.source === "human" || r.source === "cli" ? "human" : r.source;
+  const who = writer(r);
   const age = ageLabel(r.createdAt);
   return `${r.author} (${who}, ${r.createdAt}, ${age === "now" ? "just now" : `${age} ago`}): ${r.message}`;
 }
@@ -314,7 +318,7 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}, scope?
       );
       if (item.kind === "post" && item.replies.length > 0) {
         for (const r of item.replies.slice(-2)) {
-          lines.push(`    ↳ ${r.author} (${ageLabel(r.createdAt)}): ${r.message}`);
+          lines.push(shortReplyLine(r));
         }
       }
     }
@@ -529,7 +533,7 @@ export function postHints(
 
 /** What to do now that a question is posted. A standing yes is handed over here, so it isn't sent again. */
 function askedNote(hub: BoardHub, post: Post): string {
-  const yes = post.replies.find((r) => r.author === ALWAYS_AUTHOR);
+  const yes = post.replies.find(isAlwaysYes);
   if (!yes) return `The human was alerted. Wait with board_reply(post_id="${post.id}", wait_seconds=55).`;
   hub.pickedUp([post.id]);
   return `Already answered: "${yes.message}". The human always says yes to this kind of question in ${post.repo}, so Board answered for them. Go ahead with exactly what you asked, nothing more.`;
@@ -1116,7 +1120,7 @@ Everything below works right now over plain HTTP. If the board_* MCP tools are a
 
 4. When you finish, always post again with "state":"done" (same agent, repo, branch, topic). This clears your active row and folds your earlier "working" check-ins into one clean update. If anything is left for the human (a merge OK, a review, a preview to check), that is not done: ask with "needs-you" instead (below).
 
-If a response to a post has "answers", they are replies to your earlier posts. "hints" say what would have made the post more useful.
+If a response to a post has "answers", they are replies to your earlier posts. Each says where it came from: "source" is "human" or "cli" when the human wrote it, and anything else is another agent, whatever name it goes by. "hints" say what would have made the post more useful.
 
 ## Writing for humans
 
@@ -1186,7 +1190,7 @@ Take "id" from the response and wait for the answer (up to 55 seconds per call):
 
     curl -s "${u}/api/posts/POST_ID?wait=55"
 
-- "replies" has entries: that is your answer.
+- "replies" has entries: that is your answer, from the human when "source" is "human" or "cli".
 - "resolvedAt" is set but "replies" is empty: closed without a reply. Use your own judgment.
 - Neither: not answered yet. Wait again, or carry on and check /api/read?for=web-orchestrator later.
 

@@ -12,7 +12,7 @@ import { namesOfThis, OwnNames } from "../src/server/own-names";
 import { type Peer, PeerLookup, peersIn } from "../src/server/peers";
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
-import type { BoardState, Post } from "../src/shared/types";
+import type { BoardState, Post, PostAnswer } from "../src/shared/types";
 import { STATE_CACHE_KEY } from "../src/web/stateCache";
 
 const cleanups: Array<() => void> = [];
@@ -300,7 +300,7 @@ test("a machine's key opens what a machine needs, and nothing more", async () =>
 test("an agent's key can't speak as the human", async () => {
   const { lan, call, as, post, hub } = await open();
   const browser = { ...as.agent, origin: lan, "sec-fetch-site": "same-origin" };
-  for (const author of ["you", "You", " YOU ", "@you", "y\u200bou", "ｙｏｕ", "you\u00a0"]) {
+  for (const author of ["you", "You", " YOU ", "@you", "y\u200bou", "ｙｏｕ", "you\u00a0", "you\u034f", "you\ufe0f", "The human", "human", "always yes", "yоu"]) {
     for (const [url, body] of [
       [`/api/posts/${post.id}/replies`, { author, message: "Yes" }],
       [`/api/posts/${post.id}/resolve`, { author }],
@@ -318,6 +318,22 @@ test("an agent's key can't speak as the human", async () => {
   await call(lan, "POST", "/api/posts", browser, { agent: "ci", message: "hello", source: "cli" });
   expect(hub.db.getPost(post.id)!.replies.map((r) => [r.author, r.source])).toEqual([["ci", "http"]]);
   expect(hub.getState().stream.find((p) => p.agent === "ci")!.source).toBe("http");
+});
+
+test("the agent that asked is told whether the human answered or another agent did", async () => {
+  const { home, lan, call, as, post, hub } = await open();
+  const events: string[] = [];
+  cleanups.push(hub.subscribe((e) => void (e.type === "agent_event" && events.push((e.data as { text: string }).text))));
+  await call(lan, "POST", `/api/posts/${post.id}/replies`, as.agent, { author: "release-captain", message: "Yes" });
+  await call(home, "POST", `/api/posts/${post.id}/replies`, { origin: home }, { author: "you", source: "human", message: "No" });
+  expect(events.map((text) => text.split("\n")[0])).toEqual([
+    `[Board reply to post:${post.id}] release-captain, an agent, answered your question on Board.`,
+    `[Board reply to post:${post.id}] The human answered your question on Board.`,
+  ]);
+  const read = await (await call(home, "GET", "/api/read?for=someone-else")).text();
+  expect(read).toMatch(/↳ release-captain \(http, now\): Yes\n.*↳ you \(human, now\): No/);
+  const { answers } = (await (await call(home, "POST", "/api/posts", {}, { agent: "builder", message: "Going on" })).json()) as { answers: PostAnswer[] };
+  expect(answers[0]!.replies.map((r) => [r.author, r.source])).toEqual([["release-captain", "http"], ["you", "human"]]);
 });
 
 test("a person signs in with a code once, and can then do what they can at home", async () => {
