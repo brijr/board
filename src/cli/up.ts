@@ -1,6 +1,8 @@
 import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../server";
+import { whereToListen } from "../server/network";
 import { homeNote, setting } from "../shared/home";
 import { setupPrompt } from "../shared/prompt";
 import type { NeedsYouItem, Post, Reply } from "../shared/types";
@@ -52,6 +54,8 @@ export interface UpFlags {
   name?: string;
   url?: string;
   bind?: string;
+  /** Open to other private networks too: on one address, or on all of them. */
+  network?: string | true;
 }
 
 async function ensureWebBuilt(): Promise<void> {
@@ -106,6 +110,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
           "board service restart"
         )} ${ansi.dim("to reload.")}`
       );
+      if (flags.network) console.log(`  ${ansi.dim("To open it to other networks, run")} ${ansi.bold("board network on")}`);
       console.log("");
       return;
     }
@@ -126,6 +131,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
           name: names.join(",") || undefined,
           url: publicUrl,
           bind: flags.bind,
+          network: flags.network,
         });
         if (!installed.ok) {
           console.error(`  ${ansi.red("✖")} Failed to install launchd service: ${installed.error}`);
@@ -190,11 +196,25 @@ export async function runUp(flags: UpFlags): Promise<void> {
   }
   if (boardUrl === direct && ts.ipv4) bind = ts.ipv4;
 
-  const configuredScopes = loadConfig().scopes ?? [];
+  const { scopes: configuredScopes = [], network: configured } = loadConfig();
+  const listening = whereToListen({
+    bind: flags.bind,
+    network: flags.network ? { ...configured, address: flags.network === true ? undefined : flags.network } : configured,
+    usual: bind,
+    tailscaleIps: ts.ipv4 ? [ts.ipv4] : [],
+    own: Object.values(networkInterfaces()).flatMap((all) => (all ?? []).map(({ address }) => address)),
+  });
+  if (listening.refused) {
+    console.error(listening.refused);
+    // In the background nobody reads that, and the board would be gone
+    if (!flags.service) process.exit(1);
+    console.error("Board only answers on this computer until that is changed.");
+  }
 
   const running = startBoardServer({
     port: flags.port,
-    hostname: flags.bind ?? bind,
+    hostname: listening.hostname,
+    network: listening.network,
     dbPath: flags.dbPath,
     hubHost,
     boardUrl,
@@ -342,6 +362,14 @@ export async function runUp(flags: UpFlags): Promise<void> {
   console.log("");
   console.log(kvLine("UI", link(running.hub.boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
+  if (running.network) {
+    await running.network.ready;
+    const [first, ...others] = running.network.addresses();
+    console.log(kvLine("LAN", first ? `${link(first)} ${ansi.dim("(needs a key)")}` : ansi.dim("no other private network here right now")));
+    for (const address of others) console.log(kvLine("", link(address)));
+    console.log(`\n  ${ansi.dim("Let an agent in with")} ${ansi.bold("board access add <name>")}${ansi.dim(", yourself with")} ${ansi.bold("board access invite")}`);
+  }
+  if (listening.note) console.log(`\n  ${ansi.yellow("!")} ${listening.note}`);
   for (const listener of running.scoped) {
     console.log(
       kvLine(

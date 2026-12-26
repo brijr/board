@@ -1,0 +1,168 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { ACCESS_FILE } from "../server";
+import { Access, CODE_MINUTES } from "../server/access";
+import { defaultDbPath } from "../server/db";
+import { privateAddresses, whereToListen, type NetworkOptions } from "../server/network";
+import type { AccessState } from "../shared/access";
+import { easiest, keyLines, plainest } from "../shared/key-lines";
+import { getTailscaleInfo } from "../shared/tailscale";
+import { loadConfig, saveConfig } from "./config";
+import { isServiceRunning, restartLaunchdService } from "./service";
+import { ansi, timeAgoShort } from "./ui";
+
+const DOOR = "The computer's own firewall has to let Board in. macOS asks about that once.";
+
+const stop = (why: string): never => {
+  console.error(why);
+  process.exit(1);
+};
+
+/** Where the board on this computer is open on other networks. Null when it isn't running. */
+async function openAt(port: number): Promise<string[] | null> {
+  const { ipv4 } = await getTailscaleInfo();
+  for (const ip of ["127.0.0.1", ...(ipv4 ? [ipv4] : [])]) {
+    try {
+      const res = await fetch(`http://${ip}:${port}/api/access`, { signal: AbortSignal.timeout(2000) });
+      if (res.ok) return ((await res.json()) as AccessState).addresses;
+    } catch {
+      // Not there
+    }
+  }
+  return null;
+}
+
+export async function runNetwork(sub: string | undefined, opts: { address?: string; cert?: string; certKey?: string; port: number }): Promise<void> {
+  const config = loadConfig();
+  if (sub === "on") {
+    if (Boolean(opts.cert) !== Boolean(opts.certKey)) stop("--cert and --cert-key go together.");
+    const files = [opts.cert, opts.certKey].map((file) => file && path.resolve(file));
+    for (const file of files) if (file && !existsSync(file)) stop(`There is no file at ${file}.`);
+    const network: NetworkOptions = { address: opts.address, cert: files[0], certKey: files[1] };
+    const { refused } = whereToListen({ network, usual: "127.0.0.1", tailscaleIps: [], own: [] });
+    if (refused) stop(refused);
+    saveConfig({ ...config, network });
+  } else if (sub === "off") {
+    saveConfig({ ...config, network: undefined });
+  } else if (sub) {
+    stop("Usage: board network [on [ip] [--cert <file> --cert-key <file>] | off]");
+  }
+
+  const wanted = Boolean(loadConfig().network);
+  let addresses = await openAt(opts.port);
+  if (sub && (await isServiceRunning()).running) {
+    const { ok, error } = await restartLaunchdService();
+    if (!ok) stop(`Saved, but Board could not be started again: ${error}`);
+    // It takes a moment to come back, and the old one can still answer
+    for (let tries = 0; tries < 40; tries++) {
+      await Bun.sleep(250);
+      addresses = await openAt(opts.port);
+      if (addresses && addresses.length > 0 === wanted) break;
+    }
+  }
+
+  const isOpen = Boolean(addresses?.length);
+  if (!wanted && !isOpen) {
+    console.log("Board is closed to other networks. Only this computer and your tailnet reach it.");
+    if (!sub) console.log(ansi.dim("Open it with `board network on`. Then everyone from there needs a key."));
+    return;
+  }
+  if (wanted !== isOpen) {
+    console.log(`Saved. Board will be ${wanted ? "open" : "closed"} to other networks once you ${addresses ? "stop it and start it again" : "start it"} with \`board up\`.`);
+    if (wanted && !addresses) for (const ip of await privateAddresses()) console.log(`  http://${ip}:${opts.port}`);
+    return;
+  }
+  console.log("Board is open to other networks. Everyone from there needs a key.");
+  for (const address of addresses!) console.log(`  ${ansi.cyan(address)}`);
+  console.log("");
+  console.log(`  ${ansi.bold("board access add <name>")}   let an agent in`);
+  console.log(`  ${ansi.bold("board access invite")}       let yourself in, on a phone or another computer`);
+  console.log(ansi.dim(`\n  ${DOOR}`));
+}
+
+export async function runAccess(
+  sub: string | undefined,
+  what: string,
+  opts: { dbPath?: string; port: number; url?: string }
+): Promise<void> {
+  const access = new Access(path.join(path.dirname(opts.dbPath ?? defaultDbPath()), ACCESS_FILE));
+  const tty = process.stdout.isTTY;
+
+  /** What to print: the address they gave, or the ones it is open on. */
+  const addresses = async (): Promise<string[]> => {
+    if (opts.url) return [opts.url.replace(/\/$/, "")];
+    const open = await openAt(opts.port);
+    if (open?.length) return open;
+    if (!loadConfig().network) return stop("Board is closed to other networks, so nobody needs a key yet. Open it with `board network on`.");
+    const { cert } = loadConfig().network!;
+    if (open === null && !cert) return (await privateAddresses()).map((ip) => `http://${ip}:${opts.port}`);
+    return stop("Board isn't open to other networks right now. See `board network`.");
+  };
+
+  switch (sub) {
+    case undefined:
+    case "list": {
+      const entries = access.list();
+      if (entries.length === 0) console.log("Nobody has a key. This computer and your tailnet don't need one.");
+      const wide = Math.max(...entries.map((e) => e.name.length));
+      for (const e of entries) {
+        const used = e.usedAt ? `used ${timeAgoShort(e.usedAt)} from ${e.usedFrom}` : `made ${timeAgoShort(e.createdAt)}, not used yet`;
+        console.log(`  ${ansi.bold(e.name.padEnd(wide))}  ${e.kind === "agent" ? "agent " : "person"}  ${ansi.dim(`${e.id}  ${used}`)}`);
+      }
+      break;
+    }
+
+    case "add": {
+      if (!what) stop("Usage: board access add <name>");
+      const url = plainest(await addresses());
+      const lines = keyLines(url, access.add("agent", what).key);
+      // For `board access add ci | pbcopy`
+      if (!tty) {
+        console.log(lines.any);
+        break;
+      }
+      console.log(`\nGive ${ansi.bold(what)} this line. Its key is in there, and is shown only now.\n`);
+      console.log(ansi.cyan(lines.any));
+      console.log(`\n${ansi.dim("Or connect it as an MCP server.")}\n`);
+      console.log(`${ansi.bold("Claude Code")}\n${lines.claude}\n`);
+      console.log(`${ansi.bold("Codex")}\n${lines.codex}\n`);
+      console.log(`${ansi.bold("Cursor and others")}\n${lines.json}\n`);
+      console.log(`${ansi.dim("To have a machine's T3 threads here too, run this on it.")}\n${lines.join}\n`);
+      break;
+    }
+
+    case "invite": {
+      const open = await addresses();
+      const { code } = access.invite();
+      const url = easiest(open);
+      if (!tty) {
+        console.log(`${url}/signin#code=${code}`);
+        break;
+      }
+      console.log(`\nOpen this on the device. It works once, for ${CODE_MINUTES} minutes.\n`);
+      console.log(`  ${ansi.cyan(`${url}/signin#code=${code}`)}\n`);
+      console.log(`Or open ${ansi.bold(url)} there and type ${ansi.bold(code)}`);
+      if (plainest(open) !== url) console.log(ansi.dim(`If that name doesn't open, use ${plainest(open)}`));
+      console.log("");
+      break;
+    }
+
+    case "remove": {
+      if (!what) stop("Usage: board access remove <name or id>");
+      const entries = access.list();
+      const found = entries.filter((e) => e.id === what);
+      if (found.length === 0) found.push(...entries.filter((e) => e.name.toLowerCase() === what.toLowerCase()));
+      if (found.length === 0) stop(`Nobody here is called "${what}". See \`board access\`.`);
+      if (found.length > 1) {
+        stop(`There are ${found.length} called "${what}". Remove one by its ID:\n${found.map((e) => `  board access remove ${e.id}   ${e.usedFrom ? `last used from ${e.usedFrom}` : "not used yet"}`).join("\n")}`);
+      }
+      access.remove(found[0]!.id);
+      console.log(`${ansi.green("✓")} ${found[0]!.name} no longer has access.`);
+      break;
+    }
+
+    default:
+      stop("Usage: board access [add <name> | invite | remove <name or id>]");
+  }
+  access.close();
+}

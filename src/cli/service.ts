@@ -97,6 +97,7 @@ export interface InstallServiceOptions {
   name?: string;
   url?: string;
   bind?: string;
+  network?: string | true;
 }
 
 export async function installLaunchdService(
@@ -130,6 +131,7 @@ export async function installLaunchdService(
   if (opts.name) programArgs.push("--name", opts.name);
   if (opts.url) programArgs.push("--url", opts.url);
   if (opts.bind) programArgs.push("--bind", opts.bind);
+  if (opts.network) programArgs.push("--network", ...(opts.network === true ? [] : [opts.network]));
   if (opts.tailscale === false) programArgs.push("--no-tailscale");
   if (opts.t3 === false) programArgs.push("--no-t3");
   if (opts.notify) programArgs.push("--notify");

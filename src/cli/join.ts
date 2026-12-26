@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { outwardAddress } from "../server/network";
 import { homeNote } from "../shared/home";
 import { detectLocalT3Url, getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { hasLocalT3 } from "../t3/reader";
@@ -18,14 +20,28 @@ export interface JoinFlags {
   port: number;
   host?: string;
   bind?: string;
+  key?: string;
 }
+
+const addressOf = async (url: string) => {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  return (await lookup(host).catch(() => null))?.address ?? host;
+};
 
 export async function runJoin(flags: JoinFlags): Promise<void> {
   const hubUrl = flags.hubUrl.replace(/\/$/, "");
   const ts = await getTailscaleInfo();
   const host = flags.host || ts.hostName || getLocalHostname();
 
-  saveConfig({ ...loadConfig(), url: hubUrl });
+  const config = loadConfig();
+  const key = flags.key ?? (process.env.BOARD_KEY || (config.url === hubUrl ? config.key : undefined));
+  const res = await fetch(`${hubUrl}/api/health`, { headers: key ? { authorization: `Bearer ${key}` } : {}, redirect: "error", signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (res?.status === 401) {
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    console.error(error ?? "This board needs a key: board join <url> --key <key>");
+    process.exit(1);
+  }
+  saveConfig({ ...config, url: hubUrl, key });
 
   console.log("");
   console.log(
@@ -50,7 +66,9 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
   }
 
   const t3Url = await detectLocalT3Url();
-  const relayPublicUrl = ts.available && ts.dnsName ? `http://${ts.dnsName}:${flags.port}` : null;
+  // With a key it isn't on the tailnet, so be where it can call back: the address this computer has towards it
+  const towards = key ? await outwardAddress(await addressOf(hubUrl)) : null;
+  const relayPublicUrl = towards ? `http://${towards}:${flags.port}` : ts.available && ts.dnsName ? `http://${ts.dnsName}:${flags.port}` : null;
 
   const relay = startRemoteT3Relay({
     hubUrl,
@@ -58,7 +76,8 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
     t3Url,
     relayPort: flags.port,
     relayPublicUrl,
-    bind: flags.bind ?? (ts.available ? ts.ipv4 : null) ?? "127.0.0.1",
+    key,
+    bind: flags.bind ?? towards ?? (ts.available ? ts.ipv4 : null) ?? "127.0.0.1",
   });
 
   console.log(checkLine(true, "hub", hubUrl));

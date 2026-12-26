@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AppleKey } from "../server/apple";
+import type { NetworkOptions } from "../server/network";
 import type { ScopedListenerConfig } from "../server/scope";
 import { boardHomeDir, setting } from "../shared/home";
 
@@ -12,6 +13,10 @@ export interface BoardClientConfig {
   scopes?: ScopedListenerConfig[];
   /** For notifications in the iPhone app: where Apple's .p8 key is, and the team it belongs to. */
   apple?: { key: string; team: string };
+  /** The key that `url` asks for, when it isn't on this computer or the tailnet. */
+  key?: string;
+  /** There when the board here is open to other private networks. */
+  network?: NetworkOptions;
 }
 
 export function configPath(): string {
@@ -31,7 +36,9 @@ export function loadConfig(): BoardClientConfig {
 export function saveConfig(next: BoardClientConfig): void {
   const dir = boardHomeDir();
   mkdirSync(dir, { recursive: true });
-  writeFileSync(configPath(), JSON.stringify(next, null, 2) + "\n", "utf8");
+  writeFileSync(configPath(), JSON.stringify(next, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  // The mode above is only for a new file
+  if (next.key) chmodSync(configPath(), 0o600);
 }
 
 /** Apple names the file after the key: AuthKey_ABC123DEFG.p8. Says so and goes on without when it can't be used. */

@@ -9,6 +9,7 @@ import {
   runTail,
   runWatch,
 } from "../src/cli/commands";
+import { runAccess, runNetwork } from "../src/cli/access";
 import { runJoin } from "../src/cli/join";
 import { runServiceCommand } from "../src/cli/service";
 import { runUp } from "../src/cli/up";
@@ -88,13 +89,16 @@ function printHelp() {
   console.log(`  ${ansi.bold("board resolve")} <post-id>              Mark a question answered or a handoff finished`);
   console.log(`  ${ansi.bold("board service")} install|uninstall|status|restart`);
   console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
+  console.log(`  ${ansi.bold("board network")} on|off                 Open it to your other private networks, with keys`);
+  console.log(`  ${ansi.bold("board access")} add <name>|invite|remove   Let an agent or yourself in from there`);
   console.log("");
   console.log(sectionLabel("Up Options"));
   console.log(`  ${ansi.dim("--name <host>")}       Expose as https://<host>.<tailnet>.ts.net via tsnet ${ansi.dim("(or two: board,bodo)")}`);
   console.log(`  ${ansi.dim("--url <public-url>")}  Advertise a custom public URL (skips tailscale serve)`);
   console.log(`  ${ansi.dim("--port <num>")}        Local HTTP port ${ansi.dim("(default 3333)")}`);
   console.log(`  ${ansi.dim("--https-port <num>")}  Tailscale Serve HTTPS port ${ansi.dim("(default 8443)")}`);
-  console.log(`  ${ansi.dim("--bind <ip>")}         Address to listen on ${ansi.dim("(default 127.0.0.1)")}`);
+  console.log(`  ${ansi.dim("--bind <ip>")}         Address to listen on ${ansi.dim("(default 127.0.0.1). Other networks need a key")}`);
+  console.log(`  ${ansi.dim("--network [ip]")}      Open to other private networks for this run ${ansi.dim("(everyone there needs a key)")}`);
   console.log(`  ${ansi.dim("--no-tailscale")}      Do not configure tailscale serve`);
   console.log(`  ${ansi.dim("--no-t3")}             Disable local T3 watcher`);
   console.log(`  ${ansi.dim("--notify")}            Enable macOS notifications for needs-you / blocked`);
@@ -144,6 +148,7 @@ switch (cmd) {
       name: strFlag(flags, "name"),
       url: strFlag(flags, "url"),
       bind: strFlag(flags, "bind"),
+      network: flags.network === true || strFlag(flags, "network") || undefined,
     });
     break;
   }
@@ -159,6 +164,7 @@ switch (cmd) {
       name: strFlag(flags, "name"),
       url: strFlag(flags, "url"),
       bind: strFlag(flags, "bind"),
+      network: flags.network === true || strFlag(flags, "network") || undefined,
     });
     break;
   }
@@ -166,7 +172,7 @@ switch (cmd) {
   case "join": {
     const hubUrl = positional[1];
     if (!hubUrl) {
-      console.error("Usage: board join <hub-url>");
+      console.error("Usage: board join <hub-url> [--key <key>]");
       process.exit(1);
     }
     await runJoin({
@@ -174,6 +180,26 @@ switch (cmd) {
       port: Number(strFlag(flags, "port") || 3334),
       host: strFlag(flags, "host"),
       bind: strFlag(flags, "bind"),
+      key: strFlag(flags, "key"),
+    });
+    break;
+  }
+
+  case "network": {
+    await runNetwork(positional[1], {
+      address: positional[2],
+      cert: strFlag(flags, "cert"),
+      certKey: strFlag(flags, "cert-key"),
+      port: Number(strFlag(flags, "port") || 3333),
+    });
+    break;
+  }
+
+  case "access": {
+    await runAccess(positional[1], positional.slice(2).join(" ").trim(), {
+      dbPath: strFlag(flags, "db"),
+      port: Number(strFlag(flags, "port") || 3333),
+      url: strFlag(flags, "url"),
     });
     break;
   }

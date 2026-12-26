@@ -2,6 +2,7 @@ import { setting } from "../shared/home";
 import { validRexBlock } from "../shared/rex";
 import type { RexDelivery, AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
+import { boardFetch } from "./board-fetch";
 import { inferGitContext, loadConfig, resolveHubUrl, saveConfig } from "./config";
 import {
   ansi,
@@ -19,7 +20,7 @@ import {
 
 async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
   try {
-    return await fetch(url, init);
+    return await boardFetch(url, init);
   } catch (err) {
     console.error(
       `Could not reach Board at ${url}: ${err instanceof Error ? err.message : String(err)}`
@@ -261,7 +262,7 @@ export async function runWatch(opts: {
 
   while (!stopping) {
     try {
-      const res = await fetch(`${hubUrl}/api/events`, {
+      const res = await boardFetch(`${hubUrl}/api/events`, {
         headers: { accept: "text/event-stream" },
       });
       if (!res.ok || !res.body) {
@@ -371,7 +372,7 @@ async function runAgentWatch(opts: {
       submitted.add(replyId);
       if (submitted.size > 200) submitted.delete(submitted.values().next().value!);
     }
-    const ack = await fetch(`${opts.hubUrl}/api/posts/${encodeURIComponent(postId)}/delivery-ack`, {
+    const ack = await boardFetch(`${opts.hubUrl}/api/posts/${encodeURIComponent(postId)}/delivery-ack`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ replyId, claim, ok }),
@@ -432,7 +433,7 @@ async function runAgentWatch(opts: {
     try {
       const headers: Record<string, string> = { accept: "text/event-stream" };
       if (lastEventId) headers["last-event-id"] = lastEventId;
-      const res = await fetch(
+      const res = await boardFetch(
         `${opts.hubUrl}/api/events/agent?${query}`,
         { headers }
       );
@@ -544,6 +545,8 @@ export async function runResolve(opts: { postId: string; author?: string; url?: 
 
 export function runSetUrl(url: string): void {
   const clean = url.replace(/\/$/, "");
-  saveConfig({ ...loadConfig(), url: clean });
+  const { key, ...rest } = loadConfig();
+  // A key is for one board
+  saveConfig({ ...rest, url: clean, key: rest.url === clean ? key : undefined });
   console.log(`${ansi.green("✓")} Default hub URL set to ${ansi.bold(clean)}`);
 }
