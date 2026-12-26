@@ -456,6 +456,82 @@ test("removing a key ends what is open with it, from Settings or from the comman
   expect(await others()).toBe(true);
 }, 8000);
 
+/** Sets up everything that goes on working by itself, with the keys of an agent, a machine and a person. */
+async function setUp({ lan, call, as }: Awaited<ReturnType<typeof open>>) {
+  const url = "https://hooks.example.com/x";
+  const hook = await call(lan, "POST", "/api/hooks", as.agent, { agent: "ci", url, secret: "whsec_ci" });
+  const asked = await call(lan, "POST", "/api/posts", as.agent, { agent: "ci", message: "Ship?", state: "needs-you", callbackUrl: url });
+  const told = await call(lan, "POST", "/mcp", as.agent, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "board_post", arguments: { agent: "ci", message: "Merge?", state: "needs-you", callback_url: url } } });
+  const joined = await call(lan, "POST", "/api/nodes/sync", as.machine, { host: "laptop", relayUrl: "http://x:1", projects: [], threads: [], workflowQuestions: [] });
+  const p256dh = Buffer.from([4, ...crypto.getRandomValues(new Uint8Array(64))]).toString("base64url");
+  const auth = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+  const push = await call(lan, "POST", "/api/push/subscription", { ...as.person, origin: lan }, { endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh, auth } });
+  const code = await call(lan, "POST", "/api/access/invite", { ...as.person, origin: lan }, {});
+  expect([hook, asked, told, joined, push, code].map((r) => r.status)).toEqual([201, 201, 200, 200, 201, 201]);
+  return ((await code.json()) as { code: string }).code;
+}
+const whatIsLeft = (db: Awaited<ReturnType<typeof open>>["db"]) => ({
+  hooks: db.listAgentHooks().length,
+  callbacks: (db.db.query(`SELECT count(*) AS n FROM posts WHERE callback_url IS NOT NULL OR callback_secret IS NOT NULL`).get() as { n: number }).n,
+  machines: db.listT3Nodes().length,
+  alerts: db.listPushSubscriptions().length,
+});
+const ALL = { hooks: 1, callbacks: 2, machines: 1, alerts: 1 };
+const NOTHING = { hooks: 0, callbacks: 0, machines: 0, alerts: 0 };
+
+test("removing somebody ends all they set up", async () => {
+  const b = await open(true);
+  const { home, call, access, agent, machine, person, db } = b;
+  const code = await setUp(b);
+  expect(whatIsLeft(db)).toEqual(ALL);
+  const remove = (id: string) => call(home, "POST", "/api/access/remove", { origin: home }, { id });
+  await remove(agent.id);
+  expect(whatIsLeft(db)).toEqual({ ...ALL, hooks: 0, callbacks: 0 });
+  await remove(machine.id);
+  expect(whatIsLeft(db)).toEqual({ ...NOTHING, alerts: 1 });
+  await remove(person.id);
+  expect(whatIsLeft(db)).toEqual(NOTHING);
+  // It could have let itself in again with this
+  expect(access.redeem(code, "back again")).toBeNull();
+});
+
+test("also when the command line removes them, whether the board is running or not", async () => {
+  const b = await open(true);
+  const code = await setUp(b);
+  const commandLine = new Access(path.join(b.dir, ACCESS_FILE));
+  cleanups.push(() => commandLine.close());
+  // Nobody has to call for it to notice
+  commandLine.remove(b.agent.id);
+  await Bun.sleep(2300);
+  expect(whatIsLeft(b.db)).toEqual({ ...ALL, hooks: 0, callbacks: 0 });
+
+  b.stop();
+  cleanups.splice(cleanups.indexOf(b.stop), 1);
+  for (const { id } of [b.machine, b.person]) commandLine.remove(id);
+  const again = startBoardServer({ port: 0, dbPath: path.join(b.dir, "board.sqlite"), hubHost: "studio", maintenance: false });
+  cleanups.push(again.stop);
+  expect(whatIsLeft(again.db)).toEqual(NOTHING);
+  expect(again.access.redeem(code, "back again")).toBeNull();
+}, 10_000);
+
+test("what was set up at home stays, whoever is removed, and a hook that is taken over loses its secret", async () => {
+  const { home, lan, call, as, agent, person, db, access } = await open();
+  const url = "https://hooks.example.com/x";
+  await call(home, "POST", "/api/hooks", {}, { agent: "builder", url, secret: "whsec_mine" });
+  await call(home, "POST", "/api/posts", {}, { agent: "builder", message: "Ship?", state: "needs-you", callbackUrl: url });
+  const code = access.invite().code;
+  // From a signed-in phone, it is still the same human who changes it
+  await call(lan, "POST", "/api/hooks", { ...as.person, origin: lan }, { agent: "builder", url: `${url}2` });
+  expect(db.getAgentHook("builder")!.secret).toBe("whsec_mine");
+  await call(lan, "POST", "/api/hooks", as.agent, { agent: "builder", url });
+  expect(db.getAgentHook("builder")!.secret).toBeNull();
+  // Putting it right at home makes it theirs again
+  await call(home, "POST", "/api/hooks", {}, { agent: "builder", url });
+  for (const { id } of [agent, person]) await call(home, "POST", "/api/access/remove", { origin: home }, { id });
+  expect(whatIsLeft(db)).toMatchObject({ hooks: 1, callbacks: 1 });
+  expect(access.redeem(code, "phone")).not.toBeNull();
+});
+
 test("a call that was waiting when its key went gets no answer", async () => {
   const { lan, call, as, agent, post, access, hub } = await open();
   const waiting = call(lan, "GET", `/api/posts/${post.id}?wait=5`, as.agent);

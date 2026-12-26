@@ -96,7 +96,7 @@ function createFetchHandler(
     const peer = () => peers.find(callerIp(req, server.requestIP(req)?.address));
 
     if (url.pathname === "/mcp") {
-      return handleMcpRequest(req, hub, peer, scope, effectiveBoardUrl);
+      return handleMcpRequest(req, hub, peer, scope, effectiveBoardUrl, visit?.who);
     }
 
     if (LLMS_PATHS.has(url.pathname.toLowerCase())) {
@@ -174,6 +174,8 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     isInstructions: (pathname) => LLMS_PATHS.has(pathname.toLowerCase()),
     addresses: () => network?.addresses() ?? [],
   });
+  // The command line can have removed somebody while the board was down
+  guard.sweep();
   const handler = createFetchHandler(hub, peers, web);
 
   const server = Bun.serve({

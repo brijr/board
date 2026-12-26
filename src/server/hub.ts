@@ -160,6 +160,8 @@ export interface PostContext {
   scope?: ScopeContext;
   /** Written on the primary board itself, so it is the human's word. */
   byHuman?: boolean;
+  /** The key it came in with, from a network that needs one. */
+  keyId?: string | null;
 }
 
 export class BoardHub {
@@ -911,7 +913,7 @@ export class BoardHub {
         input.replaceKey &&
         (input.state === "done" || this.db.hasWaitingHandoff(input.agent ?? "", to, input.replaceKey.trim()))
     );
-    const post = this.db.createPost(input, fallbackHost);
+    const post = this.db.createPost(input, fallbackHost, ctx.keyId);
     this.emit({ type: "post", data: post });
     const wake = this.wakeRecipient(post, ctx, repeats);
     const settled = this.answerAlways(post);

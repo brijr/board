@@ -187,7 +187,7 @@ export class PushSender {
    * Returns why the subscription can't be used, or null when it was saved. `device` is the machine it
    * came from, if the tailnet knows it.
    */
-  subscribe(input: unknown, device: string | null = null): string | null {
+  subscribe(input: unknown, device: string | null = null, keyId: string | null = null): string | null {
     const { endpoint, keys, showQuestion, topic } = (input ?? {}) as {
       endpoint?: unknown;
       keys?: Record<string, unknown>;
@@ -211,7 +211,7 @@ export class PushSender {
       device,
       ...(app && { topic: topic as string }),
       ...(typeof showQuestion === "boolean" && { showQuestion }),
-    });
+    }, keyId);
     return null;
   }
 

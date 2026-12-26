@@ -50,6 +50,9 @@ export interface PushLogEntry {
   error: string | null;
 }
 
+/** With what only the server needs to know. */
+type StoredHook = AgentHookSummary & { secret: string | null; keyId: string | null };
+
 export interface StoredT3Node {
   host: string;
   t3Url: string | null;
@@ -383,8 +386,11 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN taken_at TEXT;
        UPDATE posts SET taken_at = ''
        WHERE to_target IS NOT NULL AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 days');`,
-      // The key it joined with, from a network that needs one
+      // The key each came in with, from a network that needs one
       `ALTER TABLE t3_nodes ADD COLUMN key_id TEXT;`,
+      `ALTER TABLE agent_hooks ADD COLUMN key_id TEXT;`,
+      `ALTER TABLE push_subscriptions ADD COLUMN key_id TEXT;`,
+      `ALTER TABLE posts ADD COLUMN key_id TEXT;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -392,10 +398,13 @@ export class BoardDb {
         // Column already exists
       }
     }
-    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_posts_scope ON posts(scope);`);
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_posts_scope ON posts(scope);
+      CREATE INDEX IF NOT EXISTS idx_posts_callback_key ON posts(key_id) WHERE callback_url IS NOT NULL;
+    `);
   }
 
-  createPost(input: CreatePostInput, fallbackHost: string): Post {
+  createPost(input: CreatePostInput, fallbackHost: string, keyId: string | null = null): Post {
     const id = makeId("post");
     const createdAt = new Date().toISOString();
     const agent = (input.agent || "agent").trim().slice(0, 80);
@@ -467,8 +476,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, scope, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, scope, key_id, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL)`
       )
       .run(
         id,
@@ -496,7 +505,8 @@ export class BoardDb {
         callbackSecret,
         rexBlock,
         rexSession,
-        scope
+        scope,
+        keyId
       );
 
     if (input.supersedes) {
@@ -1596,10 +1606,16 @@ export class BoardDb {
     };
   }
 
-  /** Drops what came in with keys that no longer work. Says whether there was anything. */
+  /** Ends what was set up with keys that no longer work: machines, web hooks and alerts. Says whether there was anything. */
   forgetKeys(live: string[]): boolean {
     const gone = `key_id IS NOT NULL AND key_id NOT IN (SELECT value FROM json_each(?1))`;
-    return this.db.query(`DELETE FROM t3_nodes WHERE ${gone}`).run(JSON.stringify(live)).changes > 0;
+    const ended = [
+      `DELETE FROM t3_nodes WHERE ${gone}`,
+      `DELETE FROM agent_hooks WHERE ${gone}`,
+      `DELETE FROM push_subscriptions WHERE ${gone}`,
+      `UPDATE posts SET callback_url = NULL, callback_secret = NULL WHERE callback_url IS NOT NULL AND ${gone}`,
+    ].map((sql) => this.db.query(sql).run(JSON.stringify(live)).changes);
+    return ended.some((n) => n > 0);
   }
 
   markAlertNotified(alertKey: string): boolean {
@@ -1666,16 +1682,18 @@ export class BoardDb {
     }));
   }
 
-  savePushSubscription(sub: PushSubscriptionKeys, keep = 20): void {
+  /** `keyId` is what the device got in with, if it needed that. */
+  savePushSubscription(sub: PushSubscriptionKeys, keyId: string | null = null, keep = 20): void {
     this.db
       .query(
-        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question, device, topic)
-         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1), ?6, ?7)
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question, device, topic, key_id)
+         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1), ?6, ?7, ?8)
          ON CONFLICT(endpoint) DO UPDATE SET
            p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at,
-           show_question = coalesce(?5, show_question), device = coalesce(?6, device), topic = excluded.topic`
+           show_question = coalesce(?5, show_question), device = coalesce(?6, device), topic = excluded.topic,
+           key_id = excluded.key_id`
       )
-      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null, sub.device ?? null, sub.topic ?? null);
+      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null, sub.device ?? null, sub.topic ?? null, keyId);
     // Apple gives a phone a new name now and then, and the old one goes on working for a while
     if (sub.topic) {
       this.db
@@ -2130,12 +2148,12 @@ export class BoardDb {
   }
 
   /** Internal server-only lookup for a post's optional per-post webhook callback. */
-  getPostCallback(postId: string): { url: string; secret: string | null } | null {
+  getPostCallback(postId: string): { url: string; secret: string | null; keyId: string | null } | null {
     const row = this.db
-      .query(`SELECT callback_url, callback_secret FROM posts WHERE id = ?1`)
-      .get(postId) as { callback_url: string | null; callback_secret: string | null } | null;
+      .query(`SELECT callback_url, callback_secret, key_id FROM posts WHERE id = ?1`)
+      .get(postId) as { callback_url: string | null; callback_secret: string | null; key_id: string | null } | null;
     if (!row?.callback_url) return null;
-    return { url: row.callback_url, secret: row.callback_secret ?? null };
+    return { url: row.callback_url, secret: row.callback_secret ?? null, keyId: row.key_id };
   }
 
   /** Registers or updates an outbound webhook for an agent (e.g. Grok Bot routine trigger). */
@@ -2144,6 +2162,8 @@ export class BoardDb {
     url: string;
     secret?: string | null;
     events?: HookEvent[];
+    /** What whoever set it up got in with, if they needed that. */
+    keyId?: string | null;
   }): AgentHookSummary {
     const agent = input.agent.trim().replace(/^@/, "").slice(0, 80);
     const now = new Date().toISOString();
@@ -2159,16 +2179,17 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO agent_hooks (agent, url, secret, events_json, created_at, updated_at, last_sent_at, last_status, last_error)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, NULL, NULL)
+        `INSERT INTO agent_hooks (agent, url, secret, events_json, created_at, updated_at, last_sent_at, last_status, last_error, key_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, NULL, NULL, ?6)
          ON CONFLICT(agent) DO UPDATE SET
            agent = excluded.agent,
            url = excluded.url,
            secret = excluded.secret,
            events_json = excluded.events_json,
-           updated_at = excluded.updated_at`
+           updated_at = excluded.updated_at,
+           key_id = excluded.key_id`
       )
-      .run(agent, input.url.trim(), nextSecret, JSON.stringify(events), now);
+      .run(agent, input.url.trim(), nextSecret, JSON.stringify(events), now, input.keyId ?? null);
 
     return this.toHookSummary(this.getAgentHook(agent)!);
   }
@@ -2198,7 +2219,7 @@ export class BoardDb {
   }
 
   /** Internal server-only lookup for an agent's webhook including its signing secret. */
-  getAgentHook(agent: string): (AgentHookSummary & { secret: string | null }) | null {
+  getAgentHook(agent: string): StoredHook | null {
     const name = agent.trim().replace(/^@/, "");
     if (!name) return null;
     const row = this.db
@@ -2228,13 +2249,14 @@ export class BoardDb {
       .run(new Date().toISOString(), status, error, name);
   }
 
-  private mapAgentHook(row: Record<string, unknown>): AgentHookSummary & { secret: string | null } {
+  private mapAgentHook(row: Record<string, unknown>): StoredHook {
     const secret = row.secret ? String(row.secret) : null;
     return {
       agent: String(row.agent),
       url: String(row.url),
       hasSecret: Boolean(secret),
       secret,
+      keyId: row.key_id ? String(row.key_id) : null,
       events: normalizeHookEvents(parseList(row.events_json) as HookEvent[]),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -2244,8 +2266,8 @@ export class BoardDb {
     };
   }
 
-  private toHookSummary(hook: AgentHookSummary & { secret?: string | null }): AgentHookSummary {
-    const { secret: _secret, ...summary } = hook;
+  private toHookSummary(hook: StoredHook): AgentHookSummary {
+    const { secret: _secret, keyId: _keyId, ...summary } = hook;
     return summary;
   }
 

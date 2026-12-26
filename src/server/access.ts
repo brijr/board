@@ -34,6 +34,7 @@ export class Access {
   private db: Database;
   /** When each key's last use was written down, which is enough once a minute. */
   private noted = new Map<string, number>();
+  private removed = 0;
 
   constructor(file: string) {
     if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
@@ -51,7 +52,8 @@ export class Access {
         used_at TEXT,
         used_from TEXT
       );
-      CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, until INTEGER NOT NULL);
+      -- key_id is the device that made it, when that needed a key itself
+      CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, until INTEGER NOT NULL, key_id TEXT);
     `);
   }
 
@@ -103,19 +105,28 @@ export class Access {
       .all() as AccessEntry[];
   }
 
+  /** Also ends the codes that were made with it, or whoever has it could let themselves in again. */
   remove(id: string): boolean {
     this.noted.delete(id);
+    this.removed++;
+    this.db.query(`DELETE FROM codes WHERE key_id = ?`).run(id);
     return this.db.query(`DELETE FROM keys WHERE id = ?`).run(id).changes > 0;
   }
 
-  /** A code that lets one phone or browser in, once. */
-  invite(): { code: string; until: string } {
+  /** Another one each time that somebody, here or on the command line, may have been removed. */
+  version(): string {
+    const { data_version } = this.db.query(`PRAGMA data_version`).get() as { data_version: number };
+    return `${data_version}.${this.removed}`;
+  }
+
+  /** A code that lets one phone or browser in, once. `by` is the key of the device that makes it, if it has one. */
+  invite(by: string | null = null): { code: string; until: string } {
     const now = Date.now();
     this.db.query(`DELETE FROM codes WHERE until < ?`).run(now);
     this.db.query(`DELETE FROM codes WHERE rowid NOT IN (SELECT rowid FROM codes ORDER BY until DESC LIMIT ?)`).run(MAX_CODES - 1);
     const code = random(8);
     const until = now + CODE_MINUTES * MINUTE;
-    this.db.query(`INSERT INTO codes (hash, until) VALUES (?, ?)`).run(hash(code), until);
+    this.db.query(`INSERT INTO codes (hash, until, key_id) VALUES (?, ?, ?)`).run(hash(code), until, by);
     return { code: `${code.slice(0, 4)}-${code.slice(4)}`.toUpperCase(), until: new Date(until).toISOString() };
   }
 

@@ -5,6 +5,7 @@ import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { SHARED_NAME } from "./handoffs";
 import { taskStatus, type BoardHub } from "./hub";
 import type { CreatePostInput, Handoff, Post, Reply } from "../shared/types";
+import type { Who } from "./access";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import { pointsToThread, splitQuestion, waitingPhrase } from "./waiting";
@@ -557,7 +558,8 @@ async function callTool(
   req: Request,
   peer: () => Promise<Peer | null>,
   scope: ScopeContext | undefined,
-  effectiveBoardUrl: string
+  effectiveBoardUrl: string,
+  who?: Who
 ): Promise<ToolResult> {
   const spec = TOOL_ARGS[name as keyof typeof TOOL_ARGS];
   if (!spec) {
@@ -653,7 +655,7 @@ async function callTool(
       rexBlock: input.rexBlock,
       policy: scope?.policy,
     });
-    const post = hub.createPost(input, { scope });
+    const post = hub.createPost(input, { scope, keyId: who?.id });
     const notes = [
       `Asked [${post.state}] ${post.id} on ${effectiveBoardUrl}. ${askedNote(hub, post)}`,
     ];
@@ -707,7 +709,7 @@ async function callTool(
       policy: scope?.policy,
     });
 
-    const { post, wake } = hub.createPostFor(input, { scope });
+    const { post, wake } = hub.createPostFor(input, { scope, keyId: who?.id });
 
     const asks = post.state === "needs-you" || post.state === "blocked";
     const notes = [
@@ -934,7 +936,9 @@ export async function handleMcpRequest(
   peer: () => Promise<Peer | null>,
   scope?: ScopeContext,
   /** The board as the caller reached it. */
-  effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl
+  effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl,
+  /** Who it is, from a network that needs a key. */
+  who?: Who
 ): Promise<Response> {
   const effectiveMcpUrl = `${effectiveBoardUrl}/mcp`;
   if (req.method === "DELETE") {
@@ -1034,7 +1038,7 @@ export async function handleMcpRequest(
         body.params?.arguments && typeof body.params.arguments === "object"
           ? (body.params.arguments as Record<string, unknown>)
           : {};
-      const result = await callTool(hub, toolName, toolArgs, req, peer, scope, effectiveBoardUrl);
+      const result = await callTool(hub, toolName, toolArgs, req, peer, scope, effectiveBoardUrl, who);
       // Told in the names it has
       if (toolName !== asked) for (const part of result.content) part.text = part.text.replace(/\bboard_(?=(?:read|ask|post|reply|t3)\b)/g, "bodo_");
       return rpcResult(id, result, sessionId);

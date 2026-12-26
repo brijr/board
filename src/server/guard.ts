@@ -113,21 +113,28 @@ const refuse = (status: number, error: string, more: Record<string, string> = {}
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
 
 const COOKIE_SECONDS = 400 * 24 * 3600;
-/** How often to look for keys that were removed, which the command line does behind the server's back. */
+/** How often to look whether the command line removed a key, which it does behind the server's back. */
 const CHECK_MS = 2000;
 const MAX_CODE_BODY = 1024;
 
 export class Guard {
   /** Live streams by the key they came in with, to end them when it goes. */
   private streams = new Map<string, Set<() => void>>();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private timer: ReturnType<typeof setInterval>;
+  private swept = "";
   /** Apart, so an agent with an old key doesn't keep a person on the same computer from signing in. */
   private keys = new Guesses();
   private codes = new Guesses();
   /** By connection. A program that passes others on can be made to say that each try is somebody else's. */
   private connections = new Guesses(100);
 
-  constructor(private opts: GuardOptions) {}
+  constructor(private opts: GuardOptions) {
+    // Also while nobody calls, since alerts and web hooks go out without that
+    this.timer = setInterval(() => {
+      if (opts.access.version() !== this.swept) this.sweep();
+    }, CHECK_MS);
+    this.timer.unref?.();
+  }
 
   /** What a listener answers with. */
   wrap(handler: Handler, at: At = {}) {
@@ -196,7 +203,6 @@ export class Guard {
       return this.turnAway(req, url, isInstructions(url.pathname), sent !== null);
     }
 
-    this.timer ??= setInterval(() => this.sweep(), CHECK_MS);
     const isNew = access.used(allowed.id, from);
     // Now the rest of the server can tell them apart for certain, by what it goes by anyway
     let passed: Request = req;
@@ -284,7 +290,7 @@ export class Guard {
     if (req.method !== "POST") return refuse(404, `No ${req.method} endpoint at ${url.pathname}.`);
     if (!human) return refuse(403, "Only the human can change this, from the board itself or with `board access`.");
     const body = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; id?: unknown };
-    if (url.pathname === "/api/access/invite") return json(access.invite(), 201);
+    if (url.pathname === "/api/access/invite") return json(access.invite(you), 201);
     if (url.pathname === "/api/access/agent") {
       const name = typeof body.name === "string" ? body.name.trim() : "";
       if (!name) return refuse(400, "Body: `name` is required.");
@@ -385,16 +391,16 @@ export class Guard {
     if (open?.size === 0) this.streams.delete(id);
   }
 
-  /** Ends what belongs to keys that have been removed: their streams, and machines that joined with them. */
+  /** Ends what belongs to keys that have been removed: their streams, and what was set up with them. */
   sweep(): void {
     const { access, hub } = this.opts;
+    this.swept = access.version();
     for (const [id, open] of this.streams) if (!access.isLive(id)) for (const end of [...open]) end();
     if (hub.db.forgetKeys(access.live())) hub.notifyHooksChanged();
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    clearInterval(this.timer);
     for (const open of [...this.streams.values()]) for (const end of [...open]) end();
   }
 }

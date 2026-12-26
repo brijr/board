@@ -423,10 +423,12 @@ export async function handleApiRequest(
       Object.hasOwn(body, "secret") &&
       (body.secret === null || (typeof body.secret === "string" && body.secret.trim() === ""));
     const secret = clearSecret ? null : (checked.value.secret as string | undefined);
-    const existed = Boolean(hub.db.getAgentHook(agent));
-    const saved = hub.db.upsertAgentHook({ agent, url: urlCheck.url, secret, events });
+    const before = hub.db.getAgentHook(agent);
+    // An agent that sends somebody else's hook to its own address doesn't get their secret with it
+    const known = who?.kind !== "agent" || before?.keyId === who.id;
+    const saved = hub.db.upsertAgentHook({ agent, url: urlCheck.url, secret: known ? secret : (secret ?? null), events, keyId: who?.id });
     hub.notifyHooksChanged();
-    return json(saved, existed ? 200 : 201);
+    return json(saved, before ? 200 : 201);
   }
 
   const hookTestMatch = pathname.match(/^\/api\/hooks\/([^/]+)\/test$/);
@@ -544,7 +546,7 @@ export async function handleApiRequest(
       rexBlock: input.rexBlock,
       policy: scope?.policy,
     });
-    const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human });
+    const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human, keyId: who?.id });
     if (human) return json(post, 201);
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
     if (wake) hints.unshift(wake);
@@ -766,7 +768,7 @@ export async function handleApiRequest(
       const body = await readJson<Record<string, unknown>>(req);
       const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
       if (pathname === "/api/push/subscription" && req.method === "POST") {
-        const error = hub.push.subscribe(body, (await peer())?.name);
+        const error = hub.push.subscribe(body, (await peer())?.name, who?.id);
         return error ? badRequest(error) : json({ ok: true }, 201);
       }
       if (pathname === "/api/push/subscription" && req.method === "DELETE") {
