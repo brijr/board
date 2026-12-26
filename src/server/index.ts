@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { Access } from "./access";
 import { handleApiRequest } from "./api";
 import { BoardDb, defaultDbPath } from "./db";
-import { Guard, type Handler } from "./guard";
+import { Guard, type Handler, type Helper } from "./guard";
 import { BoardHub } from "./hub";
 import { startMaintenanceScheduler } from "./maintenance";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
@@ -60,6 +61,7 @@ export interface RunningBoardServer {
   scoped: RunningScopedListener[];
   access: Access;
   names: OwnNames;
+  helper: Helper;
   network: NetworkListeners | null;
   stop: () => void;
 }
@@ -163,6 +165,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   });
   const peers = opts.peers ?? new PeerLookup();
   const names = opts.names ?? new OwnNames(peers);
+  const helper: Helper = { key: randomUUID(), old: false };
 
   const access = new Access(dbPath === ":memory:" ? dbPath : path.join(path.dirname(dbPath), ACCESS_FILE));
   hub.keyKind = (id) => access.kindOf(id);
@@ -174,6 +177,8 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     isInstructions: (pathname) => LLMS_PATHS.has(pathname.toLowerCase()),
     addresses: () => network?.addresses() ?? [],
     names,
+    peers,
+    helper,
   });
   // The command line can have removed somebody while the board was down
   guard.sweep();
@@ -224,6 +229,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     scoped,
     access,
     names,
+    helper,
     network,
     stop: () => {
       maintenance?.stop();

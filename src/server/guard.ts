@@ -12,6 +12,7 @@ import { type Access, Guesses, type Who } from "./access";
 import type { BoardHub } from "./hub";
 import { rejectCrossSite, rejectOtherName } from "./origin";
 import { OwnNames } from "./own-names";
+import { PeerLookup } from "./peers";
 import type { ScopeContext } from "./scope";
 import { deviceName, HOW_TO_GET_IN, signInWithCode } from "./signin-page";
 import { whyNotCall } from "./webhook";
@@ -48,6 +49,9 @@ export interface GuardOptions {
   addresses: () => string[];
   /** What this computer is called. */
   names?: OwnNames;
+  /** Who is on the tailnet. */
+  peers?: PeerLookup;
+  helper?: Helper;
 }
 
 type Routes = ReadonlyArray<[method: string, path: RegExp]>;
@@ -88,21 +92,31 @@ const whyNot = (kind: AccessKind, method: string, pathname: string): string =>
 
 /**
  * The address a request comes from. When a program on this computer passed it on, that is what the
- * program says: the last one in the list, since whatever a caller wrote itself comes before it. Every
- * header has to agree that it came from home, because a proxy may set one and let the caller have
- * another. Empty when it was passed on without saying for whom.
+ * program says: the last one in the list, since whatever a caller wrote itself comes before it. There is
+ * one for every header that says it, because a proxy may set one and let the caller have another, and
+ * then they all have to be at home. Empty when it was passed on without saying for whom.
  */
-export function callerAddress(req: Request, socketIp: string | undefined, isOwn = isLoopback): string {
+export function callerAddresses(req: Request, socketIp: string | undefined, isOwn = isLoopback): string[] {
   const ip = bareIp(socketIp);
-  if (!isOwn(ip)) return ip;
+  if (!isOwn(ip)) return [ip];
   const said = ["x-forwarded-for", "x-real-ip"].map((name) => req.headers.get(name)).filter((value) => value !== null);
-  const hops = said.map((value) => bareIp(value.split(",").at(-1)));
-  if (hops.length > 0 && !req.headers.has("forwarded")) return hops.find((hop) => !isHome(hop)) ?? hops[0]!;
-  return PASSED_ON.some((name) => req.headers.has(name)) ? "" : ip;
+  if (said.length > 0 && !req.headers.has("forwarded")) return said.map((value) => bareIp(value.split(",").at(-1)));
+  return PASSED_ON.some((name) => req.headers.has(name)) ? [""] : [ip];
 }
 
 const PASSED_ON = ["forwarded", "via", "x-forwarded-host", "x-forwarded-proto"];
-const isHome = (ip: string) => isLoopback(ip) || isTailnet(ip);
+
+/**
+ * The board's own Tailscale programs, started by it. They only pass on callers from a tailnet, which can
+ * be another one than this computer's.
+ */
+export interface Helper {
+  /** What they send to show that it is them. */
+  key: string;
+  /** One is from an earlier version and doesn't send it. */
+  old: boolean;
+}
+const HELPER_HEADER = "x-board-helper";
 
 /** Whether an address is this computer's. */
 const isThisComputer = (ip: string) =>
@@ -133,9 +147,11 @@ export class Guard {
   /** By connection. A program that passes others on can be made to say that each try is somebody else's. */
   private connections = new Guesses(100);
   private names: OwnNames;
+  private peers: PeerLookup;
 
   constructor(private opts: GuardOptions) {
-    this.names = opts.names ?? new OwnNames();
+    this.peers = opts.peers ?? new PeerLookup();
+    this.names = opts.names ?? new OwnNames(this.peers);
     // Also while nobody calls, since alerts and web hooks go out without that
     this.timer = setInterval(() => {
       if (opts.access.version() !== this.swept) this.sweep();
@@ -147,8 +163,10 @@ export class Guard {
   wrap(handler: Handler, at: At = {}) {
     return async (req: Request, server: Server): Promise<Response> => {
       const socketIp = bareIp(server.requestIP(req)?.address);
-      const from = callerAddress(req, socketIp, isThisComputer);
-      if (!at.network && isHome(from)) return this.atHome(req, server, handler, at.scope);
+      const said = callerAddresses(req, socketIp, isThisComputer);
+      const stranger = await this.stranger(req, said, isThisComputer(socketIp));
+      const from = stranger ?? said[0]!;
+      if (!at.network && stranger === undefined) return this.atHome(req, server, handler, at.scope);
       try {
         return await this.fromOutside(req, server, handler, socketIp, from, at);
       } catch (err) {
@@ -158,6 +176,17 @@ export class Guard {
         return refuse(500, "Something went wrong in Board. Its log says what.");
       }
     };
+  }
+
+  /** The first of these addresses that isn't this computer's or on the tailnet. */
+  private async stranger(req: Request, addresses: string[], fromHere: boolean): Promise<string | undefined> {
+    const { helper } = this.opts;
+    const vouched = fromHere && helper !== undefined && (helper.old || req.headers.get(HELPER_HEADER) === helper.key);
+    req.headers.delete(HELPER_HEADER);
+    for (const ip of addresses) {
+      if (isLoopback(ip) || (isTailnet(ip) && (vouched || (await this.peers.isOnTailnet(ip))))) continue;
+      return ip;
+    }
   }
 
   private async atHome(req: Request, server: Server, handler: Handler, scope?: ScopeContext): Promise<Response> {
@@ -225,7 +254,7 @@ export class Guard {
       const reading = allowed.kind === "agent" && isInstructions(url.pathname);
       if (!reading && !keyMay(allowed.kind, req.method, url.pathname)) return refuse(403, whyNot(allowed.kind, req.method, url.pathname));
       // The address it calls from. When a program on this computer passed it on, the one that says
-      const read = await this.asAgent(req, url.pathname, from && !isHome(from) ? from : socketIp);
+      const read = await this.asAgent(req, url.pathname, from && !isLoopback(from) ? from : socketIp);
       if (read instanceof Response) return read;
       passed = read;
     }

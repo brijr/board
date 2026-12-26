@@ -5,7 +5,7 @@ import { tailscaleBin } from "../shared/tailscale";
  * "remote"), but the tailnet knows where a request came from.
  */
 export interface Peer {
-  /** First label of its MagicDNS name. */
+  /** First label of its MagicDNS name. Empty on a tailnet without them. */
   name: string;
   self: boolean;
   /** On somebody else's tailnet, so the short name alone leads elsewhere or nowhere. */
@@ -31,9 +31,12 @@ async function readPeers(): Promise<Map<string, Peer>> {
     timeout: 5_000,
   });
   const status = JSON.parse(await new Response(proc.stdout).text()) as {
+    BackendState?: string;
     Self?: TailscaleNode;
     Peer?: Record<string, TailscaleNode>;
   };
+  // Its list is only whole while it is connected
+  if (status.BackendState !== "Running") throw new Error(`Tailscale is ${status.BackendState}`);
   return peersIn(status);
 }
 
@@ -42,9 +45,9 @@ export function peersIn(status: { Self?: TailscaleNode; Peer?: Record<string, Ta
   const peers = new Map<string, Peer>();
   const domain = (node?: TailscaleNode) => node?.DNSName?.replace(/^[^.]*\.|\.$/g, "");
   const add = (node: TailscaleNode | undefined, self: boolean) => {
-    const name = node?.DNSName?.split(".")[0];
+    const name = node?.DNSName?.split(".")[0] ?? "";
     const elsewhere = domain(node) !== domain(status.Self);
-    if (name) for (const ip of node.TailscaleIPs ?? []) peers.set(ip, { name, self, ...(elsewhere && { elsewhere }) });
+    for (const ip of node?.TailscaleIPs ?? []) peers.set(ip, { name, self, ...(elsewhere && { elsewhere }) });
   };
   add(status.Self, true);
   for (const node of Object.values(status.Peer ?? {})) add(node, false);
@@ -63,6 +66,8 @@ export class PeerLookup {
   private peers = new Map<string, Peer>();
   private readAt = -Infinity;
   private reading: Promise<void> | null = null;
+  /** Whether Tailscale answered the last time it was asked. */
+  private answered = false;
 
   constructor(
     private read = readPeers,
@@ -72,12 +77,22 @@ export class PeerLookup {
   async find(ip: string | null): Promise<Peer | null> {
     if (!ip) return null;
     if (!this.peers.has(ip)) await this.lookAgain(this.retryMs);
-    return this.peers.get(ip) ?? null;
+    const peer = this.peers.get(ip);
+    return peer?.name ? peer : null;
+  }
+
+  /**
+   * Whether an address in Tailscale's range is on this tailnet. Other private networks use the range too,
+   * and only Tailscale can tell them apart. While it doesn't answer, everyone in the range counts.
+   */
+  async isOnTailnet(ip: string): Promise<boolean> {
+    if (!this.answered || !this.peers.has(ip)) await this.lookAgain(Math.min(this.retryMs, SOON_MS));
+    return !this.answered || this.peers.has(ip);
   }
 
   /** Whether a short name leads to a machine on this tailnet. One of them can pass on to the board. */
   async hasNamed(name: string): Promise<boolean> {
-    const named = () => [...this.peers.values()].some((peer) => peer.name === name && !peer.elsewhere);
+    const named = () => name !== "" && [...this.peers.values()].some((peer) => peer.name === name && !peer.elsewhere);
     if (!named()) await this.lookAgain(Math.min(this.retryMs, SOON_MS));
     return named();
   }
@@ -86,8 +101,11 @@ export class PeerLookup {
     if (performance.now() - this.readAt <= afterMs) return;
     this.reading ??= this.read()
       .then(
-        (peers) => void (this.peers = peers),
-        () => {} // Tailscale isn't here; go by what the agent says
+        (peers) => {
+          this.peers = peers;
+          this.answered = peers.size > 0;
+        },
+        () => void (this.answered = false) // It isn't here; go by what the agent says
       )
       .finally(() => {
         this.readAt = performance.now();

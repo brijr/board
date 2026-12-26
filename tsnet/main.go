@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/signal"
@@ -114,23 +113,7 @@ func main() {
 
 	fqdn := strings.TrimSuffix(status.Self.DNSName, ".")
 
-	proxy := httputil.NewSingleHostReverseProxy(targetURL)
-	proxy.FlushInterval = -1 // flush SSE events immediately
-	origDirector := proxy.Director
-	proxy.Director = func(req *http.Request) {
-		origHost := req.Host
-		origDirector(req)
-		req.Header.Set("X-Forwarded-Proto", "https")
-		if origHost != "" {
-			req.Header.Set("X-Forwarded-Host", origHost)
-		}
-	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		if errors.Is(err, context.Canceled) {
-			return
-		}
-		http.Error(w, "Board upstream unavailable", http.StatusBadGateway)
-	}
+	proxy := newProxy(targetURL, os.Getenv("BOARD_HELPER_KEY"))
 
 	tlsLn, err := srv.ListenTLS("tcp", ":443")
 	if err != nil {

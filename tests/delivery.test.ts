@@ -188,9 +188,8 @@ test("posts name the machine, repo and thread they really come from", async () =
     expect(await from("100.64.0.1", { host: "MBP-16.example.ts.net" })).toEqual(["laptop", null, null]);
     // Unknown callers are taken at their word
     expect(await from(null, { host: "mac" })).toEqual(["mac", null, null]);
-    expect(await from("100.64.0.9", { host: "mac" })).toEqual(["mac", null, null]);
     // From outside the tailnet they need a key
-    expect((await from("203.0.113.5", { host: "mac" }))[0]).toBeUndefined();
+    for (const ip of ["100.64.0.9", "203.0.113.5"]) expect((await from(ip, { host: "mac" }))[0]).toBeUndefined();
     // The thread decides, and says which repo when the post doesn't
     expect(await from("100.64.0.1", { host: "mac", threadId: "t2" })).toEqual(["laptop", "docs", "t2"]);
     expect(await from("100.64.0.1", { threadId: "t2", repo: "api" })).toEqual(["laptop", "api", "t2"]);

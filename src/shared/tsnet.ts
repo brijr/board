@@ -25,7 +25,7 @@ function needsRebuild(binPath: string, srcDir: string): boolean {
   if (!existsSync(binPath)) return true;
   try {
     const binMtime = statSync(binPath).mtimeMs;
-    for (const file of ["main.go", "go.mod", "go.sum"]) {
+    for (const file of ["main.go", "proxy.go", "go.mod", "go.sum"]) {
       const p = path.join(srcDir, file);
       if (existsSync(p) && statSync(p).mtimeMs > binMtime) {
         return true;
@@ -92,6 +92,8 @@ async function build(srcDir: string, binPath: string): Promise<string | null> {
 export interface TsnetProxyOptions {
   hostname: string;
   target: string;
+  /** What it shows the board, so it knows who passes callers on. */
+  key: string;
   stateDir?: string;
   onAuthUrl?: (url: string) => void;
   onReady?: (url: string) => void;
@@ -99,6 +101,8 @@ export interface TsnetProxyOptions {
 }
 
 export interface TsnetProxyHandle {
+  /** From an earlier version, which doesn't know about the key. */
+  old?: boolean;
   ready: Promise<{ ok: boolean; url?: string; error?: string }>;
   stop: () => void;
 }
@@ -178,6 +182,7 @@ export async function startTsnetProxy(
       {
         stdout: "pipe",
         stderr: "pipe",
+        env: { ...process.env, BOARD_HELPER_KEY: opts.key },
       }
     );
     currentProc = proc;
@@ -233,6 +238,7 @@ export async function startTsnetProxy(
   spawnChild();
 
   return {
+    old: built.old,
     ready,
     stop: () => {
       stopped = true;

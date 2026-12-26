@@ -90,6 +90,7 @@ async function board(answer?: (sent: Sent) => [number, string?]) {
     peers: new PeerLookup(async () => new Map([
       ["100.64.0.1", { name: "iphone", self: false }],
       ["100.64.0.2", { name: "laptop", self: false }],
+      ["100.64.0.9", { name: "", self: false }],
     ])),
     push: { allow: (u) => u.port === String(browsers.port), apple, appleServers: servers, tidyMs: 20 },
     scopedListeners: [{ name: "team", port: 0, repos: ["shop"], hosts: ["mbp"] }],
@@ -293,7 +294,7 @@ test("a phone gets a new name from Apple and the old one is dropped", async () =
   await b.register({ endpoint });
   expect(b.running.db.listPushSubscriptions().map((s) => s.endpoint)).toEqual([endpoint]);
 
-  // Also when the tailnet doesn't know the phone, by the key it keeps
+  // Also when the tailnet has no name for the phone, by the key it keeps
   await b.register({ endpoint: `apple:${"c3".repeat(32)}` }, "100.64.0.9");
   await b.register({ endpoint: `apple:${"d4".repeat(32)}` }, "100.64.0.9");
   expect(b.running.db.listPushSubscriptions().map((s) => s.endpoint)).toEqual([`apple:${"d4".repeat(32)}`]);

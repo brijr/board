@@ -6,9 +6,10 @@ import path from "node:path";
 import "./loopback";
 import { ACCESS_FILE, startBoardServer } from "../src/server";
 import { Access, Guesses } from "../src/server/access";
-import { callerAddress, Guard, keyMay, type Server } from "../src/server/guard";
+import { callerAddresses, Guard, type GuardOptions, keyMay, type Server } from "../src/server/guard";
+import type { BoardHub } from "../src/server/hub";
 import { namesOfThis, OwnNames } from "../src/server/own-names";
-import { PeerLookup, peersIn } from "../src/server/peers";
+import { type Peer, PeerLookup, peersIn } from "../src/server/peers";
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post } from "../src/shared/types";
@@ -38,6 +39,7 @@ async function open(file = false) {
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const webDir = path.join(dir, "web");
   await Bun.write(path.join(webDir, "index.html"), `<!doctype html><title>Board</title>${SECRET}`);
+  const peers = new PeerLookup(async () => tailnet());
   const running = startBoardServer({
     port: 0,
     dbPath: file ? path.join(dir, "board.sqlite") : ":memory:",
@@ -45,7 +47,8 @@ async function open(file = false) {
     maintenance: false,
     webDir,
     network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true },
-    names: new OwnNames(new PeerLookup(async () => tailnet()), async () => ["Office-Mac"]),
+    peers,
+    names: new OwnNames(peers, async () => ["Office-Mac"]),
   });
   cleanups.push(running.stop);
   await running.network!.ready;
@@ -450,11 +453,72 @@ test("a port that somebody opened to the internet answers nobody", async () => {
 });
 
 test("the caller is who the nearest program says it is", () => {
-  const caller = (headers: Record<string, string>, ip: string) => callerAddress(new Request("http://x", { headers }), ip);
-  expect(caller({ "x-forwarded-for": "10.0.0.1" }, "192.168.1.50")).toBe("192.168.1.50");
-  expect(caller({ "x-forwarded-for": "1.1.1.1, 10.0.0.1" }, "127.0.0.1")).toBe("10.0.0.1");
-  expect(caller({}, "::ffff:127.0.0.1")).toBe("127.0.0.1");
-  expect(caller({ via: "x" }, "127.0.0.1")).toBe("");
+  const caller = (headers: Record<string, string>, ip: string) => callerAddresses(new Request("http://x", { headers }), ip);
+  expect(caller({ "x-forwarded-for": "10.0.0.1" }, "192.168.1.50")).toEqual(["192.168.1.50"]);
+  expect(caller({ "x-forwarded-for": "1.1.1.1, 10.0.0.1" }, "127.0.0.1")).toEqual(["10.0.0.1"]);
+  expect(caller({ "x-forwarded-for": "100.64.0.1", "x-real-ip": "100.90.0.7" }, "127.0.0.1")).toEqual(["100.64.0.1", "100.90.0.7"]);
+  expect(caller({}, "::ffff:127.0.0.1")).toEqual(["127.0.0.1"]);
+  expect(caller({ via: "x" }, "127.0.0.1")).toEqual([""]);
+});
+
+/** What the home listener on this computer's Tailscale address says to a caller. */
+function atTailnet({ hub, access }: { hub: BoardHub; access: Access }, more: Partial<GuardOptions>) {
+  const guard = new Guard({ hub, access, isInstructions: () => false, addresses: () => [], ...more });
+  cleanups.push(() => guard.stop());
+  const answer = guard.wrap(async (req) => new Response(req.headers.get("x-board-helper") ?? "in"));
+  return async (address: string, headers: Record<string, string> = {}) => {
+    const res = await answer(new Request("http://100.64.0.1:3333/api/state", { headers }), { port: 3333, requestIP: () => ({ address }) } as unknown as Server);
+    return res.status === 200 ? await res.text() : res.status;
+  };
+}
+
+test("somebody on another network that uses Tailscale's addresses needs a key", async () => {
+  const board = await open();
+  const from = atTailnet(board, { peers: new PeerLookup(async () => tailnet()) });
+  for (const ip of ["100.64.0.1", "100.64.0.2", "::ffff:100.64.0.2", "fd7a:115c:a1e0::5", "127.0.0.1"]) {
+    expect([ip, await from(ip), await from("127.0.0.1", { "x-forwarded-for": ip })]).toEqual([ip, "in", "in"]);
+  }
+  for (const ip of ["100.90.0.7", "::ffff:100.90.0.7", "fd7a:115c:a1e0::99"]) {
+    expect([ip, await from(ip), await from("127.0.0.1", { "x-forwarded-for": ip })]).toEqual([ip, 401, 401]);
+  }
+  // A proxy that sets one header and lets the caller have the other
+  expect(await from("127.0.0.1", { "x-forwarded-for": "100.64.0.2", "x-real-ip": "100.90.0.7" })).toBe(401);
+  expect(await from("100.90.0.7", board.as.agent)).toBe("in");
+});
+
+test("nobody on the tailnet is kept out because the list is old, or because Tailscale doesn't answer", async () => {
+  const board = await open();
+  let list: () => Map<string, Peer> = () => {
+    throw new Error("not running");
+  };
+  const from = atTailnet(board, { peers: new PeerLookup(async () => list(), 20) });
+  expect(await from("100.64.0.9")).toBe("in");
+  list = tailnet;
+  await Bun.sleep(30);
+  expect(await from("100.64.0.9")).toBe(401);
+  // It has just joined
+  list = () => tailnet().set("100.64.0.9", { name: "new", self: false });
+  await Bun.sleep(30);
+  expect(await from("100.64.0.9")).toBe("in");
+  // Without names on the tailnet the addresses still count
+  const unnamed = new PeerLookup(async () => peersIn({ Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: { a: { DNSName: "", TailscaleIPs: ["100.64.0.2"] } } }));
+  expect([await unnamed.isOnTailnet("100.64.0.2"), await unnamed.isOnTailnet("100.64.0.3"), await unnamed.find("100.64.0.2"), await unnamed.hasNamed("")]).toEqual([true, false, null, false]);
+});
+
+test("the board's own helper vouches for callers on its tailnet, and nobody can pass for it", async () => {
+  const board = await open();
+  const helper = { key: "k", old: false };
+  const from = atTailnet(board, { peers: new PeerLookup(async () => tailnet()), helper });
+  // On another tailnet than this computer. The key goes no further
+  const caller = { "x-forwarded-for": "100.90.0.7", "x-forwarded-proto": "https" };
+  expect(await from("127.0.0.1", { ...caller, "x-board-helper": "k" })).toBe("in");
+  expect(await from("127.0.0.1", { ...caller, "x-board-helper": "x" })).toBe(401);
+  expect(await from("127.0.0.1", { "x-forwarded-for": "192.168.1.50", "x-board-helper": "k" })).toBe(401);
+  expect(await from("100.90.0.7", { "x-board-helper": "k" })).toBe(401);
+  // One from before that couldn't be built anew
+  helper.old = true;
+  expect(await from("127.0.0.1", caller)).toBe("in");
+  expect(await from("100.90.0.7")).toBe(401);
 });
 
 test("only the human gives access, and an agent at home is told so", async () => {

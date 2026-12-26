@@ -17,6 +17,7 @@ import {
   startTsnetProxy,
   tsnetStateDir,
   type TsnetProxyHandle,
+  type TsnetProxyOptions,
 } from "../shared/tsnet";
 import { hasLocalT3 } from "../t3/reader";
 import { startLocalT3Watcher } from "../t3/relay";
@@ -226,6 +227,11 @@ export async function runUp(flags: UpFlags): Promise<void> {
   for (const name of names) running.names.add(name);
   // Tailscale can have given it another name than it was asked for
   const isAt = (url: string) => running.names.add(new URL(url).hostname);
+  const startNode = async (opts: Omit<TsnetProxyOptions, "key">) => {
+    const node = await startTsnetProxy({ ...opts, key: running.helper.key });
+    running.helper.old ||= node.old === true;
+    return node;
+  };
 
   const extraTsnetHandles: TsnetProxyHandle[] = [];
   for (const listener of running.scoped) {
@@ -238,7 +244,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
       continue;
     }
     const authUrlPath = path.join(tsnetStateDir(scopeTsnet), "auth-url.txt");
-    const handle = await startTsnetProxy({
+    const handle = await startNode({
       hostname: scopeTsnet,
       target: `http://127.0.0.1:${listener.server.port}`,
       onAuthUrl: (authUrl) => {
@@ -276,7 +282,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
   }
 
   for (const name of otherNames) {
-    const handle = await startTsnetProxy({
+    const handle = await startNode({
       hostname: name,
       target: `http://127.0.0.1:${flags.port}`,
       onAuthUrl: (authUrl) => {
@@ -299,7 +305,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     if (!flags.service) {
       console.log(`\n  ${ansi.dim(`Starting Tailscale node "${tsnetName}"…`)}`);
     }
-    tsnetHandle = await startTsnetProxy({
+    tsnetHandle = await startNode({
       hostname: tsnetName,
       target: `http://127.0.0.1:${flags.port}`,
       onAuthUrl: (authUrl) => {
