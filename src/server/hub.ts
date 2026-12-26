@@ -1,4 +1,5 @@
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
+import type { AccessKind } from "../shared/access";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
 import { DONE, lastWord, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
@@ -201,6 +202,8 @@ export class BoardHub {
   private localT3Refresh: (() => Promise<void>) | null = null;
   /** Board's own sign-in to the T3 on this machine, which only the human can give. */
   localSignIn: T3SignIn | null = null;
+  /** What a key is for. The server says, since the hub doesn't keep them. */
+  keyKind: (id: string) => AccessKind | null = () => null;
   readonly signIns = new SignIns(this);
   /**
    * Answers that were typed on the board. Agents can write as anyone, and Board answers some
@@ -1183,11 +1186,16 @@ export class BoardHub {
     this.emit({ type: "agent_event", data: full });
   }
 
+  /** Whether an agent with a key set something up. At home, or on a device of the human's, it is as they want it. */
+  private isAgents(keyId: string | null): boolean {
+    return keyId !== null && this.keyKind(keyId) !== "person";
+  }
+
   private async deliverWebhookToHook(
-    hook: { agent: string; url: string; secret: string | null },
+    hook: { agent: string; url: string; secret: string | null; keyId: string | null },
     payload: WebhookPayload
   ): Promise<WebhookSendResult> {
-    const res = await sendWebhook({ url: hook.url, secret: hook.secret, payload });
+    const res = await sendWebhook({ url: hook.url, secret: hook.secret, payload, forAgent: this.isAgents(hook.keyId) });
     this.db.recordHookDelivery(hook.agent, res.status, res.ok ? null : (res.error ?? "Webhook delivery failed"));
     this.broadcastStateAndAlerts();
     return res;
@@ -1227,7 +1235,7 @@ export class BoardHub {
   ):
     | { kind: "rex" }
     | { kind: "t3"; host: string; threadId: string }
-    | { kind: "webhook"; url: string; secret: string | null; hookAgent: string | null; event: "reply" | "todo_done" }
+    | { kind: "webhook"; url: string; secret: string | null; keyId: string | null; hookAgent: string | null; event: "reply" | "todo_done" }
     | null {
     if (this.rex.connected(post)) return { kind: "rex" };
     const host = this.nudgeHost(post, nodes);
@@ -1235,13 +1243,13 @@ export class BoardHub {
     const done = isTaskDone(post);
     const callback = this.db.getPostCallback(post.id);
     if (callback) {
-      return { kind: "webhook", url: callback.url, secret: callback.secret, hookAgent: null, event: done ? "todo_done" : "reply" };
+      return { kind: "webhook", ...callback, hookAgent: null, event: done ? "todo_done" : "reply" };
     }
     // An agent-wide hook can belong to another pane.
     if (post.rexBlock) return null;
     const hook = this.db.getAgentHook(post.agent);
     const event = (["todo_done", "reply"] as const).find((e) => hook?.events.includes(e) && (e === "reply" || done));
-    if (hook && event) return { kind: "webhook", url: hook.url, secret: hook.secret, hookAgent: hook.agent, event };
+    if (hook && event) return { kind: "webhook", url: hook.url, secret: hook.secret, keyId: hook.keyId, hookAgent: hook.agent, event };
     return null;
   }
 
@@ -1600,6 +1608,7 @@ export class BoardHub {
         const res = await sendWebhook({
           url: target.url,
           secret: target.secret,
+          forAgent: this.isAgents(target.keyId),
           payload: {
             event: target.event,
             boardUrl: this.boardUrl,

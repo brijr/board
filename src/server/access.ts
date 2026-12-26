@@ -8,6 +8,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { AccessEntry, AccessKind } from "../shared/access";
+import { v6 } from "../shared/addresses";
 
 const MINUTE = 60_000;
 /** How long a code to sign in with works. */
@@ -82,8 +83,13 @@ export class Access {
     return row && right ? { id: row.id, kind: row.kind, name: row.name } : null;
   }
 
+  /** What a key is for, or null when it is gone. */
+  kindOf(id: string): AccessKind | null {
+    return (this.db.query(`SELECT kind FROM keys WHERE id = ?`).get(id) as { kind: AccessKind } | null)?.kind ?? null;
+  }
+
   isLive(id: string): boolean {
-    return this.db.query(`SELECT 1 FROM keys WHERE id = ?`).get(id) !== null;
+    return this.kindOf(id) !== null;
   }
 
   /** Says true when it wrote it down, so at most once a minute. */
@@ -185,9 +191,6 @@ export class Guesses {
 
   /** One computer can have as many IPv6 addresses as it likes, but they start the same. */
   private whose(from: string): string {
-    if (!from.includes(":")) return from;
-    const [start = [], end = []] = from.split("::").map((part) => part.split(":").filter(Boolean));
-    const zeros = Array<string>(Math.max(0, 8 - start.length - end.length)).fill("0");
-    return [...start, ...zeros, ...end].slice(0, 4).join(":");
+    return v6(from)?.slice(0, 4).join(":") ?? from;
   }
 }

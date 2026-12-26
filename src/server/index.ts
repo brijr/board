@@ -166,6 +166,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   const peers = opts.peers ?? new PeerLookup();
 
   const access = new Access(dbPath === ":memory:" ? dbPath : path.join(path.dirname(dbPath), ACCESS_FILE));
+  hub.keyKind = (id) => access.kindOf(id);
   let network: NetworkListeners | null = null;
   // In front of every listener there is, so none of them can answer somebody who isn't let in
   const guard = new Guard({

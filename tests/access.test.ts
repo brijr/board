@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import os from "node:os";
+import dns from "node:dns/promises";
+import os, { networkInterfaces } from "node:os";
 import path from "node:path";
 import "./loopback";
 import { ACCESS_FILE, startBoardServer } from "../src/server";
@@ -697,23 +698,109 @@ test("each machine has a name nobody else has", async () => {
   expect(res.status).toBe(409);
 });
 
-test("an agent can't have the board call its own computer or tailnet", async () => {
-  const { lan, call, as } = await open();
-  for (const url of ["http://127.0.0.1:3333/x", "http://localhost:1/", "http://[::1]:1/", "http://0.0.0.0:1/", "http://a.localhost/", lan, "http://2130706433/", "http://0x7f.1/", "http://100.64.0.7:3334/action", "https://studio.example.ts.net:8443/x", "http://[fd7a:115c:a1e0::7]/"]) {
+/** Makes up where names lead. */
+function names(known: Record<string, string[]>) {
+  const lookup = spyOn(dns, "lookup").mockImplementation((async (host: string) => {
+    if (!known[host]) throw new Error("ENOTFOUND");
+    return known[host].map((address) => ({ address, family: address.includes(":") ? 6 : 4 }));
+  }) as unknown as typeof dns.lookup);
+  cleanups.push(() => lookup.mockRestore());
+}
+
+test("an agent can't have the board call its own computer or tailnet, however it is written", async () => {
+  const { lan, home, call, as } = await open();
+  const own = Object.values(networkInterfaces()).flat().find((i) => i?.family === "IPv4" && !i.internal)?.address;
+  names({
+    "hooks.example.com": ["93.184.215.14"], "nas.home.example": ["192.168.77.3"],
+    "sneaky.example.com": ["127.0.0.1"], "both.example.com": ["93.184.215.14", "::ffff:127.0.0.1"], "tail.example.com": ["100.64.0.7"], "v6.example.com": ["64:ff9b::7f00:1"],
+  });
+  const ours = ["http://127.0.0.1:3333/x", "http://localhost:1/", "http://[::1]:1/", "http://0.0.0.0:1/", "http://a.localhost/", lan, "http://2130706433/", "http://0x7f.1/", "http://100.64.0.7:3334/action", "https://studio.example.ts.net:8443/x", "http://[fd7a:115c:a1e0::7]/",
+    "https://[::ffff:127.0.0.1]/", "https://[::ffff:7f00:1]/", "https://[::127.0.0.1]/", "https://[64:ff9b::127.0.0.1]/", "https://[::]/", "https://[::ffff:100.64.0.7]/", "https://169.254.169.254/", "https://localhost./", "https://sneaky.example.com/", "https://both.example.com/", "https://tail.example.com/", "https://v6.example.com/", ...(own ? [`https://${own}/`] : [])];
+  for (const url of ours) {
     expect([url, (await call(lan, "POST", "/api/hooks", as.agent, { agent: "ci", url })).status]).toEqual([url, 400]);
     expect([url, (await call(lan, "POST", "/api/posts", as.agent, { agent: "ci", message: "x", callbackUrl: url })).status]).toEqual([url, 400]);
   }
-  expect((await call(lan, "POST", "/api/hooks", as.agent, { agent: "ci", url: "https://hooks.example.com/x" })).status).toBe(201);
+  for (const url of ["https://hooks.example.com/x", "https://nas.home.example/x", "https://192.168.77.3/x"]) {
+    expect([url, (await call(lan, "POST", "/api/hooks", as.agent, { agent: "ci", url })).ok]).toEqual([url, true]);
+  }
+  // The human's own go where they say, from home or from a phone
+  expect((await call(home, "POST", "/api/hooks", {}, { agent: "a", url: "http://127.0.0.1:4000/" })).status).toBe(201);
+  expect((await call(lan, "POST", "/api/hooks", { ...as.person, origin: lan }, { agent: "b", url: "http://127.0.0.1:4000/" })).status).toBe(201);
+});
+
+/** A web server on this computer that says who reached it, with what they called it. */
+function inside(answer: (req: Request) => Response = () => new Response("ok")) {
+  const got: string[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => (got.push(new URL(req.url).pathname), answer(req)) });
+  cleanups.push(() => server.stop(true));
+  return { got, port: server.port, url: `http://127.0.0.1:${server.port}` };
+}
+
+test("where a name leads is looked up when the board calls, not when the agent asked", async () => {
+  const { got, port } = inside();
+  const payload = { type: "test", boardUrl: "http://127.0.0.1:3333" } as unknown as WebhookPayload;
+  const known: Record<string, string[]> = {};
+  names(known);
+  const called: string[] = [];
+  const real = globalThis.fetch;
+  const outside = spyOn(globalThis, "fetch").mockImplementation((async (url: string, init: RequestInit & { tls?: { serverName: string } }) => {
+    if (new URL(url).hostname === "127.0.0.1") return real(url, init);
+    called.push(`${url} as ${(init.headers as Record<string, string>).host} ${init.tls?.serverName}`);
+    if (url.startsWith("https://203.0.113.9")) throw Object.assign(new Error("no"), { code: "ConnectionRefused" });
+    return url.endsWith("/away") ? new Response(null, { status: 307, headers: { location: `https://moved.example.com:${port}/api/posts` } }) : new Response("ok");
+  }) as unknown as typeof fetch);
+  cleanups.push(() => outside.mockRestore());
+  const send = (url: string, forAgent = true) => sendWebhook({ url, payload, forAgent });
+
+  known["hooks.example.com"] = ["203.0.113.9", "93.184.215.14"];
+  expect((await send("https://hooks.example.com/in")).ok).toBe(true);
+  // At the address that was looked at, under its own name. The first that answers will do
+  expect(called).toEqual(["https://203.0.113.9/in as hooks.example.com hooks.example.com", "https://93.184.215.14/in as hooks.example.com hooks.example.com"]);
+  for (const address of ["127.0.0.1", "::1", "::ffff:7f00:1", "100.64.0.7", "169.254.169.254", "64:ff9b::7f00:1"]) {
+    known["hooks.example.com"] = [address];
+    expect([address, await send(`https://hooks.example.com:${port}/in`)]).toMatchObject([address, { ok: false, status: null }]);
+    known["hooks.example.com"] = ["93.184.215.14"];
+    known["moved.example.com"] = [address];
+    for (const forAgent of [true, false]) expect([address, await send("https://hooks.example.com/away", forAgent)]).toMatchObject([address, { ok: false, status: null }]);
+  }
+  delete known["hooks.example.com"];
+  expect((await send("https://hooks.example.com/in")).ok).toBe(false);
+  expect(got).toEqual([]);
+});
+
+test("a hook that an agent with a key set up never reaches this computer, and the human's own does", async () => {
+  const { lan, home, call, as, hub, db, agent, person } = await open();
+  const { got, url } = inside();
+  // Saved as if it had been let through
+  const save = (keyId: string | null) => db.upsertAgentHook({ agent: "ci", url: `${url}/${keyId ?? "home"}`, keyId });
+  for (const keyId of [agent.id, person.id, null]) {
+    save(keyId);
+    await call(home, "POST", "/api/hooks/ci/test");
+  }
+  expect(got).toEqual([`/${person.id}`, "/home"]);
+  // The same for a callback on one post
+  const ask = async (base: string, headers: Record<string, string>) => {
+    const { id } = (await (await call(base, "POST", "/api/posts", headers, { agent: "asker", message: "Ship?", state: "needs-you" })).json()) as Post;
+    db.db.query("UPDATE posts SET callback_url = ? WHERE id = ?").run(`${url}/callback`, id);
+    hub.createReply({ postId: id, author: "you", message: "Yes", source: "human" }, true);
+    await hub.nudge(id);
+  };
+  got.length = 0;
+  await ask(lan, as.agent);
+  expect(got).toEqual([]);
+  await ask(home, {});
+  expect(got).toEqual(["/callback"]);
 });
 
 test("a web hook outside can't send the board on to its own computer", async () => {
   let reached = 0;
   const inside = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => (reached++, new Response("ok")) });
   cleanups.push(() => inside.stop(true));
+  names({ "hooks.example.com": ["93.184.215.14"] });
   const real = globalThis.fetch;
   const outside = spyOn(globalThis, "fetch").mockImplementation((async (url: string, init: RequestInit) => {
     const { hostname, pathname } = new URL(url);
-    if (hostname !== "hooks.example.com") return real(url, init);
+    if (hostname === "127.0.0.1") return real(url, init);
     if (pathname === "/moved") return new Response(null, { status: 308, headers: { location: "/here" } });
     if (pathname === "/here") return new Response(`${init.method} ${String(init.body).length > 2}`, { status: 418 });
     return new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${inside.port}/api/posts` } });

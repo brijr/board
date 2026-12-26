@@ -1,5 +1,8 @@
-import { bareIp, isLoopback, isPrivate } from "../shared/addresses";
+import dns from "node:dns/promises";
 import { createHmac, randomUUID } from "node:crypto";
+import { isIP } from "node:net";
+import { networkInterfaces } from "node:os";
+import { isLinkLocal, isLoopback, isPrivate, isTailnet, isUnspecified, reaches } from "../shared/addresses";
 import type { Post, PostSource, Reply, WorkState } from "../shared/types";
 
 export type WebhookEventType = "reply" | "handoff" | "todo_done" | "test";
@@ -147,20 +150,72 @@ export function summarizeReply(reply: Reply): NonNullable<WebhookPayload["reply"
 }
 
 /** On this computer or a private network, where being there may be all the permission that is asked. */
-function isInside(url: string): boolean {
-  const { hostname } = new URL(url);
-  const ip = bareIp(hostname);
-  return isTailnetOrLoopback(hostname) || isLoopback(ip) || isPrivate(ip) || ip === "0.0.0.0" || ip === "::" || hostname.endsWith(".localhost");
+const isInside = (ip: string) => isLoopback(ip) || isUnspecified(ip) || isPrivate(ip);
+
+/** This computer or its tailnet, whichever way it is written. */
+const isOurs = (ip: string) =>
+  isLoopback(ip) || isUnspecified(ip) || isLinkLocal(ip) || isTailnet(ip) ||
+  Object.values(networkInterfaces()).some((all) => all?.some(({ address }) => reaches(address) === ip));
+
+const hostOf = (url: string) => new URL(url).hostname.replace(/^\[|\]$/g, "");
+
+/** Where a URL leads, IPv4 first. Empty when nobody knows the name. */
+async function addressesOf(url: string): Promise<string[]> {
+  const host = hostOf(url);
+  if (isIP(host)) return [reaches(host)];
+  if (/(^|\.)localhost\.?$/.test(host)) return ["127.0.0.1"];
+  const found = await dns.lookup(host, { all: true }).catch(() => []);
+  return found.sort((a, b) => a.family - b.family).map(({ address }) => reaches(address));
 }
 
-/** `fetch`, except that nobody outside can send it on to something inside. */
-async function follow(url: string, init: RequestInit): Promise<Response> {
-  for (let to = url, hops = 0; ; hops++) {
-    const res = await fetch(to, { ...init, redirect: "manual" });
+const NOT_OURS = "From another network the board won't call its own computer or its tailnet. Use an address where your agent can be reached.";
+
+/** Why an agent with a key can't have the board call this, as far as is known when it asks. */
+export async function whyNotCall(url: string, own: string[] = []): Promise<string | null> {
+  if (!URL.canParse(url)) return null;
+  const known = await Promise.race([addressesOf(url), Bun.sleep(3000).then(() => [])]);
+  return own.includes(hostOf(url)) || /\.ts\.net\.?$/.test(hostOf(url)) || known.some(isOurs) ? NOT_OURS : null;
+}
+
+/** `fetch`, at an address that was looked at, so the name can't lead somewhere else a moment later. */
+async function fetchAt(url: string, addresses: string[], init: RequestInit): Promise<Response> {
+  const host = hostOf(url);
+  for (const [i, address] of addresses.entries()) {
+    const at = new URL(url);
+    at.hostname = address.includes(":") ? `[${address}]` : address;
+    const headers = { ...(init.headers as Record<string, string>), host: new URL(url).host };
+    try {
+      return await fetch(at.href, { ...init, headers, ...(address !== host && { tls: { serverName: host } }) } as RequestInit);
+    } catch (err) {
+      // Nothing was sent yet, so the next one can be tried
+      const { code } = err as { code?: string };
+      if (i === addresses.length - 1 || (code !== "ConnectionRefused" && code !== "FailedToOpenSocket")) throw err;
+    }
+  }
+  throw new Error(`Nothing is known at ${host}.`);
+}
+
+/**
+ * Sends it, and follows where it is sent on to. Nobody outside can send it to something inside. What an
+ * agent with a key set up doesn't reach this computer or the tailnet at all, where a request from the
+ * board counts for more than one from that agent.
+ */
+async function follow(url: string, init: RequestInit, forAgent: boolean, boardUrl: string): Promise<Response> {
+  const first = await addressesOf(url);
+  for (let to = url, at = first, hops = 0; ; hops++) {
+    if (forAgent) {
+      const checked = validateWebhookUrl(to);
+      if (!checked.ok) throw new Error(checked.error);
+      if (at.some(isOurs) || hostOf(to) === hostOf(boardUrl)) throw new Error(NOT_OURS);
+    }
+    const res = forAgent || hops > 0 ? await fetchAt(to, at, { ...init, redirect: "manual" }) : await fetch(to, { ...init, redirect: "manual" });
     const next = res.headers.get("location");
     if (![301, 302, 303, 307, 308].includes(res.status) || !next) return res;
     to = new URL(next, to).href;
-    if (hops === 5 || (isInside(to) && !isInside(url))) throw new Error(`It was redirected to ${new URL(to).origin}, where the board doesn't follow.`);
+    at = await addressesOf(to);
+    if (hops === 5 || (at.some(isInside) && !first.some(isInside))) {
+      throw new Error(`It was redirected to ${new URL(to).origin}, where the board doesn't follow.`);
+    }
     if (res.status < 307) init = { ...init, method: "GET", body: undefined };
   }
 }
@@ -170,6 +225,8 @@ export async function sendWebhook(opts: {
   secret?: string | null;
   payload: WebhookPayload;
   timeoutMs?: number;
+  /** An agent with a key set it up, from a network where being there isn't enough. */
+  forAgent?: boolean;
 }): Promise<WebhookSendResult> {
   const checked = validateWebhookUrl(opts.url);
   if (!checked.ok) return { ok: false, status: null, error: checked.error };
@@ -189,12 +246,8 @@ export async function sendWebhook(opts: {
   }
 
   try {
-    const res = await follow(checked.url, {
-      method: "POST",
-      headers,
-      body: rawBody,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
-    });
+    const init = { method: "POST", headers, body: rawBody, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) };
+    const res = await follow(checked.url, init, opts.forAgent === true, opts.payload.boardUrl);
     if (res.ok) return { ok: true, status: res.status };
     const text = (await res.text().catch(() => "")).trim().slice(0, 200);
     return {

@@ -12,6 +12,7 @@ import { type Access, Guesses, type Who } from "./access";
 import type { BoardHub } from "./hub";
 import { rejectCrossSite } from "./origin";
 import { deviceName, HOW_TO_GET_IN, signInWithCode } from "./signin-page";
+import { whyNotCall } from "./webhook";
 
 export type Server = ReturnType<typeof Bun.serve>;
 
@@ -331,9 +332,8 @@ export class Guard {
     }
     // The board can call places where being there is the permission, so it must not be sent there from here
     for (const to of [said.url, said.callbackUrl, said.callback_url]) {
-      if (typeof to === "string" && this.isTrusted(to)) {
-        return refuse(400, "From this network the board won't call its own computer or its tailnet. Use an address where your agent can be reached.");
-      }
+      const why = typeof to === "string" ? await whyNotCall(to, this.ownNames()) : null;
+      if (why) return refuse(400, why);
     }
     if (pathname === "/mcp") return rest(text);
 
@@ -348,13 +348,9 @@ export class Guard {
     return rest(JSON.stringify(body));
   }
 
-  /** Whether an address is on the board's computer or its tailnet. */
-  private isTrusted(to: string): boolean {
-    if (!URL.canParse(to)) return false;
-    const { hostname } = new URL(to);
-    const own = [this.opts.hub.boardUrl, ...this.opts.addresses()].map((u) => new URL(u).hostname);
-    const ip = bareIp(hostname);
-    return isHome(ip) || ["0.0.0.0", "::"].includes(ip) || /(^|\.)(localhost|ts\.net)\.?$/.test(hostname) || own.includes(hostname);
+  /** Where the board itself is. */
+  private ownNames(): string[] {
+    return [this.opts.hub.boardUrl, ...this.opts.addresses()].map((url) => new URL(url).hostname);
   }
 
   /** A stream goes on for as long as the key does. */

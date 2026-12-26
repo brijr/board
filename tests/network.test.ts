@@ -35,10 +35,10 @@ test("knows a private address from a public one, and takes what it doesn't know 
     return isLoopback(ip) ? "here" : isTailnet(ip) ? "tailnet" : isPrivate(ip) ? "private" : "public";
   };
   const all: Record<string, string[]> = {
-    here: ["127.0.0.1", "127.8.8.8", "::1", "::ffff:127.0.0.1", "[::1]:3333", "127.0.0.1:80"],
+    here: ["127.0.0.1", "127.8.8.8", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "[::ffff:7f00:1]:80", "[::1]:3333", "127.0.0.1:80"],
     tailnet: ["100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "::ffff:100.64.0.1"],
     private: ["10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.1.1", "fd00::1", "fc00::1", "fe80::1%en0", "febf::1"],
-    public: ["100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1", "8.8.8.8", "2001:db8::1", "fec0::1", "", "localhost", "10.0.0", "10.0.0.256", "1270.0.0.1", "0x7f.0.0.1", "unknown", "fd.example", "::ffff:8.8.8.8", "010.0.0.1x"],
+    public: ["100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1", "8.8.8.8", "2001:db8::1", "fec0::1", "", "localhost", "10.0.0", "10.0.0.256", "1270.0.0.1", "0x7f.0.0.1", "unknown", "fd.example", "::ffff:8.8.8.8", "::ffff:808:808", "010.0.0.1x", "fd00:::1", "fd00::1::2", "fd00:g::", "::127.0.0.1"],
   };
   for (const [want, ips] of Object.entries(all)) for (const ip of ips) expect([ip, kind(ip)]).toEqual([ip, want]);
 });
