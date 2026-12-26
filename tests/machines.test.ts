@@ -51,7 +51,9 @@ test("a machine can't send the board on to somewhere else", async () => {
   let status = 307;
   const { hub } = await withMachine(() => new Response(null, { status, headers: { location: `${inside}/api/access` } }));
   for (status of [301, 302, 303, 307, 308]) {
-    expect([status, await hub.runT3Action({ action: "show", host: "laptop", threadId: "t" })]).toMatchObject([status, { ok: false }]);
+    // The human and agents read this, so it says why in plain words and leaves the address out
+    const error = 'Could not reach relay on "laptop": it answered with a redirect, which Board doesn\'t follow';
+    expect([status, await hub.runT3Action({ action: "show", host: "laptop", threadId: "t" })]).toEqual([status, { ok: false, error }]);
     expect([status, await hub.signIns.remove("laptop")]).toMatchObject([status, { ok: false }]);
   }
   expect(reached).toBe(0);

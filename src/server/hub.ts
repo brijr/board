@@ -1895,10 +1895,10 @@ export class BoardHub {
       }
       return { ok: ok === true, output, ...(typeof error === "string" && { error }) };
     } catch (err) {
-      return {
-        ok: false,
-        error: `Could not reach relay on "${targetHost}": ${err instanceof Error ? err.message : String(err)}`,
-      };
+      // Bun's own words for this name the machine's address
+      const redirected = (err as { code?: unknown } | null)?.code === "UnexpectedRedirect";
+      const why = redirected ? "it answered with a redirect, which Board doesn't follow" : err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `Could not reach relay on "${targetHost}": ${why}` };
     }
   }
 
