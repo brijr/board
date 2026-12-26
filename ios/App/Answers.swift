@@ -1,13 +1,13 @@
 import UIKit
-import UserNotifications
 import WidgetKit
 
 /// Sends what you answer from a notification or the widget, without the app open.
 @MainActor
-final class Answers: NSObject {
+final class Answers {
     let queue: AnswerQueue
-    /// Tells iOS that everything it sent for us has been dealt with.
-    var whenDelivered: (() -> Void)?
+    /// What iOS sends for us, by a name of its own.
+    static let session = "\(Bundle.main.bundleIdentifier!).answers"
+    private(set) lazy var later = Later(id: Self.session) { [weak self] in await self?.sentLater($0, $1) }
 
     /// Bodo often answers within a second, so a hiccup isn't worth a word.
     private static let tellAfter: Duration = .seconds(4)
@@ -17,14 +17,6 @@ final class Answers: NSObject {
     private static let lastTry: Duration = .seconds(10)
     private static let folder = URL.applicationSupportDirectory.appending(path: "answers")
 
-    /// Sends when there is a connection, also while the app isn't running.
-    private lazy var later: URLSession = {
-        let config = URLSessionConfiguration.background(withIdentifier: "\(Bundle.main.bundleIdentifier!).answers")
-        config.timeoutIntervalForResource = AnswerQueue.keep
-        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
-    }()
-    private var received: [Int: Data] = [:]
-    private var settling: [Task<Void, Never>] = []
     /// Questions that were answered on the widget, until it has been told how that went.
     private var onWidget: Set<String> = []
     /// What was answered there, and not turned down.
@@ -32,7 +24,7 @@ final class Answers: NSObject {
     /// iOS draws the widget again once these taps are over.
     private var taps: [String: CheckedContinuation<Void, Never>] = [:]
 
-    override init() {
+    init() {
         // Where they were before there was a widget
         try? FileManager.default.moveItem(at: Self.folder.appending(path: "waiting.json"), to: Kept.answers.file)
         queue = AnswerQueue(
@@ -43,10 +35,9 @@ final class Answers: NSObject {
             },
             wasSent: { answer in
                 guard let board = Store.board else { return nil }
-                return await Bodo(url: board).wasSent(answer)
+                return await Bodo(url: board).wasSent(answer.key)
             }
         )
-        super.init()
         // Picks up what was sent while the app wasn't running
         _ = later
         AnswerIntent.give = { [weak self] in await self?.tapped($0) }
@@ -130,7 +121,7 @@ final class Answers: NSObject {
     /// What iOS still has goes to the old address.
     func boardChanged() {
         Task {
-            for task in await later.allTasks { task.cancel() }
+            await later.cancelAll()
             await flush()
         }
     }
@@ -154,7 +145,7 @@ final class Answers: NSObject {
             // It may have closed, and then it must not come back
             await Alerts.refresh()
             await Alerts.mark(answer.tag, answered: false)
-            if !told { await say("Not sent", "You answered “\(answer.text)”. \(why)", answer) }
+            if !told { await Say.this("Not sent", "You answered “\(answer.text)”. \(why)", id: answer.key, item: answer.id, hasToBeRead: true) }
         }
         // The widget said that it was waiting
         if answer.age > Self.tellAfter { WidgetCenter.shared.reloadAllTimelines() }
@@ -162,25 +153,18 @@ final class Answers: NSObject {
     }
 
     private func clear(_ key: String) async {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [key])
+        Say.takeBack(key)
         try? FileManager.default.removeItem(at: Self.body(key))
-        for task in await later.allTasks where task.taskDescription == key { task.cancel() }
+        await later.cancel(key)
     }
 
     private func sayWaits(_ answer: Answer) async {
         guard await waits(answer) else { return }
         if tellWidget(answer, .waits) { return }
         WidgetCenter.shared.reloadAllTimelines()
-        await say("Not sent yet", "“\(answer.text)” goes out by itself once Bodo can be reached. Open Bodo to send it sooner.", answer)
-    }
-
-    private func say(_ title: String, _ body: String, _ answer: Answer) async {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.userInfo = ["item": answer.id]
-        // The same name, so one takes the place of the other
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: answer.key, content: content, trigger: nil))
+        await Say.this(
+            "Not sent yet", "“\(answer.text)” goes out by itself once Bodo can be reached. Open Bodo to send it sooner.",
+            id: answer.key, item: answer.id)
     }
 
     // MARK: With the app closed
@@ -190,18 +174,12 @@ final class Answers: NSObject {
     /// Leaves it to iOS. `after` a try that failed it waits a little longer each time.
     private func sendLater(_ answer: Answer, after wait: TimeInterval = 0) async {
         guard let board = Store.board, let request = try? Bodo(url: board).posting(answer) else { return }
-        guard await !later.allTasks.contains(where: { $0.taskDescription == answer.key && $0.state == .running }) else { return }
         let file = Self.body(answer.key)
         do {
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             try request.httpBody?.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { return }
-        var plain = request
-        plain.httpBody = nil
-        let task = later.uploadTask(with: plain, fromFile: file)
-        task.taskDescription = answer.key
-        if wait > 0 { task.earliestBeginDate = Date(timeIntervalSinceNow: wait) }
-        task.resume()
+        await later.send(request, file: file, key: answer.key, after: wait)
     }
 
     private func sentLater(_ key: String, _ heard: Heard) async {
@@ -210,47 +188,9 @@ final class Answers: NSObject {
             await queue.remove([key])
             await finish(answer, heard)
         } else {
-            let age = answer.age / .seconds(1)
             // Too old to go out: this only asks whether it had arrived
-            if age > AnswerQueue.keep, await finish(answer, await queue.deliver(key)) { return }
-            await sendLater(answer, after: min(max(age / 2, 30), 900))
+            if answer.age > .seconds(AnswerQueue.keep), await finish(answer, await queue.deliver(key)) { return }
+            await sendLater(answer, after: Later.pause(answer.age))
         }
     }
-}
-
-extension Answers: URLSessionDataDelegate {
-    nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        let id = dataTask.taskIdentifier
-        MainActor.assumeIsolated { received[id, default: Data()].append(data) }
-    }
-
-    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let id = task.taskIdentifier
-        let response = task.response
-        let key = task.taskDescription
-        let failed = error != nil
-        let cancelled = (error as? URLError)?.code == .cancelled
-        MainActor.assumeIsolated {
-            let data = received.removeValue(forKey: id) ?? Data()
-            guard let key, !cancelled else { return }
-            let heard = response.flatMap { failed ? nil : Bodo.heard($0, data) } ?? .unreachable
-            settling.append(Task { await sentLater(key, heard) })
-        }
-    }
-
-    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        MainActor.assumeIsolated {
-            let settled = settling
-            settling = []
-            Task {
-                for one in settled { await one.value }
-                whenDelivered?()
-                whenDelivered = nil
-            }
-        }
-    }
-}
-
-extension Answer {
-    fileprivate var age: Duration { .milliseconds(Date.now.timeIntervalSince1970 * 1000 - at) }
 }

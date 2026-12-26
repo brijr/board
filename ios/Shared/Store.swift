@@ -12,7 +12,10 @@ enum Store {
 
     static var board: URL? {
         get { defaults.url(forKey: "board") }
-        set { defaults.set(newValue, forKey: "board") }
+        set {
+            if newValue != board { try? Agent.kept.change { $0 = [] } }
+            defaults.set(newValue, forKey: "board")
+        }
     }
 
     /// Whether notifications may say what is asked, and the Lock Screen with them.

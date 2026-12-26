@@ -21,6 +21,7 @@ targets:
     dependencies:
       - target: Notifications
       - target: BodoWidget
+      - target: Share
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID)
       TARGETED_DEVICE_FAMILY: "1"
@@ -100,6 +101,35 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
       path: Generated/Widget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
+
+  # Bodo in the Share menu, which sends pictures, links and text to an agent
+  Share:
+    type: app-extension
+    platform: iOS
+    sources: [Share, Shared]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).share
+      TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Generated/Share.plist
+      properties:
+        CFBundleDisplayName: Bodo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BodoGroup: group.$(BODO_BUNDLE_ID)
+        NSAppTransportSecurity: *transport
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 8
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    entitlements:
+      path: Generated/Share.entitlements
       properties:
         com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
 

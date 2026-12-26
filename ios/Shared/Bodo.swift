@@ -56,6 +56,7 @@ struct Bodo: Sendable {
         var runId: String?
         var waitName: String?
         var value: Choice?
+        var images: [String]?
     }
 
     static func sending(_ answer: Answer) -> (path: String, body: Sending) {
@@ -83,12 +84,12 @@ struct Bodo: Sendable {
     }
 
     func send(_ answer: Answer, wait: TimeInterval = 12) async -> Heard {
-        do {
-            let (data, response) = try await session.data(for: posting(answer, wait: wait))
-            return Self.heard(response, data)
-        } catch {
-            return .unreachable
-        }
+        await heard { try await session.data(for: posting(answer, wait: wait)) }
+    }
+
+    private func heard(_ ask: () async throws -> (Data, URLResponse)) async -> Heard {
+        guard let (data, response) = try? await ask() else { return .unreachable }
+        return Self.heard(response, data)
     }
 
     func posting(_ answer: Answer, wait: TimeInterval = 60) throws -> URLRequest {
@@ -106,10 +107,48 @@ struct Bodo: Sendable {
         return .refused(said?.error ?? "Bodo turned it down (\(http.statusCode)).")
     }
 
-    func wasSent(_ answer: Answer) async -> Bool? {
+    func wasSent(_ key: String) async -> Bool? {
         struct Arrived: Decodable { var sent: Bool }
-        guard let (data, _) = try? await session.data(for: request("api/sent/\(answer.key)")) else { return nil }
+        guard let (data, _) = try? await session.data(for: request("api/sent/\(key)")) else { return nil }
         return (try? JSONDecoder().decode(Arrived.self, from: data))?.sent
+    }
+
+    // MARK: From the Share menu
+
+    func agents() async throws -> [Agent] {
+        struct There: Decodable { var threads: [Agent] }
+        let (data, response) = try await session.data(for: request("api/t3/threads"))
+        guard let there = try? JSONDecoder().decode(There.self, from: data) else {
+            throw (response as? HTTPURLResponse)?.statusCode == 404
+                ? Failure(errorDescription: "Bodo on your computer is too old for this. Update it there first.") : URLError(.badServerResponse)
+        }
+        return there.threads
+    }
+
+    /// The pictures first, and then the message that they belong to.
+    func send(_ parcel: Parcel, from folder: URL, isUp: @Sendable (_ id: String) -> Void) async -> Heard {
+        for picture in parcel.pictures where !picture.isUp {
+            let file = folder.appending(path: picture.file)
+            let heard = await heard { try await session.upload(for: uploading(), fromFile: file) }
+            guard heard == .sent else { return heard }
+            isUp(picture.id)
+        }
+        return await heard { try await session.data(for: posting(parcel, wait: 30)) }
+    }
+
+    /// For a picture, which goes along as a file.
+    func uploading() -> URLRequest {
+        var request = request("api/images", wait: 30)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
+    func posting(_ parcel: Parcel, wait: TimeInterval = 60) throws -> URLRequest {
+        let ids = parcel.pictures.map(\.id)
+        var body = Sending(key: parcel.key, message: parcel.text, action: "send", host: parcel.to.host, threadId: parcel.to.id)
+        if !ids.isEmpty { body.images = ids }
+        return try request("api/t3/action", "POST", body, wait: wait)
     }
 
     // MARK: Notifications

@@ -181,6 +181,8 @@ Bodo works on an iPhone without this: add it to your Home Screen and turn on ale
 
 It has a widget too. On the Home Screen, the medium and large sizes show the question that has waited longest, with its answers as buttons, and a tap sends that answer without opening Bodo. The large one shows two questions if both fit. The small one and those for the Lock Screen show how many wait and open the card. A question that takes more than one tap opens in Bodo as well. The widget follows notifications, so turn those on to keep it current. Without them iOS lets it look about twice an hour, and it says how old it is when it can't reach your computer.
 
+You can also send a screenshot to an agent. Tap **Share** in any app, then **Bodo**, pick the agent, add a line if you like and tap **Send**. Links and text work too. It arrives as a message from you in that agent's T3 thread, with a link to each picture that the agent can open. Like an answer, it waits on the phone for up to 12 hours when Bodo can't be reached, and a notification says so if it can't be sent. Very large photos are made smaller first. Bodo deletes these pictures after 30 days.
+
 There is no App Store version. You build it yourself, which takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
 
 1. Give the app a name of its own, and your team:

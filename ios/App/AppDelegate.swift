@@ -4,20 +4,26 @@ import WidgetKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let app = AppModel()
+    private let parcels = Parcels()
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        keepWidgetCurrent()
+        parcels.use(session: "\(Bundle.main.bundleIdentifier!).parcels")
+        keepExtensionsCurrent()
         return true
     }
 
     /// The board on the screen says what it shows. The widget is on the screen once that is gone.
-    private func keepWidgetCurrent() {
+    private func keepExtensionsCurrent() {
         let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sayUnread()
+                Task { await self?.parcels.flush() }
+            }
             guard Waiting.saved.last != nil else { return }
             Waiting.change { $0.last = nil }
             WidgetCenter.shared.reloadAllTimelines()
@@ -29,10 +35,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                     // The board sends what could still be undone as it goes
                     try? await Task.sleep(for: .seconds(1))
                     await Alerts.refresh()
+                    // So the Share menu has them at once
+                    _ = try? await Agent.refresh()
                     UIApplication.shared.endBackgroundTask(task)
                 }
             }
         }
+    }
+
+    /// Something didn't arrive, and with notifications off there was no way to say so.
+    private func sayUnread() {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard var top = window?.rootViewController, let word = Say.unread() else { return }
+        while let next = top.presentedViewController { top = next }
+        let alert = UIAlertController(title: word.title, message: word.body, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        top.present(alert, animated: true)
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
@@ -49,6 +67,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     {
         await app.alerts.heard(info)
         await app.answers.flush()
+        await parcels.flush()
         return .newData
     }
 
@@ -56,7 +75,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, handleEventsForBackgroundURLSession id: String,
         completionHandler done: @escaping () -> Void
     ) {
-        app.answers.whenDelivered = done
+        if id == Answers.session { app.answers.later.whenDelivered = done } else { parcels.use(session: id, whenDelivered: done) }
     }
 }
 
