@@ -1,0 +1,381 @@
+/**
+ * Stands in front of everything the server answers, on every address it listens on.
+ *
+ * On this computer and on the tailnet, being there is the permission, as it always was. From any other
+ * network nothing gets past here without a key. What decides is the listener a request came in through
+ * and the connection itself. A header can only ever make this stricter.
+ */
+import { networkInterfaces } from "node:os";
+import { bareIp, isLoopback, isPrivate, isTailnet } from "../shared/addresses";
+import type { AccessState } from "../shared/access";
+import { type Access, Guesses, type Who } from "./access";
+import type { BoardHub } from "./hub";
+import { rejectCrossSite } from "./origin";
+import { deviceName, HOW_TO_GET_IN, signInWithCode } from "./signin-page";
+
+export type Server = ReturnType<typeof Bun.serve>;
+
+/** Someone from another network, let in with a key. */
+export interface Visit {
+  who: Who;
+  /** The board as they reached it, which is not where the tailnet does. */
+  boardUrl: string;
+  /** The key an agent sent, to put in the commands it is given. */
+  key: string | null;
+}
+
+/** What kind of listener it is. */
+interface At {
+  /** For other networks, so nobody is at home on it. */
+  network?: boolean;
+  /** A scoped one, from where access can't be changed. */
+  scoped?: boolean;
+  /** It has a certificate. */
+  secure?: boolean;
+}
+
+export type Handler = (req: Request, server: Server, visit?: Visit) => Promise<Response>;
+
+export interface GuardOptions {
+  hub: BoardHub;
+  access: Access;
+  /** Every name an agent is likely to try when looking for instructions. */
+  isInstructions: (pathname: string) => boolean;
+  /** Where the board can be opened on other networks right now. */
+  addresses: () => string[];
+}
+
+/**
+ * All that an agent's key opens. A route that isn't here is for people only, so a new one is closed to
+ * agents until somebody decides otherwise.
+ */
+const FOR_AGENTS: ReadonlyArray<[method: string, path: RegExp]> = [
+  ["GET", /^\/install(\.sh)?$/],
+  ["GET POST DELETE", /^\/mcp$/],
+  ["GET", /^\/api\/(health|state|posts|search|read|inbox|decisions|events|events\/agent|hooks|t3\/threads)$/],
+  ["GET", /^\/api\/(posts|images|icons)\/[^/]+$/],
+  ["POST", /^\/api\/(posts|images|hooks|nodes\/sync|t3\/action|t3\/confirm)$/],
+  ["POST", /^\/api\/posts\/[^/]+\/(replies|resolve|take|delivery-ack)$/],
+  ["POST", /^\/api\/hooks\/[^/]+\/test$/],
+  ["DELETE", /^\/api\/hooks\/[^/]+$/],
+];
+
+export const agentMay = (method: string, pathname: string): boolean =>
+  FOR_AGENTS.some(([methods, path]) => methods.split(" ").includes(method) && path.test(pathname));
+
+/**
+ * The address a request comes from. When a program on this computer passed it on, that is what the
+ * program says: the last one in the list, since whatever a caller wrote itself comes before it. Every
+ * header has to agree that it came from home, because a proxy may set one and let the caller have
+ * another. Empty when it was passed on without saying for whom.
+ */
+export function callerAddress(req: Request, socketIp: string | undefined, isOwn = isLoopback): string {
+  const ip = bareIp(socketIp);
+  if (!isOwn(ip)) return ip;
+  const said = ["x-forwarded-for", "x-real-ip"].map((name) => req.headers.get(name)).filter((value) => value !== null);
+  const hops = said.map((value) => bareIp(value.split(",").at(-1)));
+  if (hops.length > 0 && !req.headers.has("forwarded")) return hops.find((hop) => !isHome(hop)) ?? hops[0]!;
+  return PASSED_ON.some((name) => req.headers.has(name)) ? "" : ip;
+}
+
+const PASSED_ON = ["forwarded", "via", "x-forwarded-host", "x-forwarded-proto"];
+const isHome = (ip: string) => isLoopback(ip) || isTailnet(ip);
+
+/** Whether an address is this computer's. */
+const isThisComputer = (ip: string) =>
+  isLoopback(ip) || Object.values(networkInterfaces()).some((all) => all?.some(({ address }) => address === ip));
+
+/** What a reply calls the human. Also with invisible characters in it, or in another width. */
+const isYou = (name: unknown) =>
+  typeof name === "string" && name.normalize("NFKC").replace(/[\p{C}\p{Z}]/gu, "").replace(/^@/, "").toLowerCase() === "you";
+
+const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const refuse = (status: number, error: string, more: Record<string, string> = {}) =>
+  Response.json({ error }, { status, headers: { ...headers, ...more } });
+const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
+
+const COOKIE_SECONDS = 400 * 24 * 3600;
+/** How often to look for keys that were removed, which the command line does behind the server's back. */
+const CHECK_MS = 2000;
+const MAX_CODE_BODY = 1024;
+
+export class Guard {
+  /** Live streams by the key they came in with, to end them when it goes. */
+  private streams = new Map<string, Set<() => void>>();
+  private timer: ReturnType<typeof setInterval> | null = null;
+  /** Apart, so an agent with an old key doesn't keep a person on the same computer from signing in. */
+  private keys = new Guesses();
+  private codes = new Guesses();
+
+  constructor(private opts: GuardOptions) {}
+
+  /** What a listener answers with. */
+  wrap(handler: Handler, at: At = {}) {
+    return async (req: Request, server: Server): Promise<Response> => {
+      const socketIp = bareIp(server.requestIP(req)?.address);
+      const from = callerAddress(req, socketIp, isThisComputer);
+      if (!at.network && isHome(from)) return this.atHome(req, server, handler, at.scoped);
+      return this.fromOutside(req, server, handler, socketIp, from, at);
+    };
+  }
+
+  private async atHome(req: Request, server: Server, handler: Handler, scoped = false): Promise<Response> {
+    const url = new URL(req.url);
+    if (!isAccessPath(url.pathname)) return handler(req, server);
+    const refused = rejectCrossSite(req, this.opts.hub.boardUrl);
+    if (refused) return refuse(403, refused);
+    if (scoped) return refuse(403, "Access is only for the primary board.");
+    // The same way as everywhere else here: agents' tools don't send these
+    const human = req.headers.has("origin") || req.headers.has("sec-fetch-site");
+    return this.manage(req, url, null, human);
+  }
+
+  private async fromOutside(
+    req: Request,
+    server: Server,
+    handler: Handler,
+    socketIp: string,
+    from: string,
+    at: At
+  ): Promise<Response> {
+    const { access, hub, isInstructions } = this.opts;
+    // A port that somebody opened to the internet
+    if (!isPrivate(socketIp) && !isLoopback(socketIp)) return refuse(403, "Board only answers on private networks.");
+
+    const url = new URL(req.url);
+    const host = /^[a-z0-9.:[\]-]+$/i.exec(req.headers.get("host") ?? "")?.[0] ?? url.host;
+    const secure = at.secure || req.headers.get("x-forwarded-proto") === "https";
+    const boardUrl = `${secure ? "https" : "http"}://${host.toLowerCase()}`;
+    // Any name will do for the computer. One that was pointed here to fool a browser has no cookie.
+    // A proxy may say another one than the browser did, which is then the board's own
+    const refused = rejectCrossSite(req, boardUrl);
+    if (refused && rejectCrossSite(req, hub.boardUrl)) return refuse(403, refused);
+
+    const cookieName = `board-${server.port}`;
+    if (url.pathname === "/api/access/signin") return this.signIn(req, from, cookieName, secure);
+
+    const sent = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
+    const cookie = req.headers.get("cookie")?.split(/;\s*/).find((c) => c.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
+    // A person's key is only good as a cookie, and an agent's never is
+    const who = access.check(sent ?? cookie);
+    const allowed = who && (who.kind === "agent") === (sent !== null) ? who : null;
+    if (!allowed) {
+      // A right key is let in however many wrong ones came from the same address
+      if (sent !== null) {
+        const wait = this.keys.wait(from);
+        this.keys.missed(from);
+        if (wait > 0) return refuse(429, `Too many wrong keys. Try again in ${wait} seconds.`, { "retry-after": String(wait) });
+      }
+      return this.turnAway(req, url, isInstructions(url.pathname), sent !== null);
+    }
+
+    this.timer ??= setInterval(() => this.sweep(), CHECK_MS);
+    const isNew = access.used(allowed.id, from);
+    // Now the rest of the server can tell them apart for certain, by what it goes by anyway
+    let passed: Request = req;
+    if (allowed.kind === "person") {
+      if (!req.headers.has("sec-fetch-site")) {
+        // Browsers leave these out on plain HTTP
+        req.headers.set("sec-fetch-site", "same-origin");
+        if (req.headers.get("accept")?.includes("text/html")) req.headers.set("sec-fetch-mode", "navigate");
+      }
+    } else {
+      for (const name of ["origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"]) req.headers.delete(name);
+      if (!isInstructions(url.pathname) && !agentMay(req.method, url.pathname)) {
+        return refuse(403, `An agent's key can't do this (${req.method} ${url.pathname}). Only the human can, on the board itself.`);
+      }
+      const read = await this.asAgent(req, url.pathname, allowed, socketIp);
+      if (read instanceof Response) return read;
+      passed = read;
+    }
+
+    const visit: Visit = { who: allowed, boardUrl, key: sent };
+    const res =
+      isAccessPath(url.pathname) && allowed.kind === "person" && !at.scoped
+        ? await this.manage(passed, url, allowed.id, true)
+        : url.pathname === "/signin" && allowed.kind === "person"
+          ? new Response(null, { status: 302, headers: { location: "/" } })
+          : await handler(passed, server, visit);
+
+    // A question can wait a minute for its answer, and the key can be gone by then
+    if (!access.isLive(allowed.id)) {
+      void res.body?.cancel().catch(() => {});
+      return this.turnAway(req, url, false, true);
+    }
+    const out = this.follow(allowed.id, res);
+    if (isNew && cookie && allowed.kind === "person") out.headers.append("set-cookie", cookieOf(cookieName, cookie, secure));
+    // A shared cache on the way must not keep it for others
+    const cache = out.headers.get("cache-control");
+    if (cache?.includes("public")) out.headers.set("cache-control", cache.replace("public", "private"));
+    out.headers.set("x-frame-options", "DENY");
+    return out;
+  }
+
+  /** Nothing about the board but how to get in. */
+  private turnAway(req: Request, url: URL, instructions: boolean, hadKey: boolean): Response {
+    if (req.method === "GET" && req.headers.get("accept")?.includes("text/html")) return signInWithCode();
+    const text = { ...headers, "content-type": "text/plain; charset=utf-8" };
+    // Some agents' tools only show a page that says it is fine
+    if (instructions) return new Response(HOW_TO_GET_IN, { headers: text });
+    if (url.pathname.startsWith("/api/") || url.pathname === "/mcp") {
+      return refuse(
+        401,
+        hadKey
+          ? "This key doesn't work. It is mistyped or was removed. Ask your human for a new one: board access add <name>."
+          : "Board needs a key from this network. Send it as `Authorization: Bearer board_...`. To get one, ask your human to run: board access add <name>."
+      );
+    }
+    return new Response(HOW_TO_GET_IN, { status: 401, headers: text });
+  }
+
+  private async signIn(req: Request, from: string, cookieName: string, secure: boolean): Promise<Response> {
+    const { access } = this.opts;
+    if (req.method !== "POST") return refuse(405, "Send the code with POST.");
+    const wait = this.codes.wait(from);
+    if (wait > 0) return refuse(429, `Too many tries. Wait ${wait} seconds.`, { "retry-after": String(wait) });
+    if (Number(req.headers.get("content-length") ?? Infinity) > MAX_CODE_BODY) return refuse(413, "That is no code.");
+    const { code } = ((await req.json().catch(() => null)) ?? {}) as { code?: unknown };
+    const made = typeof code === "string" ? access.redeem(code, deviceName(req.headers.get("user-agent"))) : null;
+    if (!made) {
+      this.codes.missed(from);
+      return refuse(401, "That code doesn’t work. It was used already, ran out, or has a typo.");
+    }
+    this.codes.forget(from);
+    access.used(made.id, from);
+    const res = json({ ok: true });
+    res.headers.set("set-cookie", cookieOf(cookieName, made.key, secure || req.headers.get("origin")?.startsWith("https:") === true));
+    return res;
+  }
+
+  /** Reading and changing who has access. */
+  private async manage(req: Request, url: URL, you: string | null, human: boolean): Promise<Response> {
+    const { access, addresses } = this.opts;
+    if (url.pathname === "/api/access" && req.method === "GET") {
+      return json({ addresses: addresses(), you, entries: access.list() } satisfies AccessState);
+    }
+    if (req.method !== "POST") return refuse(404, `No ${req.method} endpoint at ${url.pathname}.`);
+    if (!human) return refuse(403, "Only the human can change this, from the board itself or with `board access`.");
+    const body = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; id?: unknown };
+    if (url.pathname === "/api/access/invite") return json(access.invite(), 201);
+    if (url.pathname === "/api/access/agent") {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      if (!name) return refuse(400, "Body: `name` is required.");
+      return json(access.add("agent", name), 201);
+    }
+    if (url.pathname === "/api/access/remove") {
+      if (typeof body.id !== "string" || !access.remove(body.id)) return refuse(404, "That one is already gone.");
+      this.sweep();
+      return json({ ok: true });
+    }
+    return refuse(404, `No POST endpoint at ${url.pathname}.`);
+  }
+
+  /** What an agent sends, without anything that says the human sent it. Or why it is refused. */
+  private async asAgent(req: Request, pathname: string, who: Who, socketIp: string): Promise<Request | Response> {
+    const { hub, access } = this.opts;
+    const reads =
+      req.method === "POST" && (pathname === "/mcp" || /^\/api\/(posts|posts\/[^/]+\/\w+|hooks|nodes\/sync)$/.test(pathname));
+    if (!reads) return req;
+    let body: Record<string, unknown>;
+    const text = await req.text();
+    const rest = (changed: string) => new Request(req.url, { method: req.method, headers: req.headers, body: changed, signal: req.signal });
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return rest(text);
+    }
+    if (typeof body !== "object" || body === null) return rest(text);
+
+    const { arguments: args } = (body.params ?? {}) as { arguments?: Record<string, unknown> };
+    const said = pathname === "/mcp" ? (args ?? {}) : body;
+    if (isYou(said.agent) || isYou(said.author)) {
+      return refuse(403, "`you` is the human, and this is an agent's key. Use your own name.");
+    }
+    // From here it would be an address of the board's computer, which trusts itself
+    for (const to of [said.url, said.callbackUrl, said.callback_url]) {
+      if (typeof to === "string" && this.isOurs(to)) return refuse(400, "That address is the board's own computer. Use one where your agent can be reached.");
+    }
+    if (pathname === "/mcp") return rest(text);
+
+    if (pathname === "/api/nodes/sync") {
+      const host = typeof body.host === "string" ? body.host.trim() : "";
+      const node = hub.db.getT3Node(host);
+      const owner = access.keyOf(host);
+      const relay = typeof node?.relayUrl === "string" && URL.canParse(node.relayUrl) ? new URL(node.relayUrl).hostname : "";
+      const onTailnet = relay.endsWith(".ts.net") || isTailnet(bareIp(relay));
+      if (host.toLowerCase() === hub.hubHost.toLowerCase() || (owner && owner !== who.id) || (!owner && onTailnet)) {
+        return refuse(409, `Another machine is already called "${host}" here. Join with another name: --host <name>.`);
+      }
+      if (host) access.joined(host, who.id);
+      // Only at the address it calls from, or it could have the board send things to somebody else
+      const port = typeof body.relayUrl === "string" && URL.canParse(body.relayUrl) ? new URL(body.relayUrl).port || "80" : null;
+      body.relayUrl = port && `http://${socketIp.includes(":") ? `[${socketIp}]` : socketIp}:${port}`;
+    } else if ("source" in body) {
+      // "human" and "cli" both mean you
+      body.source = "http";
+    }
+    return rest(JSON.stringify(body));
+  }
+
+  private isOurs(to: string): boolean {
+    if (!URL.canParse(to)) return false;
+    const { hostname } = new URL(to);
+    const own = [this.opts.hub.boardUrl, ...this.opts.addresses()].map((u) => new URL(u).hostname);
+    return isLoopback(bareIp(hostname)) || /(^|\.)localhost\.?$/.test(hostname) || hostname === "0.0.0.0" || own.includes(hostname);
+  }
+
+  /** A stream goes on for as long as the key does. */
+  private follow(id: string, res: Response): Response {
+    if (!res.body || !res.headers.get("content-type")?.startsWith("text/event-stream")) return res;
+    const inner = res.body.getReader();
+    let end = () => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        end = () => {
+          this.unfollow(id, end);
+          void inner.cancel().catch(() => {});
+          try {
+            controller.close();
+          } catch {
+            // It had ended by itself
+          }
+        };
+        this.streams.set(id, (this.streams.get(id) ?? new Set()).add(end));
+      },
+      pull: async (controller) => {
+        const { done, value } = await inner.read();
+        if (done) end();
+        else controller.enqueue(value);
+      },
+      cancel: () => end(),
+    });
+    return new Response(stream, { headers: res.headers });
+  }
+
+  private unfollow(id: string, end: () => void): void {
+    const open = this.streams.get(id);
+    open?.delete(end);
+    if (open?.size === 0) this.streams.delete(id);
+  }
+
+  /** Ends what belongs to keys that have been removed: their streams, and machines that joined with them. */
+  sweep(): void {
+    const { access, hub } = this.opts;
+    for (const [id, open] of this.streams) if (!access.isLive(id)) for (const end of [...open]) end();
+    const gone = access.takeGone();
+    for (const host of gone) hub.db.db.query(`DELETE FROM t3_nodes WHERE host = ?`).run(host);
+    if (gone.length > 0) hub.notifyHooksChanged();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    for (const open of [...this.streams.values()]) for (const end of [...open]) end();
+  }
+}
+
+const isAccessPath = (pathname: string) => pathname === "/api/access" || pathname.startsWith("/api/access/");
+
+/** Scripts can't read it, and other sites can't have it sent along. */
+const cookieOf = (name: string, key: string, secure: boolean) =>
+  `${name}=${key}; Path=/; Max-Age=${COOKIE_SECONDS}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;

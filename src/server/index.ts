@@ -1,10 +1,13 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { Access } from "./access";
 import { handleApiRequest } from "./api";
 import { BoardDb, defaultDbPath } from "./db";
+import { Guard, type Handler } from "./guard";
 import { BoardHub } from "./hub";
 import { startMaintenanceScheduler } from "./maintenance";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
+import { NetworkListeners, type NetworkSetup } from "./network";
 import { rejectCrossSite } from "./origin";
 import { callerIp, PeerLookup } from "./peers";
 import { PushSender, type PushOptions } from "./push";
@@ -37,6 +40,8 @@ export interface StartServerOptions {
   maintenance?: boolean;
   /** Optional isolated secondary listeners sharing this DB/hub (e.g. board-work). */
   scopedListeners?: ScopedListenerConfig[];
+  /** Also open on other private networks, where everyone needs a key. */
+  network?: Partial<Omit<NetworkSetup, "fetch">>;
 }
 
 export interface RunningScopedListener {
@@ -52,10 +57,14 @@ export interface RunningBoardServer {
   hub: BoardHub;
   db: BoardDb;
   scoped: RunningScopedListener[];
+  access: Access;
+  network: NetworkListeners | null;
   stop: () => void;
 }
 
 const DEFAULT_WEB_DIR = path.resolve(import.meta.dir, "..", "..", "dist", "web");
+/** Beside the database but not in it, so its backups have no keys. */
+export const ACCESS_FILE = "access.sqlite";
 const INSTALL_SCRIPT_PATH = path.resolve(import.meta.dir, "..", "..", "install.sh");
 
 /** Every name an agent is likely to try when looking for instructions. */
@@ -74,10 +83,11 @@ function createFetchHandler(
   peers: PeerLookup,
   web: WebFiles,
   scope?: ScopeContext
-) {
-  return async (req: Request, server: ReturnType<typeof Bun.serve>): Promise<Response> => {
-    const effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl;
-    const refused = rejectCrossSite(req, effectiveBoardUrl);
+): Handler {
+  return async (req, server, visit) => {
+    const effectiveBoardUrl = scope?.boardUrl ?? visit?.boardUrl ?? hub.boardUrl;
+    // The guard has already looked at a visit, which can have another name for the board
+    const refused = visit ? null : rejectCrossSite(req, effectiveBoardUrl);
     if (refused) return Response.json({ error: refused }, { status: 403 });
 
     if (req.method === "OPTIONS") return new Response(null, { status: 204 });
@@ -86,11 +96,11 @@ function createFetchHandler(
     const peer = () => peers.find(callerIp(req, server.requestIP(req)?.address));
 
     if (url.pathname === "/mcp") {
-      return handleMcpRequest(req, hub, peer, scope);
+      return handleMcpRequest(req, hub, peer, scope, effectiveBoardUrl);
     }
 
     if (LLMS_PATHS.has(url.pathname.toLowerCase())) {
-      return new Response(renderLlmsTxt(hub, scope), {
+      return new Response(renderLlmsTxt(hub, scope, effectiveBoardUrl, visit?.key), {
         headers: { "content-type": "text/plain; charset=utf-8" },
       });
     }
@@ -109,7 +119,7 @@ function createFetchHandler(
     }
 
     if (url.pathname.startsWith("/api/")) {
-      const apiRes = await handleApiRequest(req, url, hub, peer, scope);
+      const apiRes = await handleApiRequest(req, url, hub, peer, scope, effectiveBoardUrl);
       if (apiRes) return apiRes;
       return Response.json(
         { error: `No ${req.method} endpoint at ${url.pathname}.`, help: `${effectiveBoardUrl}/llms.txt` },
@@ -155,12 +165,30 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   });
   const peers = opts.peers ?? new PeerLookup();
 
+  const access = new Access(dbPath === ":memory:" ? dbPath : path.join(path.dirname(dbPath), ACCESS_FILE));
+  let network: NetworkListeners | null = null;
+  // In front of every listener there is, so none of them can answer somebody who isn't let in
+  const guard = new Guard({
+    hub,
+    access,
+    isInstructions: (pathname) => LLMS_PATHS.has(pathname.toLowerCase()),
+    addresses: () => network?.addresses() ?? [],
+  });
+  const handler = createFetchHandler(hub, peers, web);
+
   const server = Bun.serve({
     port,
     hostname,
     idleTimeout: 120,
-    fetch: createFetchHandler(hub, peers, web),
+    fetch: guard.wrap(handler),
   });
+  if (opts.network) {
+    network = new NetworkListeners({
+      port: server.port ?? port,
+      ...opts.network,
+      fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert) }),
+    });
+  }
 
   const scoped: RunningScopedListener[] = [];
   for (const cfg of opts.scopedListeners ?? []) {
@@ -172,7 +200,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       port: cfg.port,
       hostname: scopeHost,
       idleTimeout: 120,
-      fetch: createFetchHandler(hub, peers, web, scope),
+      fetch: guard.wrap(createFetchHandler(hub, peers, web, scope), { scoped: true }),
     });
     if (!cfg.url && cfg.port === 0) {
       scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;
@@ -191,11 +219,16 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     hub,
     db,
     scoped,
+    access,
+    network,
     stop: () => {
       maintenance?.stop();
+      network?.stop();
+      guard.stop();
       hub.stop();
       for (const s of scoped) s.stop();
       server.stop(true);
+      access.close();
       db.close();
     },
   };

@@ -105,11 +105,12 @@ export async function handleApiRequest(
   url: URL,
   hub: BoardHub,
   peer: () => Promise<Peer | null>,
-  scope?: ScopeContext
+  scope?: ScopeContext,
+  /** The board as the caller reached it. */
+  effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl
 ): Promise<Response | null> {
   const { pathname } = url;
-  const effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl;
-  const effectiveMcpUrl = scope ? scope.mcpUrl : hub.mcpUrl;
+  const effectiveMcpUrl = `${effectiveBoardUrl}/mcp`;
 
   if (pathname === "/api/health" && req.method === "GET") {
     return json({
@@ -176,7 +177,7 @@ export async function handleApiRequest(
     const since = url.searchParams.get("since") || undefined;
     const limitParam = url.searchParams.get("limit");
     const limit = limitParam ? Number(limitParam) : undefined;
-    return json(hub.getState({ repo, host, limit, since }, scope));
+    return json({ ...hub.getState({ repo, host, limit, since }, scope), boardUrl: effectiveBoardUrl, mcpUrl: effectiveMcpUrl });
   }
 
   // The state has only the newest posts; this goes through all of them, a page at a time
@@ -203,6 +204,7 @@ export async function handleApiRequest(
       for: q("for"),
       limit: Number(q("limit")) || undefined,
       full: q("full") === "true" || q("full") === "1",
+      boardUrl: effectiveBoardUrl,
     };
     if (q("decisions") === "true" || q("decisions") === "1") {
       const text = formatDecisions(hub, { ...opts, agent: q("agent") }, scope);

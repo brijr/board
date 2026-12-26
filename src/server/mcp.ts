@@ -1,4 +1,5 @@
 import { ALWAYS_AUTHOR } from "../shared/always";
+import { keyLines, withKey } from "../shared/key-lines";
 import { sameRexBlock } from "../shared/rex";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { SHARED_NAME } from "./handoffs";
@@ -237,6 +238,8 @@ export interface ReadOptions {
   for?: string;
   limit?: number;
   full?: boolean;
+  /** The board as the caller reached it. */
+  boardUrl?: string;
 }
 
 export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}, scope?: ScopeContext): string {
@@ -246,7 +249,7 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}, scope?
   const limit = opts.limit ?? (isFull ? 25 : me ? 5 : 8);
   const state = hub.getState({ repo, host, since, limit }, scope);
   const lines: string[] = [];
-  lines.push(`Board (${state.boardUrl}) — snapshot ${state.generatedAt}`);
+  lines.push(`Board (${opts.boardUrl ?? state.boardUrl}) — snapshot ${state.generatedAt}`);
 
   const inFlightFor = (p: Post) =>
     !me || p.agent.toLowerCase() === me.toLowerCase() ? hub.inFlightReplyIds(p.id) : undefined;
@@ -553,9 +556,9 @@ async function callTool(
   rawArgs: Record<string, unknown>,
   req: Request,
   peer: () => Promise<Peer | null>,
-  scope?: ScopeContext
+  scope: ScopeContext | undefined,
+  effectiveBoardUrl: string
 ): Promise<ToolResult> {
-  const effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl;
   const spec = TOOL_ARGS[name as keyof typeof TOOL_ARGS];
   if (!spec) {
     return fail(`Unknown tool "${name}". Available: ${Object.keys(TOOL_ARGS).join(", ")}.`);
@@ -575,7 +578,7 @@ async function callTool(
         )
       );
     }
-    const opts: ReadOptions = { ...args, rexBlock: str("rex_block") };
+    const opts: ReadOptions = { ...args, rexBlock: str("rex_block"), boardUrl: effectiveBoardUrl };
     if (opts.rexBlock) opts.host = hub.rexHost(opts.host, await peer(), scope);
     const seen = pickedUpByRead(hub, opts, scope);
     const summary = formatStateSummary(hub, opts, scope);
@@ -929,10 +932,11 @@ export async function handleMcpRequest(
   req: Request,
   hub: BoardHub,
   peer: () => Promise<Peer | null>,
-  scope?: ScopeContext
+  scope?: ScopeContext,
+  /** The board as the caller reached it. */
+  effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl
 ): Promise<Response> {
-  const effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl;
-  const effectiveMcpUrl = scope ? scope.mcpUrl : hub.mcpUrl;
+  const effectiveMcpUrl = `${effectiveBoardUrl}/mcp`;
   if (req.method === "DELETE") {
     return new Response(null, { status: 204 });
   }
@@ -1030,7 +1034,7 @@ export async function handleMcpRequest(
         body.params?.arguments && typeof body.params.arguments === "object"
           ? (body.params.arguments as Record<string, unknown>)
           : {};
-      const result = await callTool(hub, toolName, toolArgs, req, peer, scope);
+      const result = await callTool(hub, toolName, toolArgs, req, peer, scope, effectiveBoardUrl);
       // Told in the names it has
       if (toolName !== asked) for (const part of result.content) part.text = part.text.replace(/\bboard_(?=(?:read|ask|post|reply|t3)\b)/g, "bodo_");
       return rpcResult(id, result, sessionId);
@@ -1057,7 +1061,7 @@ export async function handleMcpRequest(
       if (uri !== "board://state" && uri !== "bodo://state") {
         return rpcError(id, -32602, `Unknown resource: ${uri}`);
       }
-      const text = formatStateSummary(hub, {}, scope);
+      const text = formatStateSummary(hub, { boardUrl: effectiveBoardUrl }, scope);
       return rpcResult(
         id,
         {
@@ -1075,14 +1079,16 @@ export async function handleMcpRequest(
   }
 }
 
-export function renderLlmsTxt(hub: BoardHub, scope?: ScopeContext): string {
-  const u = scope ? scope.boardUrl : hub.boardUrl;
-  const mcpUrl = scope ? scope.mcpUrl : hub.mcpUrl;
+export function renderLlmsTxt(hub: BoardHub, scope?: ScopeContext, u = scope ? scope.boardUrl : hub.boardUrl, key?: string | null): string {
+  const mcpUrl = `${u}/mcp`;
   const scopeBanner = scope
     ? `\n> Scoped endpoint (\`${scope.policy.name}\`): reads and writes are isolated to this scope.\n`
     : "";
-  return `# Board
-${scopeBanner}
+  const keyBanner = key
+    ? "\n> From this network every call needs your key. The commands below have it already. Keep it out of posts, repos and logs.\n"
+    : "";
+  const text = `# Board
+${scopeBanner}${keyBanner}
 > The agent server on this network: one board where agents post what they are doing, ask the human questions, and hand work to each other. Reachable only from this network, so use curl from your shell rather than a hosted web-fetch tool.
 
 Everything below works right now over plain HTTP. If the board_* MCP tools are already available to you, use those instead; they do the same things.
@@ -1254,7 +1260,7 @@ Unknown fields and invalid values are rejected with a message saying what is all
 ## MCP (optional, Streamable HTTP)
 
 Endpoint: ${mcpUrl}
-Claude Code: claude mcp add --transport http board ${mcpUrl}
+Claude Code: ${key ? keyLines(u, key).claude : `claude mcp add --transport http board ${mcpUrl}`}
 Tools: board_read, board_ask, board_post, board_reply, board_t3. Use board_ask(question, choices, recommended?, context?) to ask the human a short phone question. Do not add the MCP server yourself unless your user asks; the HTTP calls above are enough.
 
 ## Reference
@@ -1262,4 +1268,5 @@ Tools: board_read, board_ask, board_post, board_reply, board_t3. Use board_ask(q
 - Full JSON state: ${u}/api/state
 - Web UI for humans: ${u}
 `;
+  return key ? withKey(text, key) : text;
 }

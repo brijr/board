@@ -1,4 +1,5 @@
 import type { BoardHub } from "../server/hub";
+import { bareIp, isLoopback, isTailnet } from "../shared/addresses";
 import { ticketFor } from "../shared/ticket";
 import type { T3ActionRequest } from "../shared/types";
 import { executeLocalT3Action } from "./actions";
@@ -81,6 +82,8 @@ export interface RemoteT3RelayOptions {
   intervalMs?: number;
   t3Home?: string;
   t3Bin?: string;
+  /** What the hub asks for on a network other than the tailnet. */
+  key?: string;
 }
 
 export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => void; relayUrl: string } {
@@ -96,6 +99,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
   });
 
   const signIn = new T3SignIn({ t3Url: opts.t3Url, t3Home: opts.t3Home });
+  const headers = { "content-type": "application/json", ...(opts.key && { authorization: `Bearer ${opts.key}` }) };
 
   /** Whether the hub really asked for this just now. Any agent on the tailnet can call here too. */
   const fromHub = async (request: object, ticket: unknown): Promise<boolean> => {
@@ -103,7 +107,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
     try {
       const res = await fetch(`${hubBase}/api/t3/confirm`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers,
         body: JSON.stringify({ ticket, is: ticketFor(opts.host, request) }),
         signal: AbortSignal.timeout(8_000),
       });
@@ -116,19 +120,26 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
   const actionServer = Bun.serve({
     port,
     hostname: opts.bind ?? "127.0.0.1",
-    async fetch(req) {
+    async fetch(req, server) {
       // Only the hub calls this relay. A browser always sends Origin on a POST.
       if (req.headers.has("origin")) {
         return Response.json({ ok: false, error: "Browser requests are not allowed." }, { status: 403 });
       }
       const url = new URL(req.url);
-      if (url.pathname === "/health" && req.method === "GET") {
+      // From another network being able to call isn't enough, so the hub has to say that it did
+      const caller = bareIp(server.requestIP(req)?.address);
+      const known = isLoopback(caller) || isTailnet(caller);
+      if (url.pathname === "/health" && req.method === "GET" && known) {
         return Response.json({ ok: true, host: opts.host });
       }
       if (url.pathname === "/action" && req.method === "POST") {
         try {
           const { ticket, ...body } = (await req.json()) as T3ActionRequest & { ticket?: unknown };
-          if (body.mode !== undefined && !(await fromHub(body, ticket))) {
+          const sure = (!known || body.mode !== undefined) && (await fromHub(body, ticket));
+          if (!known && !sure) {
+            return Response.json({ ok: false, error: "Only its own board can ask for this. If it did, update Board there." }, { status: 403 });
+          }
+          if (body.mode !== undefined && !sure) {
             // Without a ticket it isn't from a hub at all. With one, the message still counts, and waits its turn
             if (ticket === undefined) return Response.json({ ok: false, error: "`mode` is not something you can ask for." }, { status: 403 });
             delete body.mode;
@@ -175,7 +186,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
       }
       const res = await fetch(`${hubBase}/api/nodes/sync`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers,
         body: serialized,
         signal: AbortSignal.timeout(8_000),
       });
