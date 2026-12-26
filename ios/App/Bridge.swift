@@ -30,6 +30,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             (body["kind"] as? String == "medium" ? medium : light).impactOccurred()
         case "theme":
             app.use(theme: body["theme"] as? String)
+        case "tabs":
+            app.page?.tabs = Tabs(body)
         case "badge":
             await app.alerts.use(count: body["count"] as? Int ?? 0)
         case "alerts":

@@ -1,4 +1,5 @@
 import React from "react";
+import { useCover } from "../tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Kbd } from "./ui/kbd";
 
@@ -23,6 +24,7 @@ export function ShortcutsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  useCover(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="text-left sm:max-w-sm" initialFocus="content">

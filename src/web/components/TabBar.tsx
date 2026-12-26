@@ -1,9 +1,10 @@
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { House, Search, Settings, type LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "../haptics";
+import { useIsPhone } from "../hooks";
+import { appHasTabs, isCovered, onCovered, TAB_EVENT, tellTabs, type Tab } from "../tabs";
 import { Tap } from "./Tap";
-
-export type Tab = "home" | "search" | "settings";
 
 const TABS: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
   { id: "home", label: "Home", icon: House },
@@ -19,7 +20,39 @@ interface TabBarProps {
 }
 
 /** Along the bottom of a phone. Wider screens have the same in the header. */
-export function TabBar({ current, waiting, onSelect }: TabBarProps) {
+export const TabBar = (props: TabBarProps) => (appHasTabs() ? <AppTabBar {...props} /> : <PageTabBar {...props} />);
+
+/** Has the iPhone app draw them, and keeps their place on the page. */
+function AppTabBar({ current, waiting, onSelect }: TabBarProps) {
+  const phone = useIsPhone();
+  const covered = useSyncExternalStore(onCovered, isCovered);
+  const shown = phone && !covered;
+  const select = useRef(onSelect);
+  select.current = onSelect;
+
+  useEffect(() => tellTabs({ current, waiting, shown }), [current, waiting, shown]);
+
+  useEffect(() => {
+    const onTab = (e: Event) => {
+      haptic("light");
+      select.current((e as CustomEvent<Tab>).detail);
+    };
+    window.addEventListener(TAB_EVENT, onTab);
+    return () => {
+      window.removeEventListener(TAB_EVENT, onTab);
+      tellTabs({ current: "home", waiting: 0, shown: false });
+    };
+  }, []);
+
+  return (
+    <div
+      aria-hidden="true"
+      className="bodo-tabs invisible fixed inset-x-0 bottom-0 h-[calc(var(--bodo-tab-bar)+env(safe-area-inset-bottom,0px))] sm:hidden"
+    />
+  );
+}
+
+function PageTabBar({ current, waiting, onSelect }: TabBarProps) {
   return (
     <nav
       aria-label="Bodo"

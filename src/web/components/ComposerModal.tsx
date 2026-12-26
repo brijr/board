@@ -3,6 +3,7 @@ import { cn } from "cn";
 import React, { useEffect, useId, useMemo, useState } from "react";
 import type { AgentHookSummary, T3NodeSummary, WorkState } from "../../shared/types";
 import { errorText, t3Action } from "../api";
+import { useCover } from "../tabs";
 import { parseErrorResponse, readStored, writeStored } from "../utils";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
@@ -121,6 +122,8 @@ export function ComposerModal({
       setProject(lastProject(selectedNode));
     }
   }, [selectedNode, project]);
+
+  useCover(open);
 
   const hostItems = useMemo(
     () => onlineNodes.map((n) => ({ value: n.host, label: n.host })),

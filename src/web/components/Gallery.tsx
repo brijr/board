@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogOverlay, DialogTitle } from "./ui/dialog";
 import { cn } from "cn";
 import type { PostImage } from "../../shared/types";
 import { haptic } from "../haptics";
+import { useCover } from "../tabs";
 
 const src = (image: PostImage) => `/api/images/${image.id}`;
 
@@ -247,6 +248,8 @@ function Viewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [start]
   );
+
+  useCover(start !== null && !closing);
 
   /** Shrinks the picture back to its thumbnail from wherever it was let go. */
   const close = () => {

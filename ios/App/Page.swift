@@ -33,7 +33,18 @@ final class Page: NSObject {
     /// Why there is nothing to show.
     private(set) var problem: String?
 
+    /// What the page put in the tab bar. None until it has said so.
+    @ObservationIgnored var tabs: Tabs? {
+        // On a page that just opened it is simply there
+        didSet { tabBar.show(tabs, animated: oldValue != nil && tabs != nil) }
+    }
+
     @ObservationIgnored let webView: WebView
+    @ObservationIgnored private(set) lazy var tabBar = TabBar { [weak self] in
+        // Or no keyboard comes up for Search
+        self?.webView.becomeFirstResponder()
+        self?.webView.evaluateJavaScript(Tabs.tapped($0))
+    }
     @ObservationIgnored private var opening = false
 
     init(board: URL, bridge: Bridge) {
@@ -87,6 +98,8 @@ final class Page: NSObject {
         let response = URLResponse(url: board, mimeType: "text/html", expectedContentLength: html.count, textEncodingName: "utf-8")
         isShown = true
         webView.loadSimulatedRequest(URLRequest(url: board), response: response, responseData: html)
+        // Until this page says what goes in it. The first time this makes the bar, while the page loads
+        tabs = nil
     }
 }
 
@@ -112,6 +125,11 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
+    /// The last word of the page before this one can still come in while it opens.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        tabs = nil
+    }
+
     /// iOS takes the page's memory back when it runs short.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         show()
@@ -126,6 +144,7 @@ final class WebView: WKWebView {
         let style = "html, body { overscroll-behavior-y: auto !important }"
         let bounce = "document.head.append(Object.assign(document.createElement('style'), { textContent: '\(style)' }))"
         config.userContentController.addUserScript(WKUserScript(source: bounce, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: Tabs.announce, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.allowsInlineMediaPlayback = true
         super.init(frame: .zero, configuration: config)
         allowsLinkPreview = false
@@ -167,7 +186,7 @@ struct PageView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             } else if page.isShown {
-                Hosted(view: page.webView)
+                Board(page: page)
             } else {
                 ProgressView()
             }
@@ -175,9 +194,29 @@ struct PageView: View {
         .ignoresSafeArea()
     }
 
-    private struct Hosted: UIViewRepresentable {
-        let view: WebView
-        func makeUIView(context: Context) -> WebView { view }
-        func updateUIView(_ view: WebView, context: Context) {}
+    private struct Board: UIViewRepresentable {
+        let page: Page
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            let web = page.webView
+            web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            let bar = page.tabBar
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(web)
+            view.addSubview(bar)
+            let edge = UIScrollEdgeElementContainerInteraction()
+            edge.scrollView = web.scrollView
+            edge.edge = .bottom
+            bar.addInteraction(edge)
+            NSLayoutConstraint.activate([
+                bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                bar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) {}
     }
 }

@@ -21,6 +21,7 @@ import {
 import { renderElement, type PartProps } from "@ui-sdk/react/primitive"
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
 import { cn } from "cn"
+import { appHasTabs, cover } from "../../tabs"
 
 const DropdownMenu = Menu
 
@@ -41,17 +42,40 @@ const contentClassName =
 const indicatorItemClassName =
   "relative flex cursor-default items-center gap-2 rounded-lg py-1.5 ps-8 pe-2 text-sm outline-none select-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring/50 data-highlighted:bg-accent data-highlighted:text-accent-foreground not-data-highlighted:active:bg-accent not-data-highlighted:active:text-accent-foreground *:data-[slot=menu-shortcut]:ms-auto *:data-[slot=menu-shortcut]:text-xs *:data-[slot=menu-shortcut]:whitespace-nowrap *:data-[slot=menu-shortcut]:text-muted-foreground pointer-coarse:min-h-11 pointer-coarse:py-3 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
 
+/** Has the iPhone app put its tabs away while the menu around it reaches down to them. They would lie on top of it. */
+function OverTabs() {
+  const ref = React.useRef<HTMLSpanElement>(null)
+  React.useEffect(() => {
+    let uncover: (() => void) | undefined
+    // Once the menu is where it will be
+    const frame = requestAnimationFrame(() => {
+      const menu = ref.current?.closest<HTMLElement>("[role=menu]")
+      const tabs = document.querySelector(".bodo-tabs")?.getBoundingClientRect()
+      // It is still growing, so by the height it will have
+      const bottom = menu ? menu.getBoundingClientRect().top + menu.offsetHeight : 0
+      if (tabs && tabs.height > 0 && bottom > tabs.top) uncover = cover()
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      uncover?.()
+    }
+  }, [])
+  return <span ref={ref} hidden />
+}
+
 function DropdownMenuContent<Payload = unknown>({
   className,
   align = "start",
   side = "bottom",
   sideOffset = 4,
+  children,
   ...props
 }: Omit<
   React.ComponentProps<typeof MenuContentPrimitive<Payload>>,
-  "className"
+  "className" | "children"
 > & {
   className?: string
+  children?: React.ReactNode
 }) {
   return (
     <MenuContentPrimitive<Payload>
@@ -64,7 +88,10 @@ function DropdownMenuContent<Payload = unknown>({
         className
       )}
       {...props}
-    />
+    >
+      {children}
+      {appHasTabs() && <OverTabs />}
+    </MenuContentPrimitive>
   )
 }
 

@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { ChevronLeft } from "lucide-react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerOutlet, DrawerTitle } from "@ui-sdk/react/drawer";
 import { keepsHistory, useEdgeOverRows } from "../back";
+import { useCover } from "../tabs";
 
 interface PostPageProps {
   open: boolean;
@@ -63,6 +64,7 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
   const [shown, setShown] = useState(false);
   useLayoutEffect(() => setShown(open), [open]);
   useEdgeOverRows(shown, scroller);
+  useCover(shown);
 
   useEffect(() => {
     if (!open) return;

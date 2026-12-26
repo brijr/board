@@ -13,6 +13,7 @@ import { haptic } from "../haptics";
 import { useDrafts, useReplySheet, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
 import { writes } from "../replying";
 import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../stack";
+import { useCover } from "../tabs";
 import {
   aboutWhat,
   ago,
@@ -169,9 +170,11 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   const last = useRef<{ to?: Card; text: string }>({ text: "" });
   if (answering) last.current = { to: answering, text: drafts[answering.id] ?? "" };
   const { to, text: written } = last.current;
+  const writingOver = sheet && Boolean(answering);
+  useCover(writingOver);
   const replySheet = (
     <ReplySheet
-      open={sheet && Boolean(answering)}
+      open={writingOver}
       onClose={(byKey) => {
         flushSync(() => setReplying(null));
         const options = { preventScroll: true, focusVisible: byKey };
