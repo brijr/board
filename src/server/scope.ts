@@ -8,7 +8,7 @@ import type {
 import { normalizeRepo, type StoredT3Node } from "./db";
 
 export interface ScopedListenerConfig {
-  /** Scope identifier, e.g. "cag". Lowercase letters, numbers, and hyphens. */
+  /** Scope identifier, e.g. "work". Lowercase letters, numbers, and hyphens. */
   name: string;
   /** Local HTTP port to bind on (default bind is 127.0.0.1). */
   port: number;
@@ -18,9 +18,9 @@ export interface ScopedListenerConfig {
   tsnetName?: string;
   /** Optional public URL override. */
   url?: string;
-  /** Allowed host short names (e.g. ["mbp-16", "mac-mini", "mos-linux"]). */
+  /** Allowed host short names (e.g. ["mbp-16", "mac-mini", "work-linux"]). */
   hosts: string[];
-  /** Allowed repo names (e.g. ["os", "cag", "ampry"]). */
+  /** Allowed repo names (e.g. ["orders", "web", "docs"]). */
   repos: string[];
 }
 
@@ -32,7 +32,7 @@ export interface ScopeContext {
 
 const SCOPE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,31})?$/;
 
-/** Normalizes a host or FQDN ("mac-mini.tail5017c4.ts.net") to its lowercase short label. */
+/** Normalizes a host or FQDN ("mac-mini.example.ts.net") to its lowercase short label. */
 export function normalizeScopeHost(host: string | null | undefined): string | null {
   const raw = host?.trim().toLowerCase();
   if (!raw) return null;

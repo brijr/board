@@ -63,7 +63,7 @@ test("catches questions followed by option lists or file references without flag
     expect(waitingPhrase(t)).not.toBeNull();
   }
   for (const t of [
-    "### Why did mbp-cag overload?\n- Orphaned Chrome\n- 3 reviews",
+    "### Why did mbp-ops overload?\n- Orphaned Chrome\n- 3 reviews",
     "What changed?\n- Fixed bug A\n- Fixed bug B",
     "What changed?\n- Fixed bug A\n\nAll tests pass and it is live.",
     "You do not need to sign in again.",
@@ -95,7 +95,7 @@ test("splitQuestion keeps short asks whole and splits long reports into question
   expect(split.details).not.toContain("Want me to apply any of these");
 
   const withTrailingChoices = [
-    "Finished auditing all 5 services and verified each rollout path across mac-studio, mbp-16, and linux-cag with zero pending errors or dirty branches.",
+    "Finished auditing all 5 services and verified each rollout path across mac-studio, mbp-16, and linux-ops with zero pending errors or dirty branches.",
     "Migration notes and smoke receipts are saved under ~/.matteros-ops/audit-20261215 with full logs.",
     "",
     "Which option do you want?",

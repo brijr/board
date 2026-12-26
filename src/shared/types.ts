@@ -90,7 +90,7 @@ export interface Post extends RexContext {
   expiresAt: string | null;
   /** Who closed it: an agent's name, "you", "expired", or "replaced by post_…". Null when unknown. */
   resolvedBy: string | null;
-  /** Optional isolation scope (e.g. "cag") when created via a scoped listener. */
+  /** Optional isolation scope (e.g. "work") when created via a scoped listener. */
   scope?: string | null;
   /** A question the human saved for later. */
   deferred?: boolean;
