@@ -223,6 +223,10 @@ export async function runUp(flags: UpFlags): Promise<void> {
     push: { apple: loadAppleKey() },
   });
 
+  for (const name of names) running.names.add(name);
+  // Tailscale can have given it another name than it was asked for
+  const isAt = (url: string) => running.names.add(new URL(url).hostname);
+
   const extraTsnetHandles: TsnetProxyHandle[] = [];
   for (const listener of running.scoped) {
     const scopeTsnet = listener.config.tsnetName?.trim().toLowerCase();
@@ -249,6 +253,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
         console.log("");
       },
       onReady: (url) => {
+        isAt(url);
         try {
           rmSync(authUrlPath, { force: true });
         } catch {
@@ -277,7 +282,10 @@ export async function runUp(flags: UpFlags): Promise<void> {
       onAuthUrl: (authUrl) => {
         console.log(`\n  ${ansi.yellow("●")} ${ansi.bold(`Authorize "${name}" on your tailnet:`)}\n    ${ansi.cyan(link(authUrl))}\n`);
       },
-      onReady: (url) => console.log(`  ${ansi.green("✓")} Also at ${url}`),
+      onReady: (url) => {
+        isAt(url);
+        console.log(`  ${ansi.green("✓")} Also at ${url}`);
+      },
       onError: (msg) => console.error(`  ${ansi.yellow("!")} tsnet [${name}]: ${msg}`),
     });
     extraTsnetHandles.push(handle);
@@ -301,6 +309,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
         console.log("");
       },
       onReady: (url) => {
+        isAt(url);
         boardUrl = publicUrl || url;
         running.hub.setBoardUrl(boardUrl);
         saveConfig({ ...loadConfig(), url: boardUrl });

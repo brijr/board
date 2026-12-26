@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../src/server";
+import { OwnNames } from "../src/server/own-names";
+import { PeerLookup } from "../src/server/peers";
 import type { BoardState } from "../src/shared/types";
 import { readNode } from "../src/server/node-payload";
 import { getT3DbPath, T3LocalReader } from "../src/t3/reader";
@@ -219,6 +221,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
       dbPath: ":memory:",
       hubHost: "test-studio",
       boardUrl: "https://test-studio.example.ts.net:8443",
+      names: new OwnNames(new PeerLookup(async () => new Map([["100.64.0.1", { name: "test-studio", self: true }]])), async () => []),
     });
     const base = `http://127.0.0.1:${running.server.port}`;
     const post = (headers: Record<string, string>) =>

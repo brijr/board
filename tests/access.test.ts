@@ -7,6 +7,8 @@ import "./loopback";
 import { ACCESS_FILE, startBoardServer } from "../src/server";
 import { Access, Guesses } from "../src/server/access";
 import { callerAddress, Guard, keyMay, type Server } from "../src/server/guard";
+import { namesOfThis, OwnNames } from "../src/server/own-names";
+import { PeerLookup, peersIn } from "../src/server/peers";
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post } from "../src/shared/types";
@@ -21,6 +23,15 @@ afterEach(() => {
 const SECRET = "nobody-else-may-read-this";
 const root = path.join(import.meta.dir, "..");
 
+/** What Tailscale would say here. */
+const tailnet = () => {
+  const node = (name: string, ...TailscaleIPs: string[]) => ({ DNSName: `${name}.`, TailscaleIPs });
+  return peersIn({
+    Self: node("studio.example.ts.net", "100.64.0.1", "fd7a:115c:a1e0::1"),
+    Peer: { a: node("bodo.example.ts.net", "100.64.0.2", "fd7a:115c:a1e0::5"), b: node("us-nyc-wg-301.mullvad.ts.net", "100.64.0.3") },
+  });
+};
+
 /** A board on this computer that is also open to another network. Here that is a second port, where nobody is at home. */
 async function open(file = false) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "board-access-"));
@@ -34,6 +45,7 @@ async function open(file = false) {
     maintenance: false,
     webDir,
     network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true },
+    names: new OwnNames(new PeerLookup(async () => tailnet()), async () => ["Office-Mac"]),
   });
   cleanups.push(running.stop);
   await running.network!.ready;
@@ -388,6 +400,36 @@ test("at home no key is needed, unless a program there passed on somebody from o
   expect(await status({ "x-forwarded-for": "192.168.1.50", ...as.agent })).toBe(200);
   const res = await call(home, "POST", "/api/access/signin", { "x-forwarded-for": "192.168.1.50", "x-forwarded-proto": "https" }, { code: access.invite().code });
   expect(res.headers.get("set-cookie")).toContain("; Secure");
+});
+
+test("at home only a name that nobody else can have is answered, for all there is", async () => {
+  const { home, call, hub, names } = await open();
+  names.add("board-1.example.ts.net");
+  const { port } = new URL(home);
+  // A page that has its own name lead here is on the same site as what it asks for
+  const from = async (name: string, method = "GET", url = "/api/state") => {
+    const host = `${name}:${port}`;
+    return (await call(home, method, url, { host, origin: `http://${host}`, "sec-fetch-site": "same-origin" }, method === "POST" ? {} : undefined)).status;
+  };
+  for (const name of ["evil", "evil.local", "board.local", "board", "evil.com", "studio.evil.com", "office-mac.evil.com", "office-mac-x.local", "us-nyc-wg-301", "evil-ts.net", "localhost.evil.com", "local"]) {
+    expect([name, await from(name), await from(name, "POST", "/api/access/invite"), await from(name, "GET", "/llms.txt")]).toEqual([name, 403, 403, 403]);
+  }
+  hub.setBoardUrl("https://board.home.example");
+  for (const name of ["localhost", "board.localhost", "127.0.0.1", "[::1]", "192.168.1.5", "bodo", "BODO", "studio", "board-1", "studio.example.ts.net", "office-mac", "office-mac.local", "Office-Mac.local.", "office-mac-2.local", "board.home.example"]) {
+    expect([name, await from(name), await from(name, "POST", "/api/access/invite")]).toEqual([name, 200, 201]);
+  }
+  const refused = await call(home, "GET", "/api/state", { host: "evil.local:80" });
+  expect(((await refused.json()) as { error: string }).error).toContain("--url http://evil.local:80");
+});
+
+test("a name this computer gets later is known soon, and asked for no more often than that", async () => {
+  let [reads, there] = [0, [] as string[]];
+  const names = new OwnNames(new PeerLookup(async () => new Map()), async () => (reads++, there), 30);
+  expect([await names.has("mac"), await names.has("mac"), reads]).toEqual([false, false, 1]);
+  there = ["mac"];
+  await Bun.sleep(40);
+  expect([await names.has("mac"), await names.has("mac.local"), reads]).toEqual([true, true, 2]);
+  expect(namesOfThis("# 127.0.0.1 no\n127.0.0.1\tlocalhost board # yes\n::1 six\n10.0.0.2 other\n192.168.1.5 desk\n", ["192.168.1.5"])).toEqual(["localhost", "board", "six", "desk"]);
 });
 
 test("a port that somebody opened to the internet answers nobody", async () => {

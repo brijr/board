@@ -13,33 +13,35 @@ function parseUrl(value: string): URL | null {
   }
 }
 
-function hostnameOf(host: string): string {
-  return parseUrl(`http://${host}`)?.hostname.toLowerCase() ?? "";
-}
+const hostOf = (req: Request) => (req.headers.get("host") || new URL(req.url).host).toLowerCase();
 
-/** Public DNS names can be rebound to a private address, so only accept names an attacker can't own. */
-function isTrustedHostname(hostname: string, boardHostname: string): boolean {
-  if (!hostname) return false;
-  if (hostname === boardHostname) return true;
-  if (hostname.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)) return true;
-  if (!hostname.includes(".")) return true; // localhost, MagicDNS short names
-  return hostname.endsWith(".ts.net") || hostname.endsWith(".local") || hostname.endsWith(".localhost");
+/**
+ * Why the board doesn't answer under this name, or null when it does. A page elsewhere can have its own
+ * name lead here once it is open, and its requests are then from the same site. So only names nobody
+ * else can have count: addresses, Tailscale's, the board's own and those of this computer.
+ */
+export async function rejectOtherName(
+  req: Request,
+  boardUrl: string,
+  names: { has: (name: string) => Promise<boolean> }
+): Promise<string | null> {
+  const host = hostOf(req);
+  const name = (parseUrl(`http://${host}`)?.hostname ?? "").replace(/\.$/, "");
+  if (name === parseUrl(boardUrl)?.hostname.toLowerCase()) return null;
+  if (name.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return null;
+  if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".ts.net")) return null;
+  if (name && (await names.has(name))) return null;
+  return `Board doesn't answer under the name "${name}", since it doesn't know it as this computer's. Use http://localhost, an IP address or its Tailscale address, or start Board with --url http://${host}.`;
 }
 
 /** Returns why a request must be refused, or null when it is allowed. */
 export function rejectCrossSite(req: Request, boardUrl: string): string | null {
   const board = parseUrl(boardUrl);
-  const host = (req.headers.get("host") || new URL(req.url).host).toLowerCase();
-
-  if (!isTrustedHostname(hostnameOf(host), board?.hostname.toLowerCase() ?? "")) {
-    return "Untrusted Host header.";
-  }
-
   const origin = req.headers.get("origin");
   if (origin !== null) {
     // "null" and malformed origins are never same-site
     const originHost = parseUrl(origin)?.host.toLowerCase();
-    if (!originHost || (originHost !== host && originHost !== board?.host.toLowerCase())) {
+    if (!originHost || (originHost !== hostOf(req) && originHost !== board?.host.toLowerCase())) {
       return "Cross-origin requests are not allowed.";
     }
   } else if (req.headers.get("sec-fetch-site") === "cross-site" && req.headers.get("sec-fetch-mode") !== "navigate") {

@@ -10,7 +10,9 @@ import { bareIp, isLoopback, isPrivate, isTailnet } from "../shared/addresses";
 import type { AccessKind, AccessState } from "../shared/access";
 import { type Access, Guesses, type Who } from "./access";
 import type { BoardHub } from "./hub";
-import { rejectCrossSite } from "./origin";
+import { rejectCrossSite, rejectOtherName } from "./origin";
+import { OwnNames } from "./own-names";
+import type { ScopeContext } from "./scope";
 import { deviceName, HOW_TO_GET_IN, signInWithCode } from "./signin-page";
 import { whyNotCall } from "./webhook";
 
@@ -29,8 +31,8 @@ export interface Visit {
 interface At {
   /** For other networks, so nobody is at home on it. */
   network?: boolean;
-  /** A scoped one, from where access can't be changed. */
-  scoped?: boolean;
+  /** For one scope, from where access can't be changed. */
+  scope?: ScopeContext;
   /** It has a certificate. */
   secure?: boolean;
 }
@@ -44,6 +46,8 @@ export interface GuardOptions {
   isInstructions: (pathname: string) => boolean;
   /** Where the board can be opened on other networks right now. */
   addresses: () => string[];
+  /** What this computer is called. */
+  names?: OwnNames;
 }
 
 type Routes = ReadonlyArray<[method: string, path: RegExp]>;
@@ -128,8 +132,10 @@ export class Guard {
   private codes = new Guesses();
   /** By connection. A program that passes others on can be made to say that each try is somebody else's. */
   private connections = new Guesses(100);
+  private names: OwnNames;
 
   constructor(private opts: GuardOptions) {
+    this.names = opts.names ?? new OwnNames();
     // Also while nobody calls, since alerts and web hooks go out without that
     this.timer = setInterval(() => {
       if (opts.access.version() !== this.swept) this.sweep();
@@ -142,7 +148,7 @@ export class Guard {
     return async (req: Request, server: Server): Promise<Response> => {
       const socketIp = bareIp(server.requestIP(req)?.address);
       const from = callerAddress(req, socketIp, isThisComputer);
-      if (!at.network && isHome(from)) return this.atHome(req, server, handler, at.scoped);
+      if (!at.network && isHome(from)) return this.atHome(req, server, handler, at.scope);
       try {
         return await this.fromOutside(req, server, handler, socketIp, from, at);
       } catch (err) {
@@ -154,12 +160,13 @@ export class Guard {
     };
   }
 
-  private async atHome(req: Request, server: Server, handler: Handler, scoped = false): Promise<Response> {
+  private async atHome(req: Request, server: Server, handler: Handler, scope?: ScopeContext): Promise<Response> {
+    const boardUrl = scope?.boardUrl ?? this.opts.hub.boardUrl;
+    const refused = (await rejectOtherName(req, boardUrl, this.names)) ?? rejectCrossSite(req, boardUrl);
+    if (refused) return refuse(403, refused);
     const url = new URL(req.url);
     if (!isAccessPath(url.pathname)) return handler(req, server);
-    const refused = rejectCrossSite(req, this.opts.hub.boardUrl);
-    if (refused) return refuse(403, refused);
-    if (scoped) return refuse(403, "Access is only for the primary board.");
+    if (scope) return refuse(403, "Access is only for the primary board.");
     // The same way as everywhere else here: agents' tools don't send these
     const human = req.headers.has("origin") || req.headers.has("sec-fetch-site");
     return this.manage(req, url, null, human);
@@ -225,7 +232,7 @@ export class Guard {
 
     const visit: Visit = { who: allowed, boardUrl, key: sent };
     const res =
-      isAccessPath(url.pathname) && allowed.kind === "person" && !at.scoped
+      isAccessPath(url.pathname) && allowed.kind === "person" && !at.scope
         ? await this.manage(passed, url, allowed.id, true)
         : url.pathname === "/signin" && allowed.kind === "person"
           ? new Response(null, { status: 302, headers: { location: "/" } })

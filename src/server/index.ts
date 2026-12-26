@@ -8,7 +8,7 @@ import { BoardHub } from "./hub";
 import { startMaintenanceScheduler } from "./maintenance";
 import { handleMcpRequest, renderLlmsTxt } from "./mcp";
 import { NetworkListeners, type NetworkSetup } from "./network";
-import { rejectCrossSite } from "./origin";
+import { OwnNames } from "./own-names";
 import { callerIp, PeerLookup } from "./peers";
 import { PushSender, type PushOptions } from "./push";
 import {
@@ -29,6 +29,7 @@ export interface StartServerOptions {
   webDir?: string;
   push?: PushOptions;
   peers?: PeerLookup;
+  names?: OwnNames;
   /** How long a waiting agent has to take an answer before it goes to its T3 thread. */
   deliveryGraceMs?: number;
   deliveryGaps?: number[];
@@ -58,6 +59,7 @@ export interface RunningBoardServer {
   db: BoardDb;
   scoped: RunningScopedListener[];
   access: Access;
+  names: OwnNames;
   network: NetworkListeners | null;
   stop: () => void;
 }
@@ -86,10 +88,6 @@ function createFetchHandler(
 ): Handler {
   return async (req, server, visit) => {
     const effectiveBoardUrl = scope?.boardUrl ?? visit?.boardUrl ?? hub.boardUrl;
-    // The guard has already looked at a visit, which can have another name for the board
-    const refused = visit ? null : rejectCrossSite(req, effectiveBoardUrl);
-    if (refused) return Response.json({ error: refused }, { status: 403 });
-
     if (req.method === "OPTIONS") return new Response(null, { status: 204 });
 
     const url = new URL(req.url);
@@ -164,6 +162,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     humanActiveWindowMinutes: opts.humanActiveWindowMinutes,
   });
   const peers = opts.peers ?? new PeerLookup();
+  const names = opts.names ?? new OwnNames(peers);
 
   const access = new Access(dbPath === ":memory:" ? dbPath : path.join(path.dirname(dbPath), ACCESS_FILE));
   hub.keyKind = (id) => access.kindOf(id);
@@ -174,6 +173,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     access,
     isInstructions: (pathname) => LLMS_PATHS.has(pathname.toLowerCase()),
     addresses: () => network?.addresses() ?? [],
+    names,
   });
   // The command line can have removed somebody while the board was down
   guard.sweep();
@@ -203,7 +203,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       port: cfg.port,
       hostname: scopeHost,
       idleTimeout: 120,
-      fetch: guard.wrap(createFetchHandler(hub, peers, web, scope), { scoped: true }),
+      fetch: guard.wrap(createFetchHandler(hub, peers, web, scope), { scope }),
     });
     if (!cfg.url && cfg.port === 0) {
       scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;
@@ -223,6 +223,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     db,
     scoped,
     access,
+    names,
     network,
     stop: () => {
       maintenance?.stop();
