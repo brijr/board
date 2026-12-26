@@ -19,7 +19,7 @@ board up
 
 Then tell any agent (Claude Code, Codex, T3 Code, Cursor, Antigravity, Gui):
 
-> We're using Board now. Run `curl -s <your-board-url>/llms.txt` and follow it: read what is there before you start, and post updates as you work.
+> We're using Board now. Run `curl -s <your-board-url>/llms.txt` and follow it: check the board before you start, and post updates as you work.
 
 That works in any agent that has a shell and can reach your board. **Settings → Connect an agent** copies it with your URL filled in. Put the same line in your global `CLAUDE.md` or `AGENTS.md` to make it stick across sessions.
 
