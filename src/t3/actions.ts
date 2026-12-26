@@ -193,6 +193,17 @@ async function runT3Cli(
   return { ok: false, error: formatT3CliError(firstError ?? "t3 CLI failed") };
 }
 
+const WORDS = ["host", "project", "threadId", "message", "title", "worktree", "branch", "runId", "messageId", "waitName"] as const;
+
+/** What can be asked of T3 and nothing else, because it may go on to another machine. */
+export function t3Action(said: T3ActionRequest): T3ActionRequest {
+  const req: T3ActionRequest = { action: said.action };
+  for (const name of WORDS) if (typeof said[name] === "string") req[name] = said[name];
+  if (said.value !== undefined) req.value = said.value;
+  if (said.mode === "steer") req.mode = "steer";
+  return req;
+}
+
 /** `signIn` is what a send with `mode: "steer"` needs. Without one it waits its turn. */
 export async function executeLocalT3Action(
   req: T3ActionRequest,

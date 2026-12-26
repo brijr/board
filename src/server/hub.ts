@@ -53,7 +53,7 @@ import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import { SignIns } from "./signins";
-import { executeLocalT3Action } from "../t3/actions";
+import { executeLocalT3Action, t3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
 import { closingAsk, refersToBoard, splitQuestion } from "./waiting";
@@ -1799,9 +1799,10 @@ export class BoardHub {
   }
 
   async runT3Action(
-    req: T3ActionRequest,
+    asked: T3ActionRequest,
     scope?: ScopeContext
   ): Promise<{ ok: boolean; status?: number; output?: unknown; error?: string }> {
+    const req = t3Action(asked);
     if (scope) {
       if (!req.host?.trim()) {
         return {
@@ -1844,16 +1845,18 @@ export class BoardHub {
     try {
       const res = await fetch(`${node.relayUrl.replace(/\/$/, "")}/action`, {
         method: "POST",
+        // From here it would be taken along to places that trust this computer
+        redirect: "error",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(req.mode || !isAtHome(node.relayUrl) ? { ...req, ticket: this.signIns.ticket(targetHost, req) } : req),
         // Longer than the other side gives it, so a slow send isn't taken for a failed one
         signal: AbortSignal.timeout(req.mode ? 95_000 : req.action === "send" ? 75_000 : 30_000),
       });
-      const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
-      if (json.ok && req.action !== "run") {
+      const { ok, output, error } = (await res.json()) as { ok?: unknown; output?: unknown; error?: unknown };
+      if (ok === true && req.action !== "run") {
         this.broadcastStateAndAlerts();
       }
-      return json;
+      return { ok: ok === true, output, ...(typeof error === "string" && { error }) };
     } catch (err) {
       return {
         ok: false,

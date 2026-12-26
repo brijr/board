@@ -87,6 +87,7 @@ export class SignIns {
     try {
       const res = await fetch(`${node.relayUrl.replace(/\/$/, "")}/signin`, {
         method: "POST",
+        redirect: "error",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...step, ticket: this.ticket(host, step) }),
         signal: AbortSignal.timeout(45_000),

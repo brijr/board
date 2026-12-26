@@ -100,6 +100,8 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
 
   const signIn = new T3SignIn({ t3Url: opts.t3Url, t3Home: opts.t3Home });
   const headers = { "content-type": "application/json", ...(opts.key && { authorization: `Bearer ${opts.key}` }) };
+  // It would take the key along
+  const redirect = opts.key ? "error" : "follow";
 
   /** Whether the hub really asked for this just now. Any agent on the tailnet can call here too. */
   const fromHub = async (request: object, ticket: unknown): Promise<boolean> => {
@@ -108,6 +110,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
       const res = await fetch(`${hubBase}/api/t3/confirm`, {
         method: "POST",
         headers,
+        redirect,
         body: JSON.stringify({ ticket, is: ticketFor(opts.host, request) }),
         signal: AbortSignal.timeout(8_000),
       });
@@ -187,6 +190,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
       const res = await fetch(`${hubBase}/api/nodes/sync`, {
         method: "POST",
         headers,
+        redirect,
         body: serialized,
         signal: AbortSignal.timeout(8_000),
       });
