@@ -117,7 +117,14 @@ export class Guard {
       const socketIp = bareIp(server.requestIP(req)?.address);
       const from = callerAddress(req, socketIp, isThisComputer);
       if (!at.network && isHome(from)) return this.atHome(req, server, handler, at.scoped);
-      return this.fromOutside(req, server, handler, socketIp, from, at);
+      try {
+        return await this.fromOutside(req, server, handler, socketIp, from, at);
+      } catch (err) {
+        // What Bun shows by itself has the source code in it
+        if (!URL.canParse(req.url)) return refuse(400, "That is no address.");
+        console.error(err);
+        return refuse(500, "Something went wrong in Board. Its log says what.");
+      }
     };
   }
 

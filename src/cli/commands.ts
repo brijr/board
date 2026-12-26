@@ -20,7 +20,11 @@ import {
 
 async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
   try {
-    return await boardFetch(url, init);
+    const res = await boardFetch(url, init);
+    if (res.status !== 401) return res;
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    console.error(error ?? "This board needs a key. Set BOARD_KEY to it.");
+    process.exit(1);
   } catch (err) {
     console.error(
       `Could not reach Board at ${url}: ${err instanceof Error ? err.message : String(err)}`

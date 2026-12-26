@@ -13,6 +13,11 @@ import { ansi, timeAgoShort } from "./ui";
 
 const DOOR = "The computer's own firewall has to let Board in. macOS asks about that once.";
 
+const when = (iso: string) => {
+  const t = timeAgoShort(iso);
+  return t === "now" || t === "0m" ? "just now" : `${t} ago`;
+};
+
 const stop = (why: string): never => {
   console.error(why);
   process.exit(1);
@@ -106,7 +111,7 @@ export async function runAccess(
       if (entries.length === 0) console.log("Nobody has a key. This computer and your tailnet don't need one.");
       const wide = Math.max(...entries.map((e) => e.name.length));
       for (const e of entries) {
-        const used = e.usedAt ? `used ${timeAgoShort(e.usedAt)} from ${e.usedFrom}` : `made ${timeAgoShort(e.createdAt)}, not used yet`;
+        const used = e.usedAt ? `used ${when(e.usedAt)} from ${e.usedFrom}` : `made ${when(e.createdAt)}, not used yet`;
         console.log(`  ${ansi.bold(e.name.padEnd(wide))}  ${e.kind === "agent" ? "agent " : "person"}  ${ansi.dim(`${e.id}  ${used}`)}`);
       }
       break;

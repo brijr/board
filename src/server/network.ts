@@ -151,7 +151,7 @@ export class NetworkListeners {
     for (const ip of wanted) {
       if (this.servers.has(ip)) continue;
       try {
-        this.servers.set(ip, Bun.serve({ hostname: ip, port, idleTimeout: 120, tls: this.tls, fetch }));
+        this.servers.set(ip, Bun.serve({ hostname: ip, port, idleTimeout: 120, development: false, tls: this.tls, fetch }));
         this.failed.delete(ip);
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);

@@ -199,6 +199,30 @@ test("no route gives anything away without a key that works", async () => {
   }
 }, 20_000);
 
+test("when something breaks, somebody from outside isn't shown the code", async () => {
+  const { hub, access, as, lan } = await open();
+  const guard = new Guard({ hub, access, isInstructions: () => false, addresses: () => [] });
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  cleanups.push(() => (guard.stop(), said.mockRestore()));
+  const answer = guard.wrap(async () => { throw new Error(SECRET); }, { network: true });
+  const res = await answer(new Request(lan, { headers: { ...as.agent } }), { port: 1, requestIP: () => ({ address: "192.168.1.50" }) } as unknown as Server);
+  expect(res.status).toBe(403);
+  const broken = await answer(new Request(`${lan}/api/state`, { headers: as.agent }), { port: 1, requestIP: () => ({ address: "192.168.1.50" }) } as unknown as Server);
+  expect([broken.status, (await broken.text()).includes(SECRET)]).toEqual([500, false]);
+  // No Host at all, as in HTTP/1.0
+  const { hostname, port } = new URL(lan);
+  const got = await new Promise<string>((done) => {
+    let text = "";
+    void Bun.connect({ hostname, port: Number(port), socket: {
+      open: (s) => void s.write("GET /api/state HTTP/1.0\r\n\r\n"),
+      data: (s, chunk) => { text += chunk.toString(); if (text.includes("}")) s.end(); },
+      close: () => done(text),
+    } });
+  });
+  expect(got).toStartWith("HTTP/1.1 400");
+  expect(got).not.toContain(".ts");
+});
+
 test("a browser without a key gets the page that asks for a code, at any address", async () => {
   const { lan, call } = await open();
   for (const page of ["/", "/signin", "/api/state", "/llms.txt"]) {

@@ -208,7 +208,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     console.error(listening.refused);
     // In the background nobody reads that, and the board would be gone
     if (!flags.service) process.exit(1);
-    console.error("Board only answers on this computer until that is changed.");
+    console.error("Until that is changed, only this computer and your tailnet reach Board.");
   }
 
   const running = startBoardServer({
