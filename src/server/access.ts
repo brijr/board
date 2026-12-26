@@ -28,6 +28,10 @@ export interface Who {
   name: string;
 }
 
+/** A workflow in T3 waits for the human, so an agent's key can't be the one that answers it. */
+export const whyNotSignal = (who?: Who): string | null =>
+  who?.kind === "agent" ? "Only the human can answer a workflow's question, on the board or in T3." : null;
+
 /** As typed, with or without the dash, in capitals or not. */
 const readCode = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/o/g, "0").replace(/[il]/g, "1");
 

@@ -5,7 +5,7 @@ import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { SHARED_NAME } from "./handoffs";
 import { taskStatus, type BoardHub } from "./hub";
 import type { CreatePostInput, Handoff, Post, Reply } from "../shared/types";
-import type { Who } from "./access";
+import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import { pointsToThread, splitQuestion, waitingPhrase } from "./waiting";
@@ -910,6 +910,8 @@ async function callTool(
       };
     }
 
+    const theirs = action === "signal" ? whyNotSignal(who) : null;
+    if (theirs) return fail(theirs);
     const res = await hub.runT3Action(
       {
         action: action as "start" | "send" | "signal" | "show",
@@ -1264,8 +1266,7 @@ Unknown fields and invalid values are rejected with a message saying what is all
 
 - start: project, message, optional host, title, worktree, branch
 - send: threadId, message (queues without interrupting). show: threadId.
-- signal: runId, waitName, value
-- Project IDs: curl -s ${u}/api/state | jq '.nodes[] | {host, projects}'
+${key ? "" : "- signal: runId, waitName, value\n"}- Project IDs: curl -s ${u}/api/state | jq '.nodes[] | {host, projects}'
 
 ## MCP (optional, Streamable HTTP)
 

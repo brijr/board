@@ -22,7 +22,7 @@ import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
-import type { Who } from "./access";
+import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
@@ -845,6 +845,8 @@ export async function handleApiRequest(
     if (!sent || !sent.action) {
       return badRequest("`action` is required (start | send | signal | show).");
     }
+    const theirs = sent.action === "signal" ? whyNotSignal(who) : null;
+    if (theirs) return json({ error: theirs }, 403);
     if ("mode" in sent || "ticket" in sent) return badRequest("`mode` is not something you can ask for. A busy thread gets this as its next turn.");
     const { key, seen, images, ...body } = sent;
     const once = !scope && writtenInBrowser(req) && typeof key === "string" && SEND_KEY.test(key);

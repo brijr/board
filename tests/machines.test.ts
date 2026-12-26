@@ -72,6 +72,24 @@ test("only what can be asked of T3 goes to a machine, and only its answer comes 
   expect(said).toEqual({ action: "send", host: "laptop", threadId: "t", message: "hi" });
 });
 
+test("an agent's key can't answer a workflow that waits for the human", async () => {
+  let asked = 0;
+  const { access, home, lan, call } = await withMachine(() => (asked++, Response.json({ ok: true, output: "done" })));
+  const key = { authorization: `Bearer ${access.add("agent", "ci").key}` };
+  const answer = { action: "signal", host: "laptop", runId: "run_1", waitName: "approve", value: { choice: "Approve" } };
+  const tool = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "board_t3", arguments: { action: "signal", host: "laptop", run_id: "run_1", wait_name: "approve", value: { choice: "Approve" } } } };
+  expect((await call(lan, "POST", "/api/t3/action", key, answer)).status).toBe(403);
+  for (const name of ["board_t3", "bodo_t3"]) {
+    const said = await (await call(lan, "POST", "/mcp", key, { ...tool, params: { ...tool.params, name } })).json();
+    expect(JSON.stringify(said)).toContain("Only the human can answer a workflow");
+  }
+  expect(asked).toBe(0);
+  expect(await (await call(lan, "GET", "/llms.txt", key)).text()).not.toContain("signal");
+  // At home it can, as before
+  expect((await call(home, "POST", "/api/t3/action", {}, answer)).status).toBe(200);
+  expect(await (await call(home, "GET", "/llms.txt")).text()).toContain("- signal: runId");
+});
+
 test("every request to a machine has a ticket, wherever the machine is", async () => {
   const got: Record<string, unknown>[] = [];
   const { hub } = await withMachine(async (req) => (got.push((await req.json()) as Record<string, unknown>), Response.json({ ok: true })));
