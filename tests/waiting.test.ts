@@ -214,11 +214,28 @@ test("refersToBoard identifies messages that point at the board", () => {
     "I've asked on Board which you want, with Fly.io as the recommendation.",
   ]) {
     expect(refersToBoard(t)).toBe(true);
+    // Agents whose instructions are older still call it by its first name
+    expect(refersToBoard(t.replaceAll("Board", "Bodo"))).toBe(true);
+  }
+  for (const t of [
+    "The merge question is open on the board. Anything else?",
+    "I've posted both options to the board, so should I wait?",
+    "It is waiting on the board for you.",
+  ]) {
+    expect(refersToBoard(t)).toBe(true);
   }
   for (const t of [
     "PR #446 is ready. Want me to merge it?",
     "Fixed the bug in Board's sidebar. Should I push it?",
     "Updated Board settings and tests pass.",
+    "Updated Bodo settings and tests pass.",
+    // The word has other meanings, and then the question must not be lost
+    "Are you on board with this plan?",
+    "It is still waiting on board approval. Should I remind them?",
+    "Board approval is still open. Should I remind them?",
+    "We are waiting on the board to sign it. Want me to follow up?",
+    "I sent the deck to the board of directors. Should I send you a copy?",
+    "I put your name on the board's agenda. Is that right?",
   ]) {
     expect(refersToBoard(t)).toBe(false);
   }

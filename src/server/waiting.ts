@@ -29,15 +29,25 @@ const NOTHING = /^(?:[-•]\s+)?(?:none|nothing|no decisions?)\b/i;
 // should not synthesize a duplicate choiceless T3-waiting card for it).
 const BOARD_REF = [
   /\bpost_[a-f0-9]{8,}\b/i,
-  /\b(?:posted|asked|put|sent|dropped|open|waiting|pending)\b[^.!?\n]{0,80}\b(?:on|in|to) board\b/i,
-  /\b(?:on|in) board\b[^.!?\n]{0,40}\b(?:waiting|needs[- ]you|to click|to tap)\b/i,
-  /\bboard (?:answer|reply|decision|question|card|post)\b/i,
+  /\b(?:posted|asked|put|sent|dropped|open|waiting|pending)\b[^.!?\n]{0,80}\b(?:on|in|to) bodo\b/i,
+  /\b(?:on|in) bodo\b[^.!?\n]{0,40}\b(?:waiting|needs[- ]you|to click|to tap)\b/i,
+  /\bbodo (?:answer|reply|decision|question|card|post)\b/i,
 ];
+
+/**
+ * Where a text means this app: by its first name, which agents still use, by its name, and as the board
+ * something is on. "Board" is a common word too, so a board that approves, meets or decides isn't it.
+ */
+const byFirstName = (text: string) =>
+  text
+    .replace(/\bBoard\b(?!['’]s\b| (?:of|approval|meeting|members?|decision)\b)/g, "bodo")
+    .replace(/\bon the board\b(?!['’]s\b| (?:of|to)\b)/gi, "on bodo")
+    .replace(/(\b(?:posted|asked)\b[^.!?\n]{0,80}\bto )the board\b(?!['’]s\b| of\b)/gi, "$1bodo");
 
 /** Whether `text` explicitly points at a question on the board, so its agent didn't forget to ask there. */
 export function refersToBoard(text: string): boolean {
   const plain = text.replace(/[`*_~]/g, "").trim();
-  return BOARD_REF.some((re) => re.test(plain));
+  return BOARD_REF.some((re) => re.test(byFirstName(plain)));
 }
 
 const bare = (text: string) => text.replace(/[`*_~]/g, "").trim();

@@ -159,7 +159,8 @@ export async function sendWebhook(opts: {
   const timestamp = Math.floor(Date.now() / 1000);
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    "user-agent": "board/0.1",
+    // With the app's first name, for receivers that look for it
+    "user-agent": "board/0.1 bodo/0.1",
     "webhook-id": webhookId,
     "webhook-timestamp": String(timestamp),
   };

@@ -1,21 +1,28 @@
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { boardHomeDir } from "./config";
+import { boardHomeDir, homeNote, ownFile } from "../shared/home";
 import { ansi } from "./ui";
 
-export const LAUNCHD_LABEL = "com.brijr.bodo";
+/**
+ * What launchd knows the service by. One that was installed as Bodo keeps its name, so an update never
+ * starts a second one on the same database and port.
+ */
+const LABELS = ["com.brijr.board", "com.brijr.bodo"] as const;
+type Label = (typeof LABELS)[number];
 
-export function plistPath(): string {
-  return path.join(os.homedir(), "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+export function plistPath(label: Label): string {
+  return path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
 }
+
+const installedLabels = (): Label[] => LABELS.filter((label) => existsSync(plistPath(label)));
 
 export function isMacOS(): boolean {
   return process.platform === "darwin";
 }
 
 export function isServiceInstalled(): boolean {
-  return isMacOS() && existsSync(plistPath());
+  return isMacOS() && installedLabels().length > 0;
 }
 
 function getUid(): number {
@@ -35,15 +42,41 @@ async function runLaunchctl(args: string[]): Promise<{ ok: boolean; stdout: stri
   return { ok: exit === 0, stdout: stdout.trim(), stderr: stderr.trim() };
 }
 
+interface ServiceState {
+  label: Label;
+  installed: boolean;
+  /** launchd has it, running or not. */
+  loaded: boolean;
+  running: boolean;
+  pid: number | null;
+}
+
+async function stateOf(label: Label): Promise<ServiceState> {
+  const res = await runLaunchctl(["print", `gui/${getUid()}/${label}`]);
+  const pidMatch = res.ok ? res.stdout.match(/pid\s*=\s*(\d+)/) : null;
+  const stateRunning = res.ok && /state\s*=\s*running/.test(res.stdout);
+  const pid = pidMatch ? Number(pidMatch[1]) : null;
+  return { label, installed: existsSync(plistPath(label)), loaded: res.ok, running: stateRunning || Boolean(pid), pid };
+}
+
+/** The services that are here under either name. */
+async function services(): Promise<ServiceState[]> {
+  return (await Promise.all(LABELS.map(stateOf))).filter((s) => s.installed || s.loaded);
+}
+
 export async function isServiceRunning(): Promise<{ running: boolean; pid: number | null }> {
   if (!isMacOS()) return { running: false, pid: null };
-  const uid = getUid();
-  const res = await runLaunchctl(["print", `gui/${uid}/${LAUNCHD_LABEL}`]);
-  if (!res.ok) return { running: false, pid: null };
-  const pidMatch = res.stdout.match(/pid\s*=\s*(\d+)/);
-  const stateRunning = /state\s*=\s*running/.test(res.stdout);
-  const pid = pidMatch ? Number(pidMatch[1]) : null;
-  return { running: stateRunning || Boolean(pid), pid };
+  return (await services()).find((s) => s.running) ?? { running: false, pid: null };
+}
+
+/** Stops one and waits until launchd has let go of it. */
+async function bootOut(label: Label): Promise<boolean> {
+  await runLaunchctl(["bootout", `gui/${getUid()}/${label}`]);
+  for (let attempt = 0; attempt < 25; attempt++) {
+    if (!(await stateOf(label)).loaded) return true;
+    await Bun.sleep(200);
+  }
+  return false;
 }
 
 function xmlEscape(s: string): string {
@@ -68,11 +101,14 @@ export interface InstallServiceOptions {
 
 export async function installLaunchdService(
   opts: InstallServiceOptions = {}
-): Promise<{ ok: boolean; plist: string; logPath: string; error?: string }> {
+): Promise<{ ok: boolean; label: Label; plist: string; logPath: string; error?: string }> {
+  const [label = LABELS[0]] = installedLabels();
+  const targetPlist = plistPath(label);
   if (!isMacOS()) {
     return {
       ok: false,
-      plist: plistPath(),
+      label,
+      plist: targetPlist,
       logPath: "",
       error: "launchd is only supported on macOS.",
     };
@@ -81,7 +117,7 @@ export async function installLaunchdService(
   const home = os.homedir();
   const boardDir = boardHomeDir();
   mkdirSync(boardDir, { recursive: true });
-  mkdirSync(path.dirname(plistPath()), { recursive: true });
+  mkdirSync(path.dirname(targetPlist), { recursive: true });
 
   const bunBin = process.execPath;
   const entryScript = path.resolve(import.meta.dir, "..", "..", "bin", "board.ts");
@@ -110,8 +146,8 @@ export async function installLaunchdService(
     "/sbin",
   ].join(":");
 
-  const logPath = path.join(boardDir, "board.log");
-  const errPath = path.join(boardDir, "board.err.log");
+  const logPath = ownFile(boardDir, "board.log");
+  const errPath = ownFile(boardDir, "board.err.log");
 
   const argsXml = programArgs.map((a) => `    <string>${xmlEscape(a)}</string>`).join("\n");
 
@@ -120,7 +156,7 @@ export async function installLaunchdService(
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${LAUNCHD_LABEL}</string>
+  <string>${label}</string>
   <key>ProgramArguments</key>
   <array>
 ${argsXml}
@@ -144,12 +180,18 @@ ${argsXml}
 </plist>
 `;
 
-  const targetPlist = plistPath();
+  for (const other of LABELS) {
+    if (other === label) continue;
+    if (!(await bootOut(other))) {
+      return { ok: false, label, plist: targetPlist, logPath, error: `${other} is still running and couldn't be stopped.` };
+    }
+    rmSync(plistPath(other), { force: true });
+  }
   writeFileSync(targetPlist, plistContent, "utf8");
 
   const uid = getUid();
   // Unload any prior instance cleanly and wait briefly for launchd teardown
-  const bootedOut = await runLaunchctl(["bootout", `gui/${uid}/${LAUNCHD_LABEL}`]);
+  const bootedOut = await runLaunchctl(["bootout", `gui/${uid}/${label}`]);
   if (bootedOut.ok) {
     await Bun.sleep(400);
   }
@@ -161,10 +203,11 @@ ${argsXml}
   }
   if (!boot.ok) {
     // Fallback to kickstart if already registered
-    const kick = await runLaunchctl(["kickstart", "-k", `gui/${uid}/${LAUNCHD_LABEL}`]);
+    const kick = await runLaunchctl(["kickstart", "-k", `gui/${uid}/${label}`]);
     if (!kick.ok) {
       return {
         ok: false,
+        label,
         plist: targetPlist,
         logPath,
         error: boot.stderr || kick.stderr || "launchctl bootstrap failed",
@@ -172,32 +215,40 @@ ${argsXml}
     }
   }
 
-  return { ok: true, plist: targetPlist, logPath };
+  return { ok: true, label, plist: targetPlist, logPath };
 }
 
-export async function uninstallLaunchdService(): Promise<{ ok: boolean; error?: string }> {
+/** Under whichever name it is here. */
+export async function uninstallLaunchdService(): Promise<{ ok: boolean; removed: Label[]; error?: string }> {
+  if (!isMacOS()) {
+    return { ok: false, removed: [], error: "launchd is only supported on macOS." };
+  }
+  const removed: Label[] = [];
+  for (const { label } of await services()) {
+    if (!(await bootOut(label))) return { ok: false, removed, error: `${label} couldn't be stopped.` };
+    rmSync(plistPath(label), { force: true });
+    removed.push(label);
+  }
+  return { ok: true, removed };
+}
+
+export async function restartLaunchdService(): Promise<{ ok: boolean; label?: Label; error?: string }> {
   if (!isMacOS()) {
     return { ok: false, error: "launchd is only supported on macOS." };
   }
-  const uid = getUid();
-  await runLaunchctl(["bootout", `gui/${uid}/${LAUNCHD_LABEL}`]);
-  const target = plistPath();
-  if (existsSync(target)) {
-    unlinkSync(target);
-  }
-  return { ok: true };
-}
-
-export async function restartLaunchdService(): Promise<{ ok: boolean; error?: string }> {
-  if (!isMacOS()) {
-    return { ok: false, error: "launchd is only supported on macOS." };
-  }
-  const uid = getUid();
-  if (!isServiceInstalled()) {
+  const here = await services();
+  const label = (here.find((s) => s.running) ?? here.find((s) => s.installed))?.label;
+  if (!label) {
     return { ok: false, error: "Service is not installed. Run `board service install`." };
   }
-  const res = await runLaunchctl(["kickstart", "-k", `gui/${uid}/${LAUNCHD_LABEL}`]);
-  return res.ok ? { ok: true } : { ok: false, error: res.stderr || "kickstart failed" };
+  const res = await runLaunchctl(["kickstart", "-k", `gui/${getUid()}/${label}`]);
+  return res.ok ? { ok: true, label } : { ok: false, error: res.stderr || "kickstart failed" };
+}
+
+/** Where a service writes, as it was told when it was installed. */
+function logOf(label: Label): string {
+  const plist = existsSync(plistPath(label)) ? readFileSync(plistPath(label), "utf8") : "";
+  return /<key>StandardOutPath<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1] ?? ownFile(boardHomeDir(), "board.log");
 }
 
 export async function runServiceCommand(
@@ -216,7 +267,7 @@ export async function runServiceCommand(
         console.error(`Failed to install launchd service: ${res.error}`);
         process.exit(1);
       }
-      console.log(`${ansi.green("✓")} Installed and started ${ansi.bold(LAUNCHD_LABEL)}`);
+      console.log(`${ansi.green("✓")} Installed and started ${ansi.bold(res.label)}`);
       console.log(`  ${ansi.dim("plist")} ${res.plist}`);
       console.log(`  ${ansi.dim("logs")}  ${res.logPath}`);
       if (opts.name) {
@@ -224,6 +275,8 @@ export async function runServiceCommand(
       } else if (opts.url) {
         console.log(`  ${ansi.dim("url")}   ${opts.url}`);
       }
+      const note = homeNote();
+      if (note) console.log(`  ${ansi.dim(note)}`);
       break;
     }
 
@@ -233,7 +286,7 @@ export async function runServiceCommand(
         console.error(`Failed to uninstall: ${res.error}`);
         process.exit(1);
       }
-      console.log(`${ansi.green("✓")} Uninstalled ${ansi.bold(LAUNCHD_LABEL)}`);
+      console.log(`${ansi.green("✓")} Uninstalled ${ansi.bold(res.removed.join(" and ") || LABELS[0])}`);
       break;
     }
 
@@ -243,28 +296,29 @@ export async function runServiceCommand(
         console.error(`Failed to restart: ${res.error}`);
         process.exit(1);
       }
-      console.log(`${ansi.green("✓")} Restarted ${ansi.bold(LAUNCHD_LABEL)}`);
+      console.log(`${ansi.green("✓")} Restarted ${ansi.bold(res.label!)}`);
       break;
     }
 
     case "status":
     default: {
-      const installed = isServiceInstalled();
-      const state = await isServiceRunning();
-      const dot = state.running ? ansi.green("●") : ansi.gray("○");
-      console.log(
-        `${dot} ${ansi.bold(LAUNCHD_LABEL)}  ${
-          state.running
-            ? `running ${state.pid ? ansi.dim(`(pid ${state.pid})`) : ""}`
-            : installed
-              ? ansi.dim("installed, stopped")
-              : ansi.dim("not installed")
-        }`
-      );
-      if (installed) {
-        console.log(`  ${ansi.dim("plist")} ${plistPath()}`);
-        console.log(`  ${ansi.dim("logs")}  ${path.join(boardHomeDir(), "board.log")}`);
+      const here = await services();
+      if (here.length === 0) {
+        console.log(`${ansi.gray("○")} ${ansi.bold(LABELS[0])}  ${ansi.dim("not installed")}`);
       }
+      for (const { label, installed, running, pid } of here) {
+        console.log(
+          `${running ? ansi.green("●") : ansi.gray("○")} ${ansi.bold(label)}  ${
+            running ? `running ${pid ? ansi.dim(`(pid ${pid})`) : ""}` : ansi.dim(installed ? "installed, stopped" : "stopped")
+          }`
+        );
+        if (installed) {
+          console.log(`  ${ansi.dim("plist")} ${plistPath(label)}`);
+          console.log(`  ${ansi.dim("logs")}  ${logOf(label)}`);
+        }
+      }
+      const note = homeNote();
+      if (note) console.log(`  ${ansi.dim(note)}`);
       break;
     }
   }

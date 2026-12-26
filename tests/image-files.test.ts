@@ -144,7 +144,7 @@ test("backups hold a second copy of each picture, for as long as a database back
     expect(daily("2026-12-10T12:00:00Z")).toMatchObject({ imagesBackedUp: 2, imagesPruned: 1 });
     expect(files(images)).toEqual([`${kept}.png`]);
     expect(files(copies)).toEqual([`${kept}.png`, `${orphan}.png`, "mine.txt"].sort());
-    const restored = new BoardDb(path.join(dir, "backups", "bodo-daily-20261210.sqlite"));
+    const restored = new BoardDb(path.join(dir, "backups", "board-daily-20261210.sqlite"));
     expect(restored.getImage(kept)).not.toBeNull();
     expect(restored.getImage(orphan)).not.toBeNull();
     restored.close();

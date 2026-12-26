@@ -516,6 +516,10 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
     ).toBe(false);
     // Legacy rows without createdBy/creationSource fall back to prefix checks
     expect(isDirectHumanMessage({ text: "[Board reply to post:post_1] Answer" })).toBe(false);
+    expect(isDirectHumanMessage({ text: "[Board handoff post:post_1] web finished something for you" })).toBe(false);
+    expect(isDirectHumanMessage({ text: "[Bodo reply to post:post_1] Answer" })).toBe(false);
+    expect(isDirectHumanMessage({ text: "[Bodo handoff post:post_1] web finished something for you" })).toBe(false);
+    expect(isDirectHumanMessage({ text: "[Board minutes](https://example.com) need a summary" })).toBe(true);
     expect(isDirectHumanMessage({ text: "[T3 Code: the agent in T3 thread x] hi" })).toBe(false);
     expect(isDirectHumanMessage({ text: "can i add you to slack?" })).toBe(true);
   });

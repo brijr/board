@@ -21,14 +21,24 @@ import (
 
 var authURLPattern = regexp.MustCompile(`https://login\.tailscale\.com/\S+`)
 
+// The app was called Bodo at first, and a computer that has it from then keeps using that folder.
 func defaultStateDir(hostname string) string {
 	home := os.Getenv("BOARD_HOME")
+	if home == "" {
+		home = os.Getenv("BODO_HOME")
+	}
 	if home == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
 			userHome = "."
 		}
 		home = filepath.Join(userHome, ".board")
+		first := filepath.Join(userHome, ".bodo")
+		if _, err := os.Stat(home); err != nil {
+			if _, err := os.Stat(first); err == nil {
+				home = first
+			}
+		}
 	}
 	return filepath.Join(home, "tsnet", hostname)
 }

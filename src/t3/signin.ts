@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { boardHomeDir } from "../cli/config";
+import { boardHomeDir } from "../shared/home";
 import type { T3SignInStatus } from "../shared/types";
 import { defaultT3Home } from "./reader";
 

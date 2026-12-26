@@ -90,6 +90,7 @@ test("runDailyMaintenance creates one daily backup per UTC day, prunes old daily
     const manualBackup = path.join(backupDir, "board-20261201-224825.sqlite");
     writeFileSync(manualBackup, "manual-pre-deploy-backup");
 
+    // From before the app was renamed. The oldest go first whatever they are called
     for (const day of ["20261125", "20261128", "20261130", "20261202"]) {
       writeFileSync(path.join(backupDir, `bodo-daily-${day}.sqlite`), `daily-${day}`);
     }
@@ -101,7 +102,7 @@ test("runDailyMaintenance creates one daily backup per UTC day, prunes old daily
       now,
     });
 
-    const todayPath = path.join(backupDir, "bodo-daily-20261203.sqlite");
+    const todayPath = path.join(backupDir, "board-daily-20261203.sqlite");
     expect(first.backupCreated).toBe(todayPath);
     expect(first.backupsPruned).toBe(2);
     expect(existsSync(todayPath)).toBe(true);
@@ -110,9 +111,9 @@ test("runDailyMaintenance creates one daily backup per UTC day, prunes old daily
     const filesAfterFirst = readdirSync(backupDir).sort();
     expect(filesAfterFirst).toEqual([
       "board-20261201-224825.sqlite",
+      "board-daily-20261203.sqlite",
       "bodo-daily-20261130.sqlite",
       "bodo-daily-20261202.sqlite",
-      "bodo-daily-20261203.sqlite",
     ]);
 
     // Second run on the same UTC day is idempotent
@@ -279,13 +280,13 @@ test("startMaintenanceScheduler runs after initialDelayMs and cleans up on stop"
 
   try {
     for (let i = 0; i < 50; i++) {
-      if (existsSync(backupDir) && readdirSync(backupDir).some((f) => f.startsWith("bodo-daily-"))) {
+      if (existsSync(backupDir) && readdirSync(backupDir).some((f) => f.startsWith("board-daily-"))) {
         break;
       }
       await Bun.sleep(10);
     }
     const files = existsSync(backupDir) ? readdirSync(backupDir) : [];
-    expect(files.some((f) => /^bodo-daily-\d{8}\.sqlite$/.test(f))).toBe(true);
+    expect(files.some((f) => /^board-daily-\d{8}\.sqlite$/.test(f))).toBe(true);
   } finally {
     handle.stop();
     db.close();

@@ -1,3 +1,4 @@
+import { homeNote } from "../shared/home";
 import { detectLocalT3Url, getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { hasLocalT3 } from "../t3/reader";
 import { startRemoteT3Relay } from "../t3/relay";
@@ -35,6 +36,9 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
     })
   );
   console.log("");
+
+  const note = homeNote();
+  if (note) console.log(`${ansi.dim(note)}\n`);
 
   if (!hasLocalT3()) {
     console.log(checkLine(true, "config", `saved ${hubUrl}`));

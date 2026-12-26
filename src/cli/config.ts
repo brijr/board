@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AppleKey } from "../server/apple";
 import type { ScopedListenerConfig } from "../server/scope";
+import { boardHomeDir, setting } from "../shared/home";
 
 export interface BoardClientConfig {
   url?: string;
@@ -11,10 +12,6 @@ export interface BoardClientConfig {
   scopes?: ScopedListenerConfig[];
   /** For notifications in the iPhone app: where Apple's .p8 key is, and the team it belongs to. */
   apple?: { key: string; team: string };
-}
-
-export function boardHomeDir(): string {
-  return process.env.BOARD_HOME || path.join(os.homedir(), ".board");
 }
 
 export function configPath(): string {
@@ -54,7 +51,7 @@ export function loadAppleKey({ apple } = loadConfig()): AppleKey | undefined {
 export function resolveHubUrl(flagUrl?: string): string {
   const raw =
     flagUrl ||
-    process.env.BOARD_URL ||
+    setting("URL") ||
     loadConfig().url ||
     "http://127.0.0.1:3333";
   return raw.replace(/\/$/, "");

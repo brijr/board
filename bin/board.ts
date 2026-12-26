@@ -90,7 +90,7 @@ function printHelp() {
   console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
   console.log("");
   console.log(sectionLabel("Up Options"));
-  console.log(`  ${ansi.dim("--name <host>")}       Expose as https://<host>.<tailnet>.ts.net via tsnet`);
+  console.log(`  ${ansi.dim("--name <host>")}       Expose as https://<host>.<tailnet>.ts.net via tsnet ${ansi.dim("(or two: board,bodo)")}`);
   console.log(`  ${ansi.dim("--url <public-url>")}  Advertise a custom public URL (skips tailscale serve)`);
   console.log(`  ${ansi.dim("--port <num>")}        Local HTTP port ${ansi.dim("(default 3333)")}`);
   console.log(`  ${ansi.dim("--https-port <num>")}  Tailscale Serve HTTPS port ${ansi.dim("(default 8443)")}`);

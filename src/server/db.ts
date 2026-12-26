@@ -2,7 +2,6 @@ import type { AlwaysKind, AlwaysRule } from "../shared/always";
 import type { PostKind } from "../shared/kinds";
 import { Database } from "bun:sqlite";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type {
   AgentHookSummary,
@@ -19,6 +18,7 @@ import type {
   T3NodeSyncPayload,
   WorkState,
 } from "../shared/types";
+import { boardHomeDir, ownFile } from "../shared/home";
 import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
 import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
@@ -59,8 +59,7 @@ export interface StoredT3Node {
 }
 
 export function defaultDbPath(): string {
-  const dir = process.env.BOARD_HOME || path.join(os.homedir(), ".board");
-  return path.join(dir, "board.sqlite");
+  return ownFile(boardHomeDir(), "board.sqlite");
 }
 
 function makeId(prefix: string): string {

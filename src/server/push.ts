@@ -5,6 +5,7 @@
  * same, scrambled the same way, from Apple.
  */
 import { alertAnswers, alertText, type AlertAnswers } from "../shared/alert";
+import { setting } from "../shared/home";
 import type { NeedsYouItem } from "../shared/types";
 import { type AppleKey, ApplePush, MAX_PAYLOAD, PRODUCTION, refusesKey, SANDBOX, signedToken } from "./apple";
 import type { BoardDb, PushSubscriptionKeys } from "./db";
@@ -150,7 +151,7 @@ export class PushSender {
     opts: PushOptions = {}
   ) {
     this.allow = opts.allow ?? ((u) => u.protocol === "https:" && u.port === "" && isPushService(u));
-    this.contact = opts.contact ?? process.env.BOARD_PUSH_CONTACT ?? DEFAULT_CONTACT;
+    this.contact = opts.contact ?? setting("PUSH_CONTACT") ?? DEFAULT_CONTACT;
     this.apple = opts.apple ? new ApplePush(opts.apple) : null;
     this.appleServers = opts.appleServers ?? [PRODUCTION, SANDBOX];
     this.tidyMs = opts.tidyMs ?? TIDY_MS;

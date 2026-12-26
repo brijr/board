@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { boardHomeDir } from "../cli/config";
+import { boardHomeDir, ownFile } from "./home";
 
 const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -14,7 +14,7 @@ export function tsnetSourceDir(): string {
 
 export function tsnetBinaryPath(): string {
   const ext = process.platform === "win32" ? ".exe" : "";
-  return path.join(boardHomeDir(), "bin", `board-tsnet${ext}`);
+  return ownFile(path.join(boardHomeDir(), "bin"), `board-tsnet${ext}`);
 }
 
 export function tsnetStateDir(hostname: string): string {
@@ -58,6 +58,8 @@ export async function ensureTsnetBinary(): Promise<{
   }
 
   const goBin = Bun.which("go");
+  // One built for an earlier version still works, so an update never takes the address away
+  if (!goBin && existsSync(binPath)) return { ok: true, binPath };
   if (!goBin) {
     return {
       ok: false,

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { ownFile } from "../shared/home";
 import type { BoardDb } from "./db";
 
 export interface MaintenanceOptions {
@@ -29,7 +30,8 @@ export interface MaintenanceHandle {
   stop: () => void;
 }
 
-const DAILY_BACKUP_RE = /^bodo-daily-(\d{8})\.sqlite$/;
+/** Those from before the app was renamed start with `bodo`, and count along. */
+const DAILY_BACKUP_RE = /^(?:board|bodo)-daily-(\d{8})\.sqlite$/;
 const DEFAULT_INITIAL_DELAY_MS = 60_000;
 const DEFAULT_INTERVAL_MS = 6 * 3_600_000;
 
@@ -57,8 +59,7 @@ export function runDailyMaintenance(db: BoardDb, opts: MaintenanceOptions): Main
 
   if (isRealDbPath(opts.dbPath)) {
     const backupDir = opts.backupDir ?? path.join(path.dirname(opts.dbPath), "backups");
-    const todayName = `bodo-daily-${utcDateStamp(now)}.sqlite`;
-    const todayPath = path.join(backupDir, todayName);
+    const todayPath = ownFile(backupDir, `board-daily-${utcDateStamp(now)}.sqlite`);
 
     if (!existsSync(todayPath)) {
       db.backupTo(todayPath);
@@ -68,7 +69,7 @@ export function runDailyMaintenance(db: BoardDb, opts: MaintenanceOptions): Main
     if (existsSync(backupDir)) {
       const dailyFiles = readdirSync(backupDir)
         .filter((name) => DAILY_BACKUP_RE.test(name))
-        .sort((a, b) => b.localeCompare(a));
+        .sort((a, b) => DAILY_BACKUP_RE.exec(b)![1]!.localeCompare(DAILY_BACKUP_RE.exec(a)![1]!));
 
       for (const oldFile of dailyFiles.slice(keepDailyBackups)) {
         rmSync(path.join(backupDir, oldFile), { force: true });

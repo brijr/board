@@ -1,6 +1,7 @@
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { startBoardServer } from "../server";
+import { homeNote, setting } from "../shared/home";
 import { setupPrompt } from "../shared/prompt";
 import type { NeedsYouItem, Post, Reply } from "../shared/types";
 import {
@@ -68,11 +69,13 @@ async function ensureWebBuilt(): Promise<void> {
 export async function runUp(flags: UpFlags): Promise<void> {
   await ensureWebBuilt();
 
-  const tsnetName = flags.name?.trim().toLowerCase() || undefined;
+  // The first is the board's address. Others lead to it too, so one it had before keeps working
+  const names = (flags.name ?? "").toLowerCase().split(",").map((n) => n.trim()).filter(Boolean);
+  const [tsnetName, ...otherNames] = names;
   const publicUrl =
-    (flags.url || process.env.BOARD_PUBLIC_URL || "").trim().replace(/\/$/, "") || undefined;
+    (flags.url || setting("PUBLIC_URL") || "").trim().replace(/\/$/, "") || undefined;
 
-  if (tsnetName && !isValidTsnetHostname(tsnetName)) {
+  if (!names.every(isValidTsnetHostname)) {
     console.error(
       `Invalid --name "${flags.name}". Use lowercase letters, numbers, and hyphens (e.g. "board").`
     );
@@ -120,7 +123,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
           t3: flags.t3,
           notify: flags.notify,
           dbPath: flags.dbPath,
-          name: tsnetName,
+          name: names.join(",") || undefined,
           url: publicUrl,
           bind: flags.bind,
         });
@@ -200,7 +203,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     push: { apple: loadAppleKey() },
   });
 
-  const scopedTsnetHandles: TsnetProxyHandle[] = [];
+  const extraTsnetHandles: TsnetProxyHandle[] = [];
   for (const listener of running.scoped) {
     const scopeTsnet = listener.config.tsnetName?.trim().toLowerCase();
     if (!scopeTsnet) continue;
@@ -239,11 +242,27 @@ export async function runUp(flags: UpFlags): Promise<void> {
         console.error(`  ${ansi.yellow("!")} tsnet [scope:${listener.name}]: ${msg}`);
       },
     });
-    scopedTsnetHandles.push(handle);
+    extraTsnetHandles.push(handle);
     void handle.ready.then((res) => {
       if (!res.ok) {
         console.error(`  ${ansi.red("✖")} tsnet [scope:${listener.name}] failed: ${res.error}`);
       }
+    });
+  }
+
+  for (const name of otherNames) {
+    const handle = await startTsnetProxy({
+      hostname: name,
+      target: `http://127.0.0.1:${flags.port}`,
+      onAuthUrl: (authUrl) => {
+        console.log(`\n  ${ansi.yellow("●")} ${ansi.bold(`Authorize "${name}" on your tailnet:`)}\n    ${ansi.cyan(link(authUrl))}\n`);
+      },
+      onReady: (url) => console.log(`  ${ansi.green("✓")} Also at ${url}`),
+      onError: (msg) => console.error(`  ${ansi.yellow("!")} tsnet [${name}]: ${msg}`),
+    });
+    extraTsnetHandles.push(handle);
+    void handle.ready.then((res) => {
+      if (!res.ok) console.error(`  ${ansi.red("✖")} tsnet [${name}] failed: ${res.error}`);
     });
   }
 
@@ -331,6 +350,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
       )
     );
   }
+  const note = homeNote();
+  if (note) console.log(`\n  ${ansi.dim(note)}`);
   if (serveNote && !flags.service) {
     console.log("");
     console.log(`  ${ansi.yellow("!")} ${ansi.dim(`HTTPS via tailscale serve wasn't enabled (${serveNote.split("\n")[0]}).`)}`);
@@ -384,7 +405,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     unsub();
     t3Watcher?.stop();
     tsnetHandle?.stop();
-    for (const h of scopedTsnetHandles) h.stop();
+    for (const h of extraTsnetHandles) h.stop();
     running.stop();
     console.log(`\n${ansi.gray(clockNow())}  ${ansi.dim("Stopped.")}`);
     process.exit(0);

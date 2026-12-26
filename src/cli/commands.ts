@@ -1,3 +1,4 @@
+import { setting } from "../shared/home";
 import { validRexBlock } from "../shared/rex";
 import type { RexDelivery, AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
@@ -69,7 +70,7 @@ export async function runPost(opts: {
     message: opts.message,
     details: opts.details,
     state: opts.state,
-    agent: opts.agent || process.env.BOARD_AGENT || process.env.USER || "cli",
+    agent: opts.agent || setting("AGENT") || process.env.USER || "cli",
     source: "cli" as const,
     host: opts.host || ts.hostName || getLocalHostname(),
     repo: opts.repo ?? git.repo,
@@ -405,18 +406,15 @@ async function runAgentWatch(opts: {
     }
 
     if (opts.exec) {
+      const words = { EVENT: ev.event, AGENT: ev.agent, POST_ID: ev.post.id, TEXT: ev.text };
+      // Handlers written before the app was renamed read the old names
+      const told = Object.fromEntries(Object.entries(words).flatMap(([k, v]) => [[`BOARD_${k}`, v], [`BODO_${k}`, v]]));
       try {
         const proc = Bun.spawn(["sh", "-c", opts.exec], {
           stdin: new Response(raw),
           stdout: "inherit",
           stderr: "inherit",
-          env: {
-            ...process.env,
-            BOARD_EVENT: ev.event,
-            BOARD_AGENT: ev.agent,
-            BOARD_POST_ID: ev.post.id,
-            BOARD_TEXT: ev.text,
-          },
+          env: { ...process.env, ...told },
         });
         const code = await proc.exited;
         if (code !== 0) {

@@ -531,6 +531,9 @@ function askedNote(hub: BoardHub, post: Post): string {
   return `Already answered: "${yes.message}". The human always says yes to this kind of question in ${post.repo}, so Board answered for them. Go ahead with exactly what you asked, nothing more.`;
 }
 
+/** The tools as they were called before the app was renamed. Agents and clients that still have that list may use them. */
+const FIRST_NAME = /^bodo_(?=(?:read|ask|post|reply|t3)$)/;
+
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
 const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
@@ -1021,12 +1024,15 @@ export async function handleMcpRequest(
       return rpcResult(id, { tools: getTools() }, sessionId);
 
     case "tools/call": {
-      const toolName = typeof body.params?.name === "string" ? body.params.name : "";
+      const asked = typeof body.params?.name === "string" ? body.params.name : "";
+      const toolName = asked.replace(FIRST_NAME, "board_");
       const toolArgs =
         body.params?.arguments && typeof body.params.arguments === "object"
           ? (body.params.arguments as Record<string, unknown>)
           : {};
       const result = await callTool(hub, toolName, toolArgs, req, peer, scope);
+      // Told in the names it has
+      if (toolName !== asked) for (const part of result.content) part.text = part.text.replace(/\bboard_(?=(?:read|ask|post|reply|t3)\b)/g, "bodo_");
       return rpcResult(id, result, sessionId);
     }
 
@@ -1048,14 +1054,14 @@ export async function handleMcpRequest(
 
     case "resources/read": {
       const uri = typeof body.params?.uri === "string" ? body.params.uri : "";
-      if (uri !== "board://state") {
+      if (uri !== "board://state" && uri !== "bodo://state") {
         return rpcError(id, -32602, `Unknown resource: ${uri}`);
       }
       const text = formatStateSummary(hub, {}, scope);
       return rpcResult(
         id,
         {
-          contents: [{ uri: "board://state", mimeType: "text/plain", text }],
+          contents: [{ uri, mimeType: "text/plain", text }],
         },
         sessionId
       );

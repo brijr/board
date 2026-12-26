@@ -588,7 +588,8 @@ export interface T3UserMessageMeta {
  * Whether a T3 `role = 'user'` message came directly from the human chatting in T3
  * (e.g. web/mobile UI or interactive server prompt), rather than from Board replies,
  * agent-to-agent messages, PR watches, delegated task completions, scheduled triggers,
- * or tool/provider relays. Short human replies ("yes", "do it") still count.
+ * or tool/provider relays. Short human replies ("yes", "do it") still count. Threads also hold messages
+ * from when the board was called Bodo.
  */
 export function isDirectHumanMessage(msg: T3UserMessageMeta): boolean {
   if (msg.createdBy && msg.createdBy !== "user") return false;
@@ -596,7 +597,7 @@ export function isDirectHumanMessage(msg: T3UserMessageMeta): boolean {
   if (msg.senderThreadId || msg.hasNotification || msg.hasDelegated || msg.hasScheduled) return false;
   const text = typeof msg.text === "string" ? msg.text.trim() : "";
   if (
-    /^(\[Board\b|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
+    /^(\[(?:Board (?:reply to|handoff) post:|Bodo\b)|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
       text
     )
   ) {
