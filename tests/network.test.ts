@@ -49,16 +49,22 @@ test("only localhost and Tailscale are open without a key, whatever is asked for
 
   expect(listen({})).toEqual({ hostname: "127.0.0.1", network: undefined });
   expect(listen({ bind: "100.64.0.5" })).toEqual({ hostname: "100.64.0.5", network: undefined });
-  // Tailscale may still be starting
-  expect(listen({ bind: "100.64.0.9" })).toEqual({ hostname: "100.64.0.9", network: undefined });
+  // Only Tailscale can say that one of these is its own. It may still be starting, and then it is tried again
+  expect(listen({ bind: "100.64.0.9", tailscaleIps: [], tailscaleOff: true })).toMatchObject({ hostname: "127.0.0.1", later: expect.stringContaining("no 100.64.0.9") });
   expect(listen({ bind: "fd7a:115c:a1e0::5", own: ["fd7a:115c:a1e0::5"] })).toEqual({ hostname: "fd7a:115c:a1e0::5", network: undefined });
   for (const bind of ["127.0.0.1", "::1", "localhost"]) expect(listen({ bind }).network).toBeUndefined();
 
   // What used to be open to all of them now needs a key, says so, and localhost stays
   for (const [bind, network] of [["192.168.1.5", { address: "192.168.1.5" }], ["100.90.0.1", { address: "100.90.0.1" }], ["0.0.0.0", {}], ["::", {}], ["fd00::5", { address: "fd00::5" }]] as const) {
-    const { hostname, note, refused, ...rest } = listen({ bind });
-    expect([bind, hostname, rest.network, refused]).toEqual([bind, "127.0.0.1", network, undefined]);
-    expect(note).toContain("Now they need a key");
+    for (const tailscaleOff of [false, true]) {
+      const { hostname, note, refused, later, ...rest } = listen({ bind, tailscaleOff });
+      expect([bind, hostname, rest.network, refused, later]).toEqual([bind, "127.0.0.1", network, undefined, undefined]);
+      expect(note).toContain("Now they need a key");
+    }
+  }
+  // Another VPN's that isn't up yet. It opens with a key when it is
+  for (const tailscaleIps of [["100.64.0.5"], []]) {
+    expect(listen({ bind: "100.90.0.9", tailscaleIps })).toMatchObject({ hostname: "127.0.0.1", network: { address: "100.90.0.9" } });
   }
   for (const ip of ["203.0.113.4", "8.8.8.8", "2001:db8::1", "board.example.com"]) {
     for (const got of [listen({ bind: ip }), listen({ network: { address: ip } })]) {

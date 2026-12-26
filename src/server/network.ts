@@ -45,6 +45,8 @@ export interface Listening {
   note?: string;
   /** Why it can't be done. */
   refused?: string;
+  /** Why it can't be done yet. */
+  later?: string;
 }
 
 /**
@@ -57,6 +59,8 @@ export function whereToListen(ask: {
   /** Where it listens when nobody says. */
   usual: string;
   tailscaleIps: string[];
+  /** Tailscale is here but not connected, so it can't say which ones it has. */
+  tailscaleOff?: boolean;
   /** The addresses this computer has. */
   own: string[];
 }): Listening {
@@ -79,9 +83,13 @@ export function whereToListen(ask: {
   const refused = everywhere ? null : check("--bind", bind);
   if (refused) return { hostname: usual, network, refused };
   if (bind === "localhost" || isLoopback(bind)) return { hostname: bind, network };
-  // Only Tailscale has the IPv6 range, but others use its IPv4 one as well. An address that isn't there
-  // yet is Tailscale still starting: listening fails then, and the next try finds it
-  if (isTailnet(bind) && (bind.includes(":") || ask.tailscaleIps.includes(bind) || !ask.own.includes(bind))) return { hostname: bind, network };
+  // Only Tailscale has the IPv6 range, but others use its IPv4 one as well. So it has to say that it is its own
+  if (isTailnet(bind)) {
+    if (bind.includes(":") || ask.tailscaleIps.includes(bind)) return { hostname: bind, network };
+    if (ask.tailscaleOff && !ask.own.includes(bind)) {
+      return { hostname: usual, network, later: `There is no ${bind} on this computer yet, and Tailscale isn't connected. Connect it and start Board again.` };
+    }
+  }
   return {
     hostname: usual,
     network: network ?? (everywhere ? {} : { address: bind }),

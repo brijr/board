@@ -4,17 +4,18 @@ import os from "node:os";
 const MACOS_TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 /** Finds the Tailscale CLI, including macOS Tailscale.app when not symlinked on PATH. */
-export function tailscaleBin(): string {
+export const tailscaleBin = (): string => findTailscale() ?? "tailscale";
+
+function findTailscale(): string | null {
   const onPath = Bun.which("tailscale");
   if (onPath) return onPath;
-  if (process.platform === "darwin" && existsSync(MACOS_TAILSCALE_APP)) {
-    return MACOS_TAILSCALE_APP;
-  }
-  return "tailscale";
+  return process.platform === "darwin" && existsSync(MACOS_TAILSCALE_APP) ? MACOS_TAILSCALE_APP : null;
 }
 
 export interface TailscaleInfo {
   available: boolean;
+  /** It is on this computer but not connected, which is also so while it starts. */
+  off?: boolean;
   dnsName: string | null;
   hostName: string;
   tailnetName: string | null;
@@ -27,6 +28,7 @@ export function getLocalHostname(): string {
 
 export async function getTailscaleInfo(): Promise<TailscaleInfo> {
   const fallbackHost = getLocalHostname();
+  const none = { available: false, off: findTailscale() !== null, dnsName: null, hostName: fallbackHost, tailnetName: null, ipv4: null };
   try {
     const proc = Bun.spawn([tailscaleBin(), "status", "--json"], {
       stdout: "pipe",
@@ -35,7 +37,7 @@ export async function getTailscaleInfo(): Promise<TailscaleInfo> {
     const text = await new Response(proc.stdout).text();
     const exit = await proc.exited;
     if (exit !== 0 || !text.trim()) {
-      return { available: false, dnsName: null, hostName: fallbackHost, tailnetName: null, ipv4: null };
+      return none;
     }
     const parsed = JSON.parse(text) as {
       Self?: { DNSName?: string; HostName?: string; TailscaleIPs?: string[] };
@@ -46,13 +48,14 @@ export async function getTailscaleInfo(): Promise<TailscaleInfo> {
     const hostName = parsed.Self?.HostName || fallbackHost;
     return {
       available: parsed.BackendState === "Running" && Boolean(dnsName),
+      off: parsed.BackendState !== "Running",
       dnsName,
       hostName,
       tailnetName: parsed.MagicDNSSuffix ?? null,
       ipv4: parsed.Self?.TailscaleIPs?.find((ip) => ip.includes(".")) ?? null,
     };
   } catch {
-    return { available: false, dnsName: null, hostName: fallbackHost, tailnetName: null, ipv4: null };
+    return none;
   }
 }
 

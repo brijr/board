@@ -3,6 +3,7 @@ import { networkInterfaces } from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../server";
 import { whereToListen } from "../server/network";
+import { bareIp, isTailnet } from "../shared/addresses";
 import { homeNote, setting } from "../shared/home";
 import { setupPrompt } from "../shared/prompt";
 import type { NeedsYouItem, Post, Reply } from "../shared/types";
@@ -11,6 +12,7 @@ import {
   detectLocalT3Url,
   getLocalHostname,
   getTailscaleInfo,
+  type TailscaleInfo,
 } from "../shared/tailscale";
 import {
   isValidTsnetHostname,
@@ -71,6 +73,14 @@ async function ensureWebBuilt(): Promise<void> {
   await proc.exited;
 }
 
+/** What Tailscale says. When the board is to listen on an address of its kind, once it is connected. */
+async function tailscaleFor(bind?: string): Promise<TailscaleInfo> {
+  let ts = await getTailscaleInfo();
+  if (!bind || !isTailnet(bareIp(bind))) return ts;
+  for (const end = Date.now() + 30_000; ts.off && Date.now() < end; ts = await getTailscaleInfo()) await Bun.sleep(1000);
+  return ts;
+}
+
 export async function runUp(flags: UpFlags): Promise<void> {
   await ensureWebBuilt();
 
@@ -87,7 +97,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     process.exit(1);
   }
 
-  const ts = await getTailscaleInfo();
+  const ts = await tailscaleFor(flags.bind);
   const hubHost = ts.hostName || getLocalHostname();
 
   // Handle macOS launchd service detection & first-run opt-in prompt
@@ -203,8 +213,14 @@ export async function runUp(flags: UpFlags): Promise<void> {
     network: flags.network ? { ...configured, address: flags.network === true ? undefined : flags.network } : configured,
     usual: bind,
     tailscaleIps: ts.ipv4 ? [ts.ipv4] : [],
+    tailscaleOff: ts.off,
     own: Object.values(networkInterfaces()).flatMap((all) => (all ?? []).map(({ address }) => address)),
   });
+  if (listening.later) {
+    // In the background it is started again until it can be done
+    console.error(listening.later);
+    process.exit(1);
+  }
   if (listening.refused) {
     console.error(listening.refused);
     // In the background nobody reads that, and the board would be gone
