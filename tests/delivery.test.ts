@@ -822,7 +822,8 @@ test("a T3 agent is told its started posts aren't needed, unless it claims files
 });
 
 test("bodo_read and /api/read return compact output by default and full output with full=true", async () => {
-  const b = start();
+  // The answer has to be there still when it is read, however long that takes
+  const b = start({ deliveryGraceMs: 60_000 });
   try {
     b.sync("studio", [
       b.thread("t-active", { projectTitle: "shop", runStatus: "running", title: "Live work" }),

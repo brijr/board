@@ -420,11 +420,16 @@ test("a board that restarts goes on where it was", async () => {
   const queued = await first.ask({ threadId: "t2" });
   await first.answer(queued);
   await first.until(() => first.asks.some((a) => a.runId === "r2"));
-  const tapped = await first.ask({ threadId: "t3" });
-  await first.answer(tapped, "Tapped");
   const retryAt = (await first.shown(refused))!.retryAt;
   first.stop();
   expect(first.sent).toHaveLength(2);
+  // However slow this machine is, this one stops before it sends anything. By then it is time to
+  const between = start({ dbPath, deliveryGaps: NEVER, deliveryGraceMs: 10 * MIN }, 3);
+  const tapped = await between.ask({ threadId: "t3" });
+  await between.answer(tapped, "Tapped");
+  between.db.db.run("UPDATE deliveries SET next_at = ? WHERE post_id = ?", [Date.now(), tapped]);
+  between.stop();
+  expect(between.sent).toHaveLength(0);
 
   const second = start({ dbPath }, 3);
   second.t3.runs.r2 = { status: "queued", ranMs: null };
