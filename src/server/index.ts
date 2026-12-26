@@ -119,7 +119,7 @@ function createFetchHandler(
     }
 
     if (url.pathname.startsWith("/api/")) {
-      const apiRes = await handleApiRequest(req, url, hub, peer, scope, effectiveBoardUrl);
+      const apiRes = await handleApiRequest(req, url, hub, peer, scope, effectiveBoardUrl, visit?.who);
       if (apiRes) return apiRes;
       return Response.json(
         { error: `No ${req.method} endpoint at ${url.pathname}.`, help: `${effectiveBoardUrl}/llms.txt` },

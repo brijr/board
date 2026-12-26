@@ -5,7 +5,7 @@ import path from "node:path";
 import "./loopback";
 import { ACCESS_FILE, startBoardServer } from "../src/server";
 import { Access, Guesses } from "../src/server/access";
-import { agentMay, callerAddress, Guard, type Server } from "../src/server/guard";
+import { callerAddress, Guard, keyMay, type Server } from "../src/server/guard";
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post } from "../src/shared/types";
@@ -44,8 +44,10 @@ async function open(file = false) {
   const cookie = `board-${new URL(lan).port}`;
   const agent = access.add("agent", "ci");
   const person = access.add("person", "phone");
+  const machine = access.add("machine", "laptop");
   const as = {
     agent: { authorization: `Bearer ${agent.key}` } as Record<string, string>,
+    machine: { authorization: `Bearer ${machine.key}` } as Record<string, string>,
     person: { cookie: `${cookie}=${person.key}` } as Record<string, string>,
   };
   const call = (base: string, method: string, url: string, headers: Record<string, string> = {}, body?: unknown) =>
@@ -55,20 +57,21 @@ async function open(file = false) {
       headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  return { ...running, dir, home, lan, post, cookie, agent, person, as, call };
+  return { ...running, dir, home, lan, post, cookie, agent, person, machine, as, call };
 }
 
 /** Every route there is, and who from another network may use it. A new one has to be put here first. */
-const ROUTES: Record<string, { agent: string[]; person: string[] }> = {
+const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: string[] }> = {
   "/api/access": { agent: [], person: ["GET"] },
   "/api/access/agent": { agent: [], person: ["POST"] },
   "/api/access/invite": { agent: [], person: ["POST"] },
+  "/api/access/machine": { agent: [], person: ["POST"] },
   "/api/access/remove": { agent: [], person: ["POST"] },
   "/api/always-yes": { agent: [], person: ["POST"] },
   "/api/decisions": { agent: ["GET"], person: [] },
   "/api/events": { agent: ["GET"], person: [] },
   "/api/events/agent": { agent: ["GET"], person: [] },
-  "/api/health": { agent: ["GET"], person: [] },
+  "/api/health": { agent: ["GET"], person: [], machine: ["GET"] },
   "/api/hooks": { agent: ["GET", "POST"], person: [] },
   "/api/hooks/x": { agent: ["DELETE"], person: [] },
   "/api/hooks/x/test": { agent: ["POST"], person: [] },
@@ -77,7 +80,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[] }> = {
   "/api/images/img_aaaaaaaaaaaaaaaaaaaa": { agent: ["GET"], person: [] },
   "/api/inbox": { agent: ["GET"], person: [] },
   "/api/items/x/dismiss": { agent: [], person: ["POST"] },
-  "/api/nodes/sync": { agent: ["POST"], person: [] },
+  "/api/nodes/sync": { agent: [], person: [], machine: ["POST"] },
   "/api/posts": { agent: ["GET", "POST"], person: [] },
   "/api/posts/x": { agent: ["GET"], person: [] },
   "/api/posts/x/delivery-ack": { agent: ["POST"], person: [] },
@@ -96,7 +99,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[] }> = {
   "/api/settings": { agent: [], person: ["POST"] },
   "/api/state": { agent: ["GET"], person: [] },
   "/api/t3/action": { agent: ["POST"], person: [] },
-  "/api/t3/confirm": { agent: ["POST"], person: [] },
+  "/api/t3/confirm": { agent: [], person: [], machine: ["POST"] },
   "/api/t3/signin": { agent: [], person: ["GET"] },
   "/api/t3/signin/back": { agent: [], person: ["GET"] },
   "/api/t3/signin/remove": { agent: [], person: ["POST"] },
@@ -167,7 +170,7 @@ test("without a key nothing behind the guard is even asked, whatever is called a
 });
 
 test("no route gives anything away without a key that works", async () => {
-  const { lan, call, access, agent, person, cookie } = await open();
+  const { lan, call, access, agent, person, machine, cookie } = await open();
   const removed = access.add("agent", "old");
   access.remove(removed.id);
   const [, id] = agent.key.split("_");
@@ -178,14 +181,15 @@ test("no route gives anything away without a key that works", async () => {
     "a removed key": { authorization: `Bearer ${removed.key}` },
     "a person's key as an agent's": { authorization: `Bearer ${person.key}` },
     "an agent's key as a person's": { cookie: `${cookie}=${agent.key}` },
+    "a machine's key as a person's": { cookie: `${cookie}=${machine.key}` },
     "both the wrong way round": { authorization: `Bearer ${person.key}`, cookie: `${cookie}=${agent.key}` },
     "a wrong key beside a right cookie": { authorization: "Bearer x", cookie: `${cookie}=${person.key}` },
     "the key in the address only": {},
   };
   for (const [who, headers] of Object.entries(nobody)) {
     const query = who.endsWith("address only") ? `?key=${agent.key}&authorization=${agent.key}` : "";
-    for (const [url, { agent: a, person: p }] of Object.entries(ROUTES)) {
-      for (const method of [...a, ...p]) {
+    for (const [url, { agent: a, person: p, machine: m = [] }] of Object.entries(ROUTES)) {
+      for (const method of new Set([...a, ...p, ...m])) {
         const res = await call(lan, method, url + query, headers, method === "POST" ? { agent: "x", message: "x" } : undefined);
         const text = await res.text();
         expect([who, method, url, [401, 429].includes(res.status), text.includes(SECRET)]).toEqual([who, method, url, true, false]);
@@ -245,16 +249,16 @@ test("a browser without a key gets the page that asks for a code, at any address
 
 test("an agent's key opens what agents need, and nothing that is the human's", async () => {
   const { lan, call, as } = await open();
-  for (const [url, { agent, person }] of Object.entries(ROUTES)) {
+  for (const [url, { agent, person, machine = [] }] of Object.entries(ROUTES)) {
     for (const method of agent) {
-      expect([url, method, agentMay(method, url)]).toEqual([url, method, true]);
+      expect([url, method, keyMay("agent", method, url)]).toEqual([url, method, true]);
       const ctrl = new AbortController();
       const res = await fetch(lan + url, { method, headers: as.agent, body: method === "POST" ? "{}" : undefined, signal: ctrl.signal });
       expect([url, method, [401, 403].includes(res.status)]).toEqual([url, method, false]);
       ctrl.abort();
     }
-    for (const method of person) {
-      expect([url, method, agentMay(method, url)]).toEqual([url, method, false]);
+    for (const method of [...person, ...machine].filter((m) => !agent.includes(m))) {
+      expect([url, method, keyMay("agent", method, url)]).toEqual([url, method, false]);
       // Also when it says it is a browser
       for (const extra of [{}, { origin: lan, "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" }]) {
         const res = await call(lan, method, url, { ...as.agent, ...extra } as Record<string, string>, method === "GET" ? undefined : {});
@@ -263,6 +267,18 @@ test("an agent's key opens what agents need, and nothing that is the human's", a
     }
   }
   expect((await call(lan, "GET", "/", as.agent)).status).toBe(403);
+});
+
+test("a machine's key opens what a machine needs, and nothing more", async () => {
+  const { lan, call, as } = await open();
+  for (const [url, { agent, person, machine = [] }] of Object.entries(ROUTES)) {
+    for (const method of new Set([...agent, ...person, ...machine])) {
+      const res = await call(lan, method, url, { ...as.machine, origin: lan, "sec-fetch-site": "same-origin" }, method === "GET" ? undefined : {});
+      const text = await res.text();
+      expect([url, method, res.status === 403, text.includes(SECRET)]).toEqual([url, method, !machine.includes(method), false]);
+    }
+  }
+  for (const page of [...PAGES, ...INSTRUCTIONS]) expect([page, (await call(lan, "GET", page, as.machine)).status]).toEqual([page, 403]);
 });
 
 test("an agent's key can't speak as the human", async () => {
@@ -574,20 +590,35 @@ test("the first line alone gets an agent to post, ask and hear back", async () =
 
 // ---- Other machines
 
-test("a machine that joins with a key can only be reached where it called from, and goes with its key", async () => {
-  const { lan, home, call, as, hub, access, agent } = await open();
-  const sync = (body: object, headers = as.agent) => call(lan, "POST", "/api/nodes/sync", headers, { projects: [], threads: [], workflowQuestions: [], ...body });
-  expect((await sync({ host: "laptop", relayUrl: "http://10.9.9.9:4000/x" })).status).toBe(200);
+test("a machine joins with a key of its own, under the name it was made for, and goes with it", async () => {
+  const { lan, home, call, as, hub, machine } = await open();
+  const sync = (host: string, relayUrl: string | null, headers: Record<string, string> = as.machine, base = lan) =>
+    call(base, "POST", "/api/nodes/sync", headers, { host, relayUrl, projects: [], threads: [], workflowQuestions: [] });
+  const refused = await sync("laptop", null, as.agent);
+  expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([403, expect.stringContaining("board access add-machine")]);
+  expect((await sync("other", null)).status).toBe(409);
+  expect((await (await call(lan, "GET", "/api/health", as.machine)).json()) as object).toMatchObject({ key: { kind: "machine", name: "laptop" } });
+  // It can only be reached where it called from
+  expect((await sync("laptop", "http://10.9.9.9:4000/x")).status).toBe(200);
   expect(hub.db.getT3Node("laptop")!.relayUrl).toBe("http://127.0.0.1:4000");
-  // Not as the board itself, one on the tailnet, or one with another key
-  expect((await sync({ host: "Studio", relayUrl: null })).status).toBe(409);
-  await call(home, "POST", "/api/nodes/sync", {}, { host: "mini", relayUrl: "http://mini.example.ts.net:3334", projects: [], threads: [], workflowQuestions: [] });
-  expect((await sync({ host: "mini", relayUrl: "http://x:1" })).status).toBe(409);
-  const other = { authorization: `Bearer ${access.add("agent", "other").key}` };
-  expect((await sync({ host: "LAPTOP" }, other)).status).toBe(409);
-  await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id });
-  expect(hub.db.getT3Node("laptop")).toBeNull();
-  expect(hub.db.getT3Node("mini")).not.toBeNull();
+  // Also when a program on the board's computer passes it on, which says from where
+  await sync("laptop", "http://10.9.9.9:4000/x", { ...as.machine, "x-forwarded-for": "192.168.1.7" }, home);
+  expect(hub.db.getT3Node("laptop")!.relayUrl).toBe("http://192.168.1.7:4000");
+  await sync("mini", "http://mini.example.ts.net:3334", {}, home);
+  await call(home, "POST", "/api/access/remove", { origin: home }, { id: machine.id });
+  expect([hub.db.getT3Node("laptop"), hub.db.getT3Node("mini")?.host]).toEqual([null, "mini"]);
+});
+
+test("each machine has a name nobody else has", async () => {
+  const { lan, home, call, access } = await open();
+  await call(home, "POST", "/api/nodes/sync", {}, { host: "mini", projects: [], threads: [], workflowQuestions: [] });
+  const add = async (name: unknown) => (await call(home, "POST", "/api/access/machine", { origin: home }, { name })).status;
+  for (const name of ["studio", "mini", "laptop", "LapTop", "", "my laptop", "a/b", "x".repeat(61), 5, undefined]) expect([name, await add(name)]).toEqual([name, 400]);
+  expect(await add("build-2.local")).toBe(201);
+  // The command line can't know which machines there are, so the board says so when it joins
+  const { key } = access.add("machine", "mini");
+  const res = await call(lan, "POST", "/api/nodes/sync", { authorization: `Bearer ${key}` }, { host: "mini", projects: [], threads: [], workflowQuestions: [] });
+  expect(res.status).toBe(409);
 });
 
 test("an agent can't have the board call its own computer or tailnet", async () => {

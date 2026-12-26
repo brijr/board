@@ -19,6 +19,8 @@ export function keyLines(boardUrl: string, key: string) {
     claude: `claude mcp add --transport http board ${url}/mcp --header "${bearer(key)}"`,
     codex: `printf '\\n[mcp_servers.board]\\nurl = "${url}/mcp"\\nhttp_headers = { Authorization = "Bearer ${key}" }\\n' >> ~/.codex/config.toml`,
     json: JSON.stringify({ mcpServers: { board: { type: "http", url: `${url}/mcp`, headers: { Authorization: `Bearer ${key}` } } } }, null, 2),
-    join: `board join ${url} --key ${key}`,
   };
 }
+
+/** What to run on a machine to have its T3 threads on the board. Others on it can see a command's words, but not what is set for it. */
+export const joinLine = (boardUrl: string, key: string) => `BOARD_KEY=${key} board join ${boardUrl.replace(/\/$/, "")}`;

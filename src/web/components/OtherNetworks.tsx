@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
 import type { AccessEntry, AccessState } from "../../shared/access";
-import { easiest, keyLines, plainest } from "../../shared/key-lines";
-import { addAgent, askToSignIn, invite, removeAccess } from "../access";
+import { easiest, joinLine, keyLines, plainest } from "../../shared/key-lines";
+import { addAgent, addMachine, askToSignIn, invite, removeAccess } from "../access";
 import { errorText } from "../api";
 import { haptic } from "../haptics";
 import { ago } from "../utils";
@@ -48,6 +48,7 @@ export function OtherNetworks({ access, onRefresh }: OtherNetworksProps) {
         <>
           <AddAgent addresses={addresses} onAdded={onRefresh} />
           <AddDevice addresses={addresses} entries={entries} onRefresh={onRefresh} />
+          <AddMachine addresses={addresses} onAdded={onRefresh} />
         </>
       )}
       <SettingRow
@@ -73,6 +74,8 @@ export function OtherNetworks({ access, onRefresh }: OtherNetworksProps) {
   );
 }
 
+const kinds = { person: "Device", agent: "Agent", machine: "Machine" };
+
 function Entry({ entry, isYou, onRefresh }: { entry: AccessEntry; isYou: boolean; onRefresh: () => Promise<void> }) {
   const [removing, setRemoving] = useState(false);
   const { name, kind, usedAt, usedFrom, createdAt } = entry;
@@ -97,7 +100,7 @@ function Entry({ entry, isYou, onRefresh }: { entry: AccessEntry; isYou: boolean
       <div className="min-w-0">
         <p className="truncate text-[15px] leading-5 text-foreground">{name}</p>
         <p className={`mt-0.5 ${quiet}`}>
-          {isYou ? "This device" : kind === "agent" ? "Agent" : "Device"}, {used}
+          {isYou ? "This device" : kinds[kind]}, {used}
         </p>
       </div>
       <Button
@@ -114,23 +117,32 @@ function Entry({ entry, isYou, onRefresh }: { entry: AccessEntry; isYou: boolean
   );
 }
 
-/** Makes a key for an agent. It is shown now and never again. */
-function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => Promise<void> }) {
+type Made = { name: string; key: string };
+
+/** Asks for a name and makes a key with it, which is shown now and never again. */
+function AddByName(props: {
+  title: string;
+  hint: string;
+  label: string;
+  placeholder: string;
+  add: (name: string) => Promise<{ key: string }>;
+  onAdded: () => Promise<void>;
+  children: (made: Made) => React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<{ name: string; key: string } | null>(null);
-  const [address, setAddress] = useState(() => plainest(addresses));
+  const [made, setMade] = useState<Made | null>(null);
 
   async function add(event: React.FormEvent) {
     event.preventDefault();
     if (!name.trim() || busy) return;
     setBusy(true);
     try {
-      const { key } = await addAgent(name.trim());
+      const { key } = await props.add(name.trim());
       setMade({ name: name.trim(), key });
       setName("");
-      await onAdded();
+      await props.onAdded();
     } catch (err) {
       toast.error("Not added", { description: errorText(err) });
     } finally {
@@ -144,11 +156,10 @@ function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => 
     setOpen(!open);
   }
 
-  const lines = made && keyLines(address, made.key);
   return (
     <SettingRow
-      title="Add an agent"
-      hint="Makes one line with a key in it, to paste into any agent on that network."
+      title={props.title}
+      hint={props.hint}
       control={
         <Button variant={open ? "outline" : "default"} size="sm" onClick={toggle} aria-expanded={open}>
           {made ? "Done" : open ? "Cancel" : "Add"}
@@ -162,8 +173,8 @@ function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => 
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={60}
-            placeholder="A name for it, like ci or laptop"
-            aria-label="A name for the agent"
+            placeholder={props.placeholder}
+            aria-label={props.label}
             autoCapitalize="off"
             autoComplete="off"
           />
@@ -172,41 +183,86 @@ function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => 
           </Button>
         </form>
       )}
-      {made && lines && (
+      {made && (
         <div className="mt-3 flex flex-col gap-3.5" role="status">
-          <CodeSnippet title={`The line for ${made.name}`} code={lines.any} />
-          <p className={quiet}>
-            Copy it now, because the key isn't shown again. With it an agent can do what agents on your tailnet can:
-            read the board, post, ask, and start work in T3. It can't answer as you or change settings.
-          </p>
-          {addresses.length > 1 && (
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[13px] text-muted-foreground">Address in the line</span>
-              <Select items={addresses.map((value) => ({ value, label: value }))} value={address} onValueChange={(next) => setAddress(next as string)}>
-                <SelectTrigger className="w-full" aria-label="Address in the line">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {addresses.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {value}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <SettingFold title="Other ways to connect it" hint="As an MCP server, or a machine with T3.">
-            <div className="flex flex-col gap-3.5">
-              <CodeSnippet title="Claude Code" code={lines.claude} />
-              <CodeSnippet title="Codex" code={lines.codex} />
-              <CodeSnippet title="Cursor and others" code={lines.json} />
-              <CodeSnippet title="A machine's T3 threads" code={lines.join} />
-            </div>
-          </SettingFold>
+          {props.children(made)}
         </div>
       )}
     </SettingRow>
+  );
+}
+
+function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => Promise<void> }) {
+  const [address, setAddress] = useState(() => plainest(addresses));
+  return (
+    <AddByName
+      title="Add an agent"
+      hint="Makes one line with a key in it, to paste into any agent on that network."
+      label="A name for the agent"
+      placeholder="A name for it, like ci or laptop"
+      add={addAgent}
+      onAdded={onAdded}
+    >
+      {({ name, key }) => {
+        const lines = keyLines(address, key);
+        return (
+          <>
+            <CodeSnippet title={`The line for ${name}`} code={lines.any} />
+            <p className={quiet}>
+              Copy it now, because the key isn't shown again. With it an agent can do what agents on your tailnet can:
+              read the board, post, ask, and start work in T3. It can't answer as you or change settings.
+            </p>
+            {addresses.length > 1 && (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] text-muted-foreground">Address in the line</span>
+                <Select items={addresses.map((value) => ({ value, label: value }))} value={address} onValueChange={(next) => setAddress(next as string)}>
+                  <SelectTrigger className="w-full" aria-label="Address in the line">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {addresses.map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {value}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <SettingFold title="Connect it as an MCP server" hint="For Claude Code, Codex, Cursor and others.">
+              <div className="flex flex-col gap-3.5">
+                <CodeSnippet title="Claude Code" code={lines.claude} />
+                <CodeSnippet title="Codex" code={lines.codex} />
+                <CodeSnippet title="Cursor and others" code={lines.json} />
+              </div>
+            </SettingFold>
+          </>
+        );
+      }}
+    </AddByName>
+  );
+}
+
+function AddMachine({ addresses, onAdded }: { addresses: string[]; onAdded: () => Promise<void> }) {
+  return (
+    <AddByName
+      title="Add a machine"
+      hint="Shows its T3 threads here too. For a computer that isn't on your tailnet."
+      label="A name for the machine"
+      placeholder="A name for it, like laptop"
+      add={addMachine}
+      onAdded={onAdded}
+    >
+      {({ name, key }) => (
+        <>
+          <CodeSnippet title={`Run this on ${name}, with Board installed there`} code={joinLine(plainest(addresses), key)} />
+          <p className={quiet}>
+            Copy it now, because the key isn't shown again. It only lets the machine show its threads and take what you
+            send to them. An agent there needs a key of its own to use the board.
+          </p>
+        </>
+      )}
+    </AddByName>
   );
 }
 

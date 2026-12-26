@@ -56,6 +56,8 @@ export interface StoredT3Node {
   relayUrl: string | null;
   syncedAt: string;
   payload: T3NodeSyncPayload;
+  /** The key it joined with, when it is on a network that needs one. */
+  keyId: string | null;
 }
 
 export function defaultDbPath(): string {
@@ -381,6 +383,8 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN taken_at TEXT;
        UPDATE posts SET taken_at = ''
        WHERE to_target IS NOT NULL AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-3 days');`,
+      // The key it joined with, from a network that needs one
+      `ALTER TABLE t3_nodes ADD COLUMN key_id TEXT;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -1532,24 +1536,26 @@ export class BoardDb {
     }));
   }
 
-  upsertT3Node(payload: T3NodeSyncPayload): StoredT3Node {
+  upsertT3Node(payload: T3NodeSyncPayload, keyId: string | null = null): StoredT3Node {
     const syncedAt = new Date().toISOString();
     this.db
       .query(
-        `INSERT INTO t3_nodes (host, t3_url, relay_url, synced_at, payload_json)
-         VALUES (?1, ?2, ?3, ?4, ?5)
+        `INSERT INTO t3_nodes (host, t3_url, relay_url, synced_at, payload_json, key_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(host) DO UPDATE SET
            t3_url = excluded.t3_url,
            relay_url = excluded.relay_url,
            synced_at = excluded.synced_at,
-           payload_json = excluded.payload_json`
+           payload_json = excluded.payload_json,
+           key_id = excluded.key_id`
       )
       .run(
         payload.host,
         payload.t3Url,
         payload.relayUrl,
         syncedAt,
-        JSON.stringify(payload)
+        JSON.stringify(payload),
+        keyId
       );
     return {
       host: payload.host,
@@ -1557,6 +1563,7 @@ export class BoardDb {
       relayUrl: payload.relayUrl,
       syncedAt,
       payload,
+      keyId,
     };
   }
 
@@ -1570,6 +1577,7 @@ export class BoardDb {
       relayUrl: r.relay_url ? String(r.relay_url) : null,
       syncedAt: String(r.synced_at),
       payload: JSON.parse(String(r.payload_json)) as T3NodeSyncPayload,
+      keyId: r.key_id ? String(r.key_id) : null,
     }));
   }
 
@@ -1584,7 +1592,14 @@ export class BoardDb {
       relayUrl: row.relay_url ? String(row.relay_url) : null,
       syncedAt: String(row.synced_at),
       payload: JSON.parse(String(row.payload_json)) as T3NodeSyncPayload,
+      keyId: row.key_id ? String(row.key_id) : null,
     };
+  }
+
+  /** Drops what came in with keys that no longer work. Says whether there was anything. */
+  forgetKeys(live: string[]): boolean {
+    const gone = `key_id IS NOT NULL AND key_id NOT IN (SELECT value FROM json_each(?1))`;
+    return this.db.query(`DELETE FROM t3_nodes WHERE ${gone}`).run(JSON.stringify(live)).changes > 0;
   }
 
   markAlertNotified(alertKey: string): boolean {

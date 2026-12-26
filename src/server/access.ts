@@ -52,8 +52,6 @@ export class Access {
         used_from TEXT
       );
       CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, until INTEGER NOT NULL);
-      -- Which key a machine joined with, so no other key can pass for it
-      CREATE TABLE IF NOT EXISTS machines (host TEXT PRIMARY KEY COLLATE NOCASE, key_id TEXT NOT NULL);
     `);
   }
 
@@ -65,6 +63,13 @@ export class Access {
       .query(`INSERT INTO keys (id, kind, name, hash, created_at) VALUES (?, ?, ?, ?, ?)`)
       .run(id, kind, name.replace(/\s+/g, " ").trim().slice(0, 60) || kind, hash(secret), new Date().toISOString());
     return { id, key: `board_${id}_${secret}` };
+  }
+
+  /** Why a machine can't be called this, or null. Its key is for this name only, so there is one of each. */
+  whyNotMachine(name: string): string | null {
+    if (!/^[a-z0-9][a-z0-9._-]{0,59}$/i.test(name)) return "A machine's name has only letters, digits, dots and dashes in it, like laptop or build-2.";
+    const taken = this.db.query(`SELECT 1 FROM keys WHERE kind = 'machine' AND name = ? COLLATE NOCASE`).get(name);
+    return taken ? `There is already a machine called ${name}. Pick another name, or remove that one first.` : null;
   }
 
   /** Whose key this is, or null. Takes as long for a wrong one as for one nobody has. */
@@ -124,20 +129,9 @@ export class Access {
     return this.add("person", name);
   }
 
-  /** The key that `host` joined with, while it still works. */
-  keyOf(host: string): string | null {
-    const row = this.db.query(`SELECT key_id FROM machines JOIN keys ON keys.id = key_id WHERE host = ?`).get(host);
-    return (row as { key_id: string } | null)?.key_id ?? null;
-  }
-
-  joined(host: string, id: string): void {
-    this.db.query(`INSERT INTO machines (host, key_id) VALUES (?1, ?2) ON CONFLICT (host) DO UPDATE SET key_id = ?2`).run(host, id);
-  }
-
-  /** Machines whose key has been removed, each named once. */
-  takeGone(): string[] {
-    const rows = this.db.query(`DELETE FROM machines WHERE key_id NOT IN (SELECT id FROM keys) RETURNING host`).all();
-    return (rows as { host: string }[]).map((row) => row.host);
+  /** Every key that works. */
+  live(): string[] {
+    return (this.db.query(`SELECT id FROM keys`).all() as { id: string }[]).map((row) => row.id);
   }
 
   close(): void {

@@ -82,7 +82,7 @@ export interface RemoteT3RelayOptions {
   intervalMs?: number;
   t3Home?: string;
   t3Bin?: string;
-  /** What the hub asks for on a network other than the tailnet. */
+  /** A machine's key, which the hub asks for on a network other than the tailnet. */
   key?: string;
 }
 
@@ -175,6 +175,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
   let lastHash = "";
   let lastPushAt = 0;
   let busy = false;
+  let refused = "";
 
   const pushSnapshot = async (force = false) => {
     if (busy) return;
@@ -198,7 +199,13 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
       if (res.ok) {
         lastHash = serialized;
         lastPushAt = now;
+        refused = "";
+        return;
       }
+      const { error } = ((await res.json().catch(() => null)) ?? {}) as { error?: string };
+      const why = error ?? `HTTP ${res.status}`;
+      if (why !== refused) console.error(`The board doesn't take this machine's threads: ${why}`);
+      refused = why;
     } catch {
       // Transient tailnet disconnect; will retry on next tick
     } finally {

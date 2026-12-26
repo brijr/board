@@ -15,6 +15,8 @@ export interface BoardClientConfig {
   apple?: { key: string; team: string };
   /** The key that `url` asks for, when it isn't on this computer or the tailnet. */
   key?: string;
+  /** What this machine joined `url` with. Good for its T3 threads only, so agents here can't use it. */
+  machine?: { name: string; key: string };
   /** There when the board here is open to other private networks. */
   network?: NetworkOptions;
 }
@@ -38,7 +40,7 @@ export function saveConfig(next: BoardClientConfig): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(configPath(), JSON.stringify(next, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
   // The mode above is only for a new file
-  if (next.key) chmodSync(configPath(), 0o600);
+  if (next.key || next.machine) chmodSync(configPath(), 0o600);
 }
 
 /** Apple names the file after the key: AuthKey_ABC123DEFG.p8. Says so and goes on without when it can't be used. */

@@ -549,8 +549,8 @@ export async function runResolve(opts: { postId: string; author?: string; url?: 
 
 export function runSetUrl(url: string): void {
   const clean = url.replace(/\/$/, "");
-  const { key, ...rest } = loadConfig();
-  // A key is for one board
-  saveConfig({ ...rest, url: clean, key: rest.url === clean ? key : undefined });
+  const { key, machine, ...rest } = loadConfig();
+  // Keys are for one board
+  saveConfig({ ...rest, url: clean, ...(rest.url === clean && { key, machine }) });
   console.log(`${ansi.green("✓")} Default hub URL set to ${ansi.bold(clean)}`);
 }

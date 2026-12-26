@@ -1,6 +1,7 @@
 /** What Settings and the command line are told about who has access. Never a key itself. */
 
-export type AccessKind = "person" | "agent";
+/** A machine's only shows its T3 threads on the board, and takes what the board sends to them. */
+export type AccessKind = "person" | "agent" | "machine";
 
 export interface AccessEntry {
   id: string;

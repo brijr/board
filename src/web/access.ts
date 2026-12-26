@@ -35,4 +35,7 @@ export const invite = async () =>
 export const addAgent = async (name: string) =>
   (await (await post("/api/access/agent", { name }, "Couldn't add that agent")).json()) as { id: string; key: string };
 
+export const addMachine = async (name: string) =>
+  (await (await post("/api/access/machine", { name }, "Couldn't add that machine")).json()) as { id: string; key: string };
+
 export const removeAccess = async (id: string) => void (await post("/api/access/remove", { id }, "Couldn't remove that"));

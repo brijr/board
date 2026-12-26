@@ -7,7 +7,7 @@
  */
 import { networkInterfaces } from "node:os";
 import { bareIp, isLoopback, isPrivate, isTailnet } from "../shared/addresses";
-import type { AccessState } from "../shared/access";
+import type { AccessKind, AccessState } from "../shared/access";
 import { type Access, Guesses, type Who } from "./access";
 import type { BoardHub } from "./hub";
 import { rejectCrossSite } from "./origin";
@@ -45,23 +45,41 @@ export interface GuardOptions {
   addresses: () => string[];
 }
 
+type Routes = ReadonlyArray<[method: string, path: RegExp]>;
 /**
  * All that an agent's key opens. A route that isn't here is for people only, so a new one is closed to
  * agents until somebody decides otherwise.
  */
-const FOR_AGENTS: ReadonlyArray<[method: string, path: RegExp]> = [
+const FOR_AGENTS: Routes = [
   ["GET", /^\/install(\.sh)?$/],
   ["GET POST DELETE", /^\/mcp$/],
   ["GET", /^\/api\/(health|state|posts|search|read|inbox|decisions|events|events\/agent|hooks|t3\/threads)$/],
   ["GET", /^\/api\/(posts|images|icons)\/[^/]+$/],
-  ["POST", /^\/api\/(posts|images|hooks|nodes\/sync|t3\/action|t3\/confirm)$/],
+  ["POST", /^\/api\/(posts|images|hooks|t3\/action)$/],
   ["POST", /^\/api\/posts\/[^/]+\/(replies|resolve|take|delivery-ack)$/],
   ["POST", /^\/api\/hooks\/[^/]+\/test$/],
   ["DELETE", /^\/api\/hooks\/[^/]+$/],
 ];
 
-export const agentMay = (method: string, pathname: string): boolean =>
-  FOR_AGENTS.some(([methods, path]) => methods.split(" ").includes(method) && path.test(pathname));
+/** And a machine's. It says what its T3 does, and asks whether the board really wants something done there. */
+const FOR_MACHINES: Routes = [
+  ["GET", /^\/api\/health$/],
+  ["POST", /^\/api\/(nodes\/sync|t3\/confirm)$/],
+];
+
+const opens = (routes: Routes, method: string, pathname: string) =>
+  routes.some(([methods, path]) => methods.split(" ").includes(method) && path.test(pathname));
+
+/** Whether a key may do this. A person's may do everything, as they can at home. */
+export const keyMay = (kind: AccessKind, method: string, pathname: string): boolean =>
+  kind === "person" || opens(kind === "agent" ? FOR_AGENTS : FOR_MACHINES, method, pathname);
+
+const whyNot = (kind: AccessKind, method: string, pathname: string): string =>
+  kind === "machine"
+    ? "A machine's key only shows its T3 threads here. An agent on it needs a key of its own. To get one, ask your human to run: board access add <name>."
+    : opens(FOR_MACHINES, method, pathname)
+      ? "An agent's key can't join a machine. Your human makes a key for that in Settings, under Other networks, or with: board access add-machine <name>."
+      : `An agent's key can't do this (${method} ${pathname}). Only the human can, on the board itself.`;
 
 /**
  * The address a request comes from. When a program on this computer passed it on, that is what the
@@ -165,9 +183,9 @@ export class Guard {
 
     const sent = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
     const cookie = req.headers.get("cookie")?.split(/;\s*/).find((c) => c.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
-    // A person's key is only good as a cookie, and an agent's never is
+    // A person's key is only good as a cookie, and the others never are
     const who = access.check(sent ?? cookie);
-    const allowed = who && (who.kind === "agent") === (sent !== null) ? who : null;
+    const allowed = who && (who.kind === "person") === (sent === null) ? who : null;
     if (!allowed) {
       // A right key is let in however many wrong ones came from the same address
       if (sent !== null) {
@@ -190,10 +208,10 @@ export class Guard {
       }
     } else {
       for (const name of ["origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"]) req.headers.delete(name);
-      if (!isInstructions(url.pathname) && !agentMay(req.method, url.pathname)) {
-        return refuse(403, `An agent's key can't do this (${req.method} ${url.pathname}). Only the human can, on the board itself.`);
-      }
-      const read = await this.asAgent(req, url.pathname, allowed, socketIp);
+      const reading = allowed.kind === "agent" && isInstructions(url.pathname);
+      if (!reading && !keyMay(allowed.kind, req.method, url.pathname)) return refuse(403, whyNot(allowed.kind, req.method, url.pathname));
+      // The address it calls from. When a program on this computer passed it on, the one that says
+      const read = await this.asAgent(req, url.pathname, from && !isHome(from) ? from : socketIp);
       if (read instanceof Response) return read;
       passed = read;
     }
@@ -259,7 +277,7 @@ export class Guard {
 
   /** Reading and changing who has access. */
   private async manage(req: Request, url: URL, you: string | null, human: boolean): Promise<Response> {
-    const { access, addresses } = this.opts;
+    const { access, addresses, hub } = this.opts;
     if (url.pathname === "/api/access" && req.method === "GET") {
       return json({ addresses: addresses(), you, entries: access.list() } satisfies AccessState);
     }
@@ -272,6 +290,11 @@ export class Guard {
       if (!name) return refuse(400, "Body: `name` is required.");
       return json(access.add("agent", name), 201);
     }
+    if (url.pathname === "/api/access/machine") {
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const why = access.whyNotMachine(name) ?? hub.whyNotJoin(name, "");
+      return why ? refuse(400, why) : json(access.add("machine", name), 201);
+    }
     if (url.pathname === "/api/access/remove") {
       if (typeof body.id !== "string" || !access.remove(body.id)) return refuse(404, "That one is already gone.");
       this.sweep();
@@ -280,9 +303,8 @@ export class Guard {
     return refuse(404, `No POST endpoint at ${url.pathname}.`);
   }
 
-  /** What an agent sends, without anything that says the human sent it. Or why it is refused. */
-  private async asAgent(req: Request, pathname: string, who: Who, socketIp: string): Promise<Request | Response> {
-    const { hub, access } = this.opts;
+  /** What an agent or a machine sends, without anything that says the human sent it. Or why it is refused. */
+  private async asAgent(req: Request, pathname: string, from: string): Promise<Request | Response> {
     const reads =
       req.method === "POST" && (pathname === "/mcp" || /^\/api\/(posts|posts\/[^/]+\/\w+|hooks|nodes\/sync)$/.test(pathname));
     if (!reads) return req;
@@ -310,18 +332,9 @@ export class Guard {
     if (pathname === "/mcp") return rest(text);
 
     if (pathname === "/api/nodes/sync") {
-      const host = typeof body.host === "string" ? body.host.trim() : "";
-      const node = hub.db.getT3Node(host);
-      const owner = access.keyOf(host);
-      const relay = typeof node?.relayUrl === "string" && URL.canParse(node.relayUrl) ? new URL(node.relayUrl).hostname : "";
-      const onTailnet = relay.endsWith(".ts.net") || isTailnet(bareIp(relay));
-      if (host.toLowerCase() === hub.hubHost.toLowerCase() || (owner && owner !== who.id) || (!owner && onTailnet)) {
-        return refuse(409, `Another machine is already called "${host}" here. Join with another name: --host <name>.`);
-      }
-      if (host) access.joined(host, who.id);
       // Only at the address it calls from, or it could have the board send things to somebody else
       const port = typeof body.relayUrl === "string" && URL.canParse(body.relayUrl) ? new URL(body.relayUrl).port || "80" : null;
-      body.relayUrl = port && `http://${socketIp.includes(":") ? `[${socketIp}]` : socketIp}:${port}`;
+      body.relayUrl = port && `http://${from.includes(":") ? `[${from}]` : from}:${port}`;
     } else if ("source" in body) {
       // "human" and "cli" both mean you
       body.source = "http";
@@ -376,9 +389,7 @@ export class Guard {
   sweep(): void {
     const { access, hub } = this.opts;
     for (const [id, open] of this.streams) if (!access.isLive(id)) for (const end of [...open]) end();
-    const gone = access.takeGone();
-    for (const host of gone) hub.db.db.query(`DELETE FROM t3_nodes WHERE host = ?`).run(host);
-    if (gone.length > 0) hub.notifyHooksChanged();
+    if (hub.db.forgetKeys(access.live())) hub.notifyHooksChanged();
   }
 
   stop(): void {

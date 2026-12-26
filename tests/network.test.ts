@@ -8,7 +8,7 @@ import { loadConfig, saveConfig } from "../src/cli/config";
 import { startBoardServer } from "../src/server";
 import { NetworkListeners, outwardAddress, privateAddresses, whereToListen } from "../src/server/network";
 import { bareIp, isLoopback, isPrivate, isTailnet } from "../src/shared/addresses";
-import { keyLines, plainest } from "../src/shared/key-lines";
+import { joinLine, keyLines, plainest } from "../src/shared/key-lines";
 import { startRemoteT3Relay } from "../src/t3/relay";
 import { fakeT3 } from "./fake-t3";
 
@@ -134,8 +134,39 @@ test("the lines to give out have the address and the key in them", () => {
   expect(JSON.parse(lines.json).mcpServers.board.headers.Authorization).toBe("Bearer board_k");
   const toml = Bun.spawnSync(["sh", "-c", lines.codex.replace(/ >> .*/, "")]).stdout.toString();
   expect(Bun.TOML.parse(toml)).toEqual({ mcp_servers: { board: { url: "http://192.168.1.5:3333/mcp", http_headers: { Authorization: "Bearer board_k" } } } });
+  expect(joinLine("http://192.168.1.5:3333/", "board_k")).toBe("BOARD_KEY=board_k board join http://192.168.1.5:3333");
   expect(plainest(["http://board.local:3333", "http://192.168.1.5:3333"])).toBe("http://192.168.1.5:3333");
 });
+
+test("joining goes by what the key is for", async () => {
+  const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true } });
+  cleanups.push(board.stop);
+  await board.network!.ready;
+  const url = board.network!.addresses()[0]!;
+  // No T3 in this home, so it stops once it has joined
+  const home = tempDir();
+  const join = async (key: string | undefined, ...more: string[]) => {
+    const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "../bin/board.ts"), "join", url, ...more], {
+      env: { PATH: process.env.PATH, HOME: home, T3CODE_HOME: path.join(home, "t3"), BOARD_HOME: home, ...(key && { BOARD_KEY: key }) },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const said = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
+    return { code: await proc.exited, said, config: await Bun.file(path.join(home, "config.json")).json().catch(() => null) };
+  };
+  expect(await join(undefined)).toMatchObject({ code: 1, said: expect.stringContaining("needs a key"), config: null });
+
+  const agent = board.access.add("agent", "ci").key;
+  const saved = await join(agent);
+  expect(saved).toMatchObject({ code: 0, said: expect.stringContaining("board access add-machine"), config: { url, key: agent } });
+  const { key } = board.access.add("machine", "laptop");
+  expect(await join(key, "--host", "mini")).toMatchObject({ code: 1, said: expect.stringContaining("called laptop") });
+  const joined = await join(key);
+  // Both stay, since an agent here still needs its own
+  expect(joined).toMatchObject({ code: 0, config: { url, key: agent, machine: { name: "laptop", key } } });
+  expect(joined.said).toContain("laptop");
+  expect((await join(undefined)).said).toContain("laptop");
+}, 20_000);
 
 // ---- A machine with T3 on that network. Needs a real one, since what counts is the connection
 
@@ -151,7 +182,7 @@ test.skipIf(!lan)("a joined machine only does what its own board asked for just 
   await board.network!.ready;
   const hubUrl = board.network!.addresses()[0]!;
   expect(await outwardAddress(new URL(hubUrl).hostname)).toBe(lan!);
-  const { key } = board.access.add("agent", "laptop");
+  const { key } = board.access.add("machine", "laptop");
   const free = Bun.serve({ hostname: lan!, port: 0, fetch: () => new Response() });
   const port = free.port!;
   await free.stop(true);

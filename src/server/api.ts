@@ -22,6 +22,7 @@ import { taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
+import type { Who } from "./access";
 import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
@@ -107,7 +108,9 @@ export async function handleApiRequest(
   peer: () => Promise<Peer | null>,
   scope?: ScopeContext,
   /** The board as the caller reached it. */
-  effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl
+  effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl,
+  /** Who it is, from a network that needs a key. */
+  who?: Who
 ): Promise<Response | null> {
   const { pathname } = url;
   const effectiveMcpUrl = `${effectiveBoardUrl}/mcp`;
@@ -118,6 +121,8 @@ export async function handleApiRequest(
       host: scope ? scope.policy.name : hub.hubHost,
       ...(scope ? { scope: scope.policy.name } : {}),
       mcpUrl: effectiveMcpUrl,
+      // So a machine learns the name its key is for
+      ...(who && { key: { kind: who.kind, name: who.name } }),
     });
   }
 
@@ -820,6 +825,10 @@ export async function handleApiRequest(
       const relayErr = scope.policy.validateRelayUrl(body.relayUrl);
       if (relayErr) return json({ error: relayErr }, 403);
     }
+    if (who) {
+      const why = syncHost !== who.name ? `This key is for a machine called ${who.name}, not ${syncHost}.` : hub.whyNotJoin(syncHost, who.id);
+      if (why) return json({ error: why }, 409);
+    }
     // Letting Board further into T3 is only for the primary board
     const signIn = !scope && ["off", "on", "partly", "ended"].includes(String(body.signIn?.state)) ? body.signIn! : null;
     hub.syncT3Node({
@@ -830,7 +839,7 @@ export async function handleApiRequest(
       threads: Array.isArray(body.threads) ? body.threads : [],
       workflowQuestions: Array.isArray(body.workflowQuestions) ? body.workflowQuestions : [],
       ...(signIn && { signIn: { state: signIn.state, ...(typeof signIn.until === "string" && { until: signIn.until }) } }),
-    });
+    }, who?.id);
     return json({ ok: true });
   }
 

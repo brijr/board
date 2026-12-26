@@ -28,20 +28,33 @@ const addressOf = async (url: string) => {
   return (await lookup(host).catch(() => null))?.address ?? host;
 };
 
+const stop = (why: string): never => {
+  console.error(why);
+  process.exit(1);
+};
+
 export async function runJoin(flags: JoinFlags): Promise<void> {
   const hubUrl = flags.hubUrl.replace(/\/$/, "");
   const ts = await getTailscaleInfo();
-  const host = flags.host || ts.hostName || getLocalHostname();
 
-  const config = loadConfig();
-  const key = flags.key ?? (process.env.BOARD_KEY || (config.url === hubUrl ? config.key : undefined));
+  const { key: agentKey, machine: joined, ...config } = loadConfig();
+  const before = config.url === hubUrl ? { key: agentKey, machine: joined } : {};
+  const key = flags.key ?? (process.env.BOARD_KEY?.trim() || (before.machine?.key ?? before.key));
   const res = await fetch(`${hubUrl}/api/health`, { headers: key ? { authorization: `Bearer ${key}` } : {}, redirect: "error", signal: AbortSignal.timeout(8000) }).catch(() => null);
-  if (res?.status === 401) {
-    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
-    console.error(error ?? "This board needs a key: board join <url> --key <key>");
-    process.exit(1);
+  const said = ((await res?.json().catch(() => null)) ?? {}) as { error?: string; key?: { kind: string; name: string } };
+  if (res?.status === 401) stop(said.error ?? "This board needs a key: BOARD_KEY=<key> board join <url>");
+  // Its key says what a machine is called. The board can also be away for a moment, once it is known
+  const machine = said.key?.kind === "machine" ? { name: said.key.name, key: key! } : !res && key === before.machine?.key ? before.machine : undefined;
+  if (key && !res && !machine) stop(`Can't reach ${hubUrl} from here. Is Board open to this network, and does its computer's firewall let it in?`);
+  if (machine && flags.host && flags.host !== machine.name) stop(`This key is for a machine called ${machine.name}. Leave out --host, or ask for a key for ${flags.host}.`);
+  const host = machine?.name || flags.host || ts.hostName || getLocalHostname();
+  saveConfig({ ...config, url: hubUrl, ...before, ...(machine ? { machine } : key && { key }) });
+  if (said.key && !machine) {
+    console.log(`Saved. \`board post\`, \`board watch\` and the others here now use ${hubUrl}.`);
+    console.log("This is an agent's key, which can't show this machine's T3 threads there. For that your human makes another:");
+    console.log("Add a machine in Settings under Other networks, or `board access add-machine <name>` on the board's computer.");
+    return;
   }
-  saveConfig({ ...config, url: hubUrl, key });
 
   console.log("");
   console.log(
@@ -67,7 +80,7 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
 
   const t3Url = await detectLocalT3Url();
   // With a key it isn't on the tailnet, so be where it can call back: the address this computer has towards it
-  const towards = key ? await outwardAddress(await addressOf(hubUrl)) : null;
+  const towards = machine ? await outwardAddress(await addressOf(hubUrl)) : null;
   const relayPublicUrl = towards ? `http://${towards}:${flags.port}` : ts.available && ts.dnsName ? `http://${ts.dnsName}:${flags.port}` : null;
 
   const relay = startRemoteT3Relay({
@@ -76,7 +89,7 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
     t3Url,
     relayPort: flags.port,
     relayPublicUrl,
-    key,
+    key: machine?.key,
     bind: flags.bind ?? towards ?? (ts.available ? ts.ipv4 : null) ?? "127.0.0.1",
   });
 

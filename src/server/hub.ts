@@ -1641,9 +1641,17 @@ export class BoardHub {
     clearTimeout(this.pumpTimer);
   }
 
-  syncT3Node(payload: T3NodeSyncPayload): void {
+  /** Why the machine with this key can't be called that, or null. At home a machine is taken at its word. */
+  whyNotJoin(host: string, keyId: string): string | null {
+    const known = this.db.getT3Node(host);
+    const taken = host.toLowerCase() === this.hubHost.toLowerCase() || (known && known.keyId !== keyId);
+    return taken ? `Another machine is already called ${known?.host ?? this.hubHost} here. Make a key with another name.` : null;
+  }
+
+  /** Takes what a machine says about its T3. `keyId` is the key it came in with, on a network that needs one. */
+  syncT3Node(payload: T3NodeSyncPayload, keyId: string | null = null): void {
     const prev = this.db.getT3Node(payload.host);
-    this.db.upsertT3Node(payload);
+    this.db.upsertT3Node(payload, keyId);
     const live: string[] = [];
     const stopped: string[] = [];
     for (const t of payload.threads) {

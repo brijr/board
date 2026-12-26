@@ -5,7 +5,7 @@ import { Access, CODE_MINUTES } from "../server/access";
 import { defaultDbPath } from "../server/db";
 import { privateAddresses, whereToListen, type NetworkOptions } from "../server/network";
 import type { AccessState } from "../shared/access";
-import { easiest, keyLines, plainest } from "../shared/key-lines";
+import { easiest, joinLine, keyLines, plainest } from "../shared/key-lines";
 import { getTailscaleInfo } from "../shared/tailscale";
 import { loadConfig, saveConfig } from "./config";
 import { isServiceRunning, restartLaunchdService } from "./service";
@@ -112,7 +112,7 @@ export async function runAccess(
       const wide = Math.max(...entries.map((e) => e.name.length));
       for (const e of entries) {
         const used = e.usedAt ? `used ${when(e.usedAt)} from ${e.usedFrom}` : `made ${when(e.createdAt)}, not used yet`;
-        console.log(`  ${ansi.bold(e.name.padEnd(wide))}  ${e.kind === "agent" ? "agent " : "person"}  ${ansi.dim(`${e.id}  ${used}`)}`);
+        console.log(`  ${ansi.bold(e.name.padEnd(wide))}  ${e.kind.padEnd(7)}  ${ansi.dim(`${e.id}  ${used}`)}`);
       }
       break;
     }
@@ -132,7 +132,20 @@ export async function runAccess(
       console.log(`${ansi.bold("Claude Code")}\n${lines.claude}\n`);
       console.log(`${ansi.bold("Codex")}\n${lines.codex}\n`);
       console.log(`${ansi.bold("Cursor and others")}\n${lines.json}\n`);
-      console.log(`${ansi.dim("To have a machine's T3 threads here too, run this on it.")}\n${lines.join}\n`);
+      break;
+    }
+
+    case "add-machine": {
+      if (!what) stop("Usage: board access add-machine <name>");
+      const why = access.whyNotMachine(what);
+      if (why) stop(why);
+      const line = joinLine(plainest(await addresses()), access.add("machine", what).key);
+      if (!tty) {
+        console.log(line);
+        break;
+      }
+      console.log(`\nTo have the T3 threads of ${ansi.bold(what)} here too, install Board on it and run this there. The key is shown only now.\n`);
+      console.log(`${ansi.cyan(line)}\n`);
       break;
     }
 
@@ -159,7 +172,7 @@ export async function runAccess(
       if (found.length === 0) found.push(...entries.filter((e) => e.name.toLowerCase() === what.toLowerCase()));
       if (found.length === 0) stop(`Nobody here is called "${what}". See \`board access\`.`);
       if (found.length > 1) {
-        stop(`There are ${found.length} called "${what}". Remove one by its ID:\n${found.map((e) => `  board access remove ${e.id}   ${e.usedFrom ? `last used from ${e.usedFrom}` : "not used yet"}`).join("\n")}`);
+        stop(`There are ${found.length} called "${what}". Remove one by its ID:\n${found.map((e) => `  board access remove ${e.id}   ${e.kind}, ${e.usedFrom ? `last used from ${e.usedFrom}` : "not used yet"}`).join("\n")}`);
       }
       access.remove(found[0]!.id);
       console.log(`${ansi.green("✓")} ${found[0]!.name} no longer has access.`);
@@ -167,7 +180,7 @@ export async function runAccess(
     }
 
     default:
-      stop("Usage: board access [add <name> | invite | remove <name or id>]");
+      stop("Usage: board access [add <name> | add-machine <name> | invite | remove <name or id>]");
   }
   access.close();
 }
