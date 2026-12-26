@@ -14,6 +14,7 @@ import type {
   Reply,
   SeenCard,
   SeenPost,
+  SendTo,
   T3ActionRequest,
   T3NodeSummary,
   T3NodeSyncPayload,
@@ -24,7 +25,7 @@ import type {
   ThreadPost,
   WorkState,
 } from "../shared/types";
-import { normalizeRepo, type BoardDb, type StoredT3Node } from "./db";
+import { normalizeRepo, UnknownImageError, type BoardDb, type StoredT3Node } from "./db";
 import {
   failedAfter,
   FAILS_WITHIN_MS,
@@ -1711,9 +1712,9 @@ export class BoardHub {
   /**
    * The same action from the same tap only happens once. A phone that locks while an answer is on
    * its way never hears back, and sends it again. With `seen`, it only happens while T3 still waits
-   * on what the human answered, and they haven't answered it since.
+   * on what the human answered, and they haven't answered it since. `images` go along with the message.
    */
-  runT3ActionOnce(key: string, req: T3ActionRequest, seen?: SeenCard): ReturnType<BoardHub["runT3Action"]> {
+  runT3ActionOnce(key: string, req: T3ActionRequest, seen?: SeenCard, images?: string[]): ReturnType<BoardHub["runT3Action"]> {
     const before = this.sendingToT3.get(key);
     if (before) return before.result;
     if (this.db.hasT3Send(key)) return Promise.resolve({ ok: true });
@@ -1721,6 +1722,14 @@ export class BoardHub {
     if (error) return Promise.resolve({ ok: false, status: 409, error });
     const choice = (req.value as { choice?: unknown } | undefined)?.choice;
     const send: T3Send = { key, card: seen?.card ?? null, message: req.message ?? String(choice ?? "") };
+    if (images) {
+      try {
+        req = this.withPictures(req, images);
+      } catch (err) {
+        if (!(err instanceof UnknownImageError)) throw err;
+        return Promise.resolve({ ok: false, status: 400, error: `Pictures: ${err.message}` });
+      }
+    }
     const mode = req.action === "send" && this.steers(req.host || this.hubHost) ? { mode: "steer" as const } : {};
     const result = this.runT3Action({ ...req, ...mode })
       .then((res) => {
@@ -1734,6 +1743,28 @@ export class BoardHub {
       });
     this.sendingToT3.set(key, { ...send, result });
     return result;
+  }
+
+  /** T3 only takes words from Bodo, so pictures go along as links that the agent can open on its machine. */
+  private withPictures(req: T3ActionRequest, ids: string[]): T3ActionRequest {
+    const images = this.db.findImages(ids);
+    const scope = [...this.scopes.values()].find((s) => s.policy.allowsHost(req.host || this.hubHost));
+    const files = this.db.recordSentImages(images.map((i) => i.id), scope?.policy.name);
+    const links = files.map((file) => `${scope?.boardUrl ?? this.boardUrl}/api/images/${file}`);
+    const what = links.length === 1 ? "A picture, to download and look at:" : "Pictures, to download and look at:";
+    return { ...req, message: [req.message?.trim(), [what, ...links].join("\n")].filter(Boolean).join("\n\n") };
+  }
+
+  /** The threads a message can go to right now, the last active first. */
+  threadsToSendTo(): SendTo[] {
+    const since = Date.now() - this.nodeOnlineTtlSeconds * 1000;
+    return this.db
+      .listT3Nodes()
+      .filter((n) => Date.parse(n.syncedAt) >= since && (n.relayUrl || n.host === this.hubHost))
+      .flatMap((n) => n.payload.threads.map((t) => ({ ...t, host: n.host })))
+      .filter((t) => !t.isSubagent)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((t) => ({ host: t.host, id: t.id, project: t.projectTitle, title: t.title, agent: t.provider, updatedAt: t.updatedAt }));
   }
 
   /** Why an answer for T3 comes too late, or null while it is still waiting for one. */

@@ -234,6 +234,17 @@ export interface T3Thread {
   post?: ThreadPost;
 }
 
+/** A thread that a message can go to, for the Share menu of the iPhone app. */
+export interface SendTo {
+  host: string;
+  id: string;
+  project: string;
+  title: string;
+  /** Which agent runs it. */
+  agent: string;
+  updatedAt: string;
+}
+
 export interface ThreadPost {
   presenceKey: string;
   postId: string;

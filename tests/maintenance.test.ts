@@ -130,7 +130,7 @@ test("runDailyMaintenance creates one daily backup per UTC day, prunes old daily
   }
 });
 
-test("pruneOldImages keeps open, recent, shared, and fresh orphan images while deleting old resolved and stale orphans", () => {
+test("pruneOldImages keeps open, recent, shared, sent, and fresh orphan images while deleting old resolved and stale orphans", () => {
   const db = new BoardDb(":memory:");
   try {
     const now = new Date("2026-12-03T12:00:00Z");
@@ -149,6 +149,11 @@ test("pruneOldImages keeps open, recent, shared, and fresh orphan images while d
     const freshOrphanImg = save(104, 100, hoursAgo(2));
     const staleOrphanImg = save(105, 100, hoursAgo(48));
     const sharedImg = save(106, 100, daysAgo(45));
+    const sentImg = save(107, 100, daysAgo(40));
+    const oldSentImg = save(108, 100, daysAgo(40));
+    db.recordSentImages([sentImg.id, oldSentImg.id]);
+    db.db.query(`UPDATE sent_images SET sent_at = ?1 WHERE image_id = ?2`).run(daysAgo(20), sentImg.id);
+    db.db.query(`UPDATE sent_images SET sent_at = ?1 WHERE image_id = ?2`).run(daysAgo(35), oldSentImg.id);
 
     // Open post (unresolved), even if created > 30 days ago
     const openPost = db.createPost(
@@ -194,8 +199,10 @@ test("pruneOldImages keeps open, recent, shared, and fresh orphan images while d
       .run(daysAgo(40), daysAgo(35), oldPost.id);
 
     const pruned = db.pruneOldImages(30, 24, now);
-    expect(pruned).toBe(2);
+    expect(pruned).toBe(3);
 
+    expect(db.getImage(sentImg.id)).not.toBeNull();
+    expect(db.getImage(oldSentImg.id)).toBeNull();
     expect(db.getImage(openImg.id)).not.toBeNull();
     expect(db.getImage(recentResolvedImg.id)).not.toBeNull();
     expect(db.getImage(freshOrphanImg.id)).not.toBeNull();

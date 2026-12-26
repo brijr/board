@@ -142,7 +142,7 @@ export async function handleApiRequest(
     return json({ ...image, url: `${effectiveBoardUrl}/api/images/${image.id}` }, 201);
   }
 
-  const imageMatch = pathname.match(/^\/api\/images\/(img_[a-f0-9]{20})$/);
+  const imageMatch = pathname.match(/^\/api\/images\/(img_[a-f0-9]{20})(?:\.(?:png|jpg|gif|webp))?$/);
   if (imageMatch && req.method === "GET") {
     const imageId = imageMatch[1]!;
     if (scope && !hub.db.isImageInScope(imageId, scope.policy)) {
@@ -832,16 +832,25 @@ export async function handleApiRequest(
     return json({ ok: true });
   }
 
+  if (pathname === "/api/t3/threads" && req.method === "GET") {
+    if (scope) return json({ error: "Only the primary board lists every thread." }, 403);
+    return json({ threads: hub.threadsToSendTo() });
+  }
+
   if (pathname === "/api/t3/action" && req.method === "POST") {
-    const sent = await readJson<T3ActionRequest & { key?: unknown; seen?: Partial<SeenCard> }>(req);
+    const sent = await readJson<T3ActionRequest & { key?: unknown; seen?: Partial<SeenCard>; images?: unknown }>(req);
     if (!sent || !sent.action) {
       return badRequest("`action` is required (start | send | signal | show).");
     }
     if ("mode" in sent || "ticket" in sent) return badRequest("`mode` is not something you can ask for. A busy thread gets this as its next turn.");
-    const { key, seen, ...body } = sent;
+    const { key, seen, images, ...body } = sent;
     const once = !scope && writtenInBrowser(req) && typeof key === "string" && SEND_KEY.test(key);
+    const pictures = Array.isArray(images) && images.length > 0 && images.every((id) => typeof id === "string") ? images : undefined;
+    if (images !== undefined && !(once && pictures && body.action === "send")) {
+      return badRequest("`images` go along only with a message that the human sends from the primary board, as IDs from POST /api/images.");
+    }
     const result = await (once
-      ? hub.runT3ActionOnce(key, body, isSeenCard(seen) ? seen : undefined)
+      ? hub.runT3ActionOnce(key, body, isSeenCard(seen) ? seen : undefined, pictures)
       : hub.runT3Action(body, scope));
     return json(result, result.ok ? 200 : (result.status ?? 502));
   }

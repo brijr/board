@@ -34,7 +34,8 @@ export function imageId(bytes: Uint8Array): string {
   return `img_${new Bun.CryptoHasher("sha256").update(bytes).digest("hex").slice(0, 20)}`;
 }
 
-function fileName({ id, mime }: StoredImage): string {
+/** Its file, whose ending says what it is. */
+export function fileName({ id, mime }: StoredImage): string {
   const ext = EXT[mime];
   if (!IMAGE_ID.test(id) || !ext) throw new Error(`Not a stored picture: ${id} (${mime})`);
   return `${id}.${ext}`;

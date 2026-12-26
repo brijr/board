@@ -21,7 +21,7 @@ import type {
 } from "../shared/types";
 import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
-import { ImageFiles, imageId, type StoredImage } from "./image-files";
+import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
 import type { ScopePolicy } from "./scope";
 import { validateWebhookUrl } from "./webhook";
@@ -220,6 +220,11 @@ export class BoardDb {
         image_id TEXT NOT NULL REFERENCES images(id) ON DELETE CASCADE,
         scope TEXT NOT NULL,
         PRIMARY KEY (image_id, scope)
+      );
+      -- Pictures the human sent to a T3 thread, which are on no post
+      CREATE TABLE IF NOT EXISTS sent_images (
+        image_id TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+        sent_at TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS replies (
         id TEXT PRIMARY KEY,
@@ -2041,6 +2046,19 @@ export class BoardDb {
     });
   }
 
+  /**
+   * Notes that pictures go to a T3 thread, so they stay as long as those on a post, and can be opened
+   * from `scope` when the thread is in there. Returns their file names.
+   */
+  recordSentImages(ids: string[], scope?: string): string[] {
+    return ids.map((id) => {
+      const { mime } = this.db.query(`SELECT mime FROM images WHERE id = ?1`).get(id) as { mime: string };
+      this.db.query(`INSERT OR REPLACE INTO sent_images (image_id, sent_at) VALUES (?1, ?2)`).run(id, new Date().toISOString());
+      if (scope) this.db.query(`INSERT OR IGNORE INTO image_scopes (image_id, scope) VALUES (?1, ?2)`).run(id, scope);
+      return fileName({ id, mime });
+    });
+  }
+
   /** Safe online snapshot (WAL-compatible) via VACUUM INTO + atomic rename. Pictures are copied separately. */
   backupTo(destPath: string): void {
     const dir = path.dirname(destPath);
@@ -2063,8 +2081,8 @@ export class BoardDb {
   }
 
   /**
-   * Deletes stored images that are no longer referenced by any unresolved or recent post,
-   * while sparing freshly uploaded images within the orphan grace window.
+   * Deletes stored images that are no longer referenced by any unresolved or recent post, and
+   * weren't sent to a thread lately, while sparing freshly uploaded images within the orphan grace window.
    */
   pruneOldImages(olderThanDays = 30, orphanGraceHours = 24, now = new Date()): number {
     const cutoff = new Date(now.getTime() - olderThanDays * 24 * 3_600_000).toISOString();
@@ -2089,9 +2107,10 @@ export class BoardDb {
         `DELETE FROM images
          WHERE created_at < ?1
            AND id NOT IN (SELECT value FROM json_each(?2))
+           AND id NOT IN (SELECT image_id FROM sent_images WHERE sent_at >= ?3)
          RETURNING id, mime`
       )
-      .all(orphanCutoff, JSON.stringify([...keepIds])) as StoredImage[];
+      .all(orphanCutoff, JSON.stringify([...keepIds]), cutoff) as StoredImage[];
     for (const image of pruned) this.imageFiles?.remove(image);
     return pruned.length;
   }
