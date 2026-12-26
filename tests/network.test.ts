@@ -16,7 +16,7 @@ const cleanups: Array<() => void> = [];
 const env = { ...process.env };
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
-  for (const name of ["BODO_HOME", "BOARD_KEY"]) {
+  for (const name of ["BOARD_HOME", "BOARD_KEY"]) {
     if (env[name] === undefined) delete process.env[name];
     else process.env[name] = env[name];
   }
@@ -106,7 +106,7 @@ test("https with a certificate, under the names that are on it", async () => {
 // ---- The command line
 
 test("a key goes to its own board and nowhere else", async () => {
-  process.env.BODO_HOME = tempDir();
+  process.env.BOARD_HOME = tempDir();
   delete process.env.BOARD_KEY;
   const got: Array<string | null> = [];
   const serve = (fetch: (req: Request) => Response) => {
@@ -117,7 +117,7 @@ test("a key goes to its own board and nowhere else", async () => {
   const other = serve((req) => (got.push(req.headers.get("authorization")), new Response()));
   const mine = serve((req) => (req.url.endsWith("/away") ? Response.redirect(`${other}/x`, 307) : (got.push(req.headers.get("authorization")), new Response())));
   saveConfig({ ...loadConfig(), url: mine, key: "board_mine" });
-  expect(statSync(path.join(process.env.BODO_HOME, "config.json")).mode & 0o777).toBe(0o600);
+  expect(statSync(path.join(process.env.BOARD_HOME, "config.json")).mode & 0o777).toBe(0o600);
   await boardFetch(`${mine}/api/state`);
   await boardFetch(`${other}/api/state`);
   expect(got).toEqual(["Bearer board_mine", null]);
@@ -143,7 +143,7 @@ const [lan] = await privateAddresses();
 
 test.skipIf(!lan)("a joined machine only does what its own board asked for just now", async () => {
   const dir = tempDir();
-  process.env.BODO_HOME = dir;
+  process.env.BOARD_HOME = dir;
   const t3 = fakeT3();
   cleanups.push(t3.stop);
   const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { address: lan, port: 0, unnamed: true } });

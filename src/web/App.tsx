@@ -183,11 +183,7 @@ export function App() {
   const fetchState = useCallback(async () => {
     try {
       const res = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
-      if (res.status === 401 && !inApp()) {
-        // Or it would be saved again on the way out
-        stateCacheRef.current = null;
-        askToSignIn();
-      }
+      if (res.status === 401 && !inApp()) askToSignIn();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       takeState((await res.json()) as BoardState);
       return true;

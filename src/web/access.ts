@@ -3,15 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { AccessState } from "../shared/access";
 import { post } from "./api";
 import { inApp } from "./native";
-import { forgetCachedState } from "./stateCache";
 
-/** This device has no key, or no longer. Forgets what it saved of the board, and asks for a code. */
-export function askToSignIn(): void {
-  forgetCachedState();
-  // Kept by the service worker, which is only there with https
-  if ("caches" in window) void caches.delete("bodo-pictures-v1");
-  location.replace(`/signin${location.hash}`);
-}
+/** This device has no key, or no longer. The page that asks for a code also forgets what was saved of the board. */
+export const askToSignIn = () => location.replace(`/signin${location.hash}`);
 
 /** The live stream ended, and doesn't say why. When this device was removed, it is over here. */
 export async function checkSignedIn(): Promise<void> {

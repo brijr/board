@@ -9,6 +9,7 @@ import { agentMay, callerAddress, Guard, type Server } from "../src/server/guard
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post } from "../src/shared/types";
+import { STATE_CACHE_KEY } from "../src/web/stateCache";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -27,7 +28,7 @@ async function open(file = false) {
   await Bun.write(path.join(webDir, "index.html"), `<!doctype html><title>Board</title>${SECRET}`);
   const running = startBoardServer({
     port: 0,
-    dbPath: file ? path.join(dir, "bodo.sqlite") : ":memory:",
+    dbPath: file ? path.join(dir, "board.sqlite") : ":memory:",
     hubHost: "studio",
     maintenance: false,
     webDir,
@@ -233,6 +234,10 @@ test("a browser without a key gets the page that asks for a code, at any address
     expect(text).not.toContain(SECRET);
     expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     expect(res.headers.get("cache-control")).toBe("no-store");
+    // A device that was removed ends up here, and forgets what it saved
+    const pictures = /name: "(\S+pictures\S+)"/.exec(readFileSync(path.join(import.meta.dir, "../src/web/sw.js"), "utf8"))![1];
+    expect(text).toContain(`localStorage.removeItem("${STATE_CACHE_KEY}")`);
+    expect(text).toContain(`caches.delete("${pictures}")`);
   }
 });
 
@@ -268,6 +273,7 @@ test("an agent's key can't speak as the human", async () => {
       [`/api/posts/${post.id}/replies`, { author, message: "Yes" }],
       [`/api/posts/${post.id}/resolve`, { author }],
       ["/api/posts", { agent: author, message: "hi" }],
+      ["/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "board_reply", arguments: { post_id: post.id, author, message: "Yes" } } }],
       ["/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "bodo_reply", arguments: { post_id: post.id, author, message: "Yes" } } }],
     ] as const) {
       expect([author, url, (await call(lan, "POST", url, browser, body)).status]).toEqual([author, url, 403]);
@@ -546,7 +552,7 @@ test("an agent with a key is told where the board is for it, with the key in eve
   // At home it is as it was
   const plain = await (await call(home, "GET", "/llms.txt")).text();
   expect(plain).toContain(`curl -s "${home}/api/read`);
-  expect(plain).not.toMatch(/Authorization|board_/);
+  expect(plain).not.toMatch(/Authorization|board_\w{8}_\w{32}/);
 });
 
 test("the first line alone gets an agent to post, ask and hear back", async () => {

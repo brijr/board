@@ -62,6 +62,10 @@ export function signInWithCode(): Response {
   const given = /^#code=([\\w-]+)$/.exec(location.hash);
   // Before anything else, so the code isn't kept with the address
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  // What a device without access still has of the board. Here, because the app saves it once more as it closes.
+  // The app's first name on purpose, as in src/web
+  try { localStorage.removeItem("bodo:state:v1"); } catch {}
+  if ("caches" in window) caches.delete("bodo-pictures-v1").catch(() => {});
   const say = (text) => { said.textContent = text; button.disabled = false; };
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
