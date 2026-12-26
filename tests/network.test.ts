@@ -61,8 +61,9 @@ test("only localhost and Tailscale are open without a key, whatever is asked for
     expect(note).toContain("Now they need a key");
   }
   for (const ip of ["203.0.113.4", "8.8.8.8", "2001:db8::1", "board.example.com"]) {
-    expect(listen({ bind: ip })).toMatchObject({ hostname: "127.0.0.1", network: undefined, refused: expect.any(String) });
-    expect(listen({ network: { address: ip } })).toMatchObject({ hostname: "127.0.0.1", network: undefined, refused: expect.any(String) });
+    for (const got of [listen({ bind: ip }), listen({ network: { address: ip } })]) {
+      expect([ip, got.hostname, got.network, Boolean(got.refused)]).toEqual([ip, "127.0.0.1", undefined, true]);
+    }
   }
   expect(listen({ network: {} })).toEqual({ hostname: "127.0.0.1", network: {} });
   expect(listen({ network: { address: "127.0.0.1" } }).refused).toBeTruthy();
