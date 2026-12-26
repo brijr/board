@@ -19,3 +19,14 @@ export interface AccessState {
   you: string | null;
   entries: AccessEntry[];
 }
+
+/** How to let one more device in, once. */
+export interface Invite {
+  /** To type in. */
+  code: string;
+  /** The same for a link, too long to type and to guess. */
+  link: string;
+  until: string;
+}
+
+export const inviteLink = (address: string, { link }: Invite) => `${address}/signin#code=${link}`;

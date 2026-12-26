@@ -1,6 +1,8 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { once } from "node:events";
 import dns from "node:dns/promises";
+import { connect } from "node:net";
 import os, { networkInterfaces } from "node:os";
 import path from "node:path";
 import "./loopback";
@@ -683,6 +685,43 @@ test("guessing a code gets slower and slower, and a code can't be tried forever"
   setSystemTime(Date.now() + 11 * 60_000);
   expect(access.redeem(code, "late")).toBeNull();
   for (const bad of [undefined, 5, {}, "", "x".repeat(5000)]) expect([400, 401, 413, 429]).toContain((await call(lan, "POST", "/api/access/signin", {}, { code: bad })).status);
+});
+
+test("many guesses that are finished at the same moment are no way around that", async () => {
+  const { lan } = await open();
+  const { hostname, port } = new URL(lan);
+  const body = JSON.stringify({ code: "AAAA-0000" });
+  const guesses = await Promise.all(
+    Array.from({ length: 40 }, async () => {
+      const socket = connect(Number(port), hostname);
+      cleanups.push(() => socket.destroy());
+      const answer = new Promise<string>((done) => socket.once("data", (data) => done(String(data).slice(9, 12))));
+      await once(socket, "connect");
+      socket.write(`POST /api/access/signin HTTP/1.1\r\nhost: ${hostname}\r\ncontent-length: ${body.length}\r\n\r\n${body.slice(0, -1)}`);
+      return { finish: () => socket.write(body.slice(-1)), answer };
+    })
+  );
+  await Bun.sleep(50);
+  for (const { finish } of guesses) finish();
+  const said = await Promise.all(guesses.map(({ answer }) => answer));
+  expect(said.filter((status) => status === "401").length).toBeLessThanOrEqual(6);
+  expect(said.filter((status) => status === "429").length).toBeGreaterThanOrEqual(34);
+});
+
+test("somebody at the same address can't keep out who has a link", async () => {
+  const { lan, call, access } = await open();
+  const send = async (code: string) => (await call(lan, "POST", "/api/access/signin", {}, { code })).status;
+  for (let i = 0; i < 8; i++) await send("AAAA-0000");
+  const { code, link } = access.invite();
+  expect(link.length).toBeGreaterThanOrEqual(24);
+  // Nor does a wrong link count for anything
+  expect([await send(code), await send("x".repeat(24)), await send(link)]).toEqual([429, 401, 200]);
+  // They are for the same one device
+  expect([access.redeem(code, "again"), access.redeem(link, "again")]).toEqual([null, null]);
+  const other = access.invite();
+  expect(access.redeem(other.code, "typed")).not.toBeNull();
+  expect(access.redeem(other.link, "link")).toBeNull();
+  expect(access.redeem(access.invite().link.slice(0, 8), "part")).toBeNull();
 });
 
 test("somebody guessing keys doesn't lock out one that is right", async () => {

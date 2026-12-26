@@ -3,7 +3,7 @@ import { ACCESS_FILE } from "../server";
 import { Access, CODE_MINUTES } from "../server/access";
 import { defaultDbPath } from "../server/db";
 import { privateAddresses, readCertificate, whereToListen, type NetworkOptions } from "../server/network";
-import type { AccessState } from "../shared/access";
+import { type AccessState, inviteLink } from "../shared/access";
 import { easiest, joinLine, keyLines, plainest } from "../shared/key-lines";
 import { getTailscaleInfo } from "../shared/tailscale";
 import { loadConfig, saveConfig } from "./config";
@@ -152,15 +152,15 @@ export async function runAccess(
 
     case "invite": {
       const open = await addresses();
-      const { code } = access.invite();
+      const made = access.invite();
       const url = easiest(open);
       if (!tty) {
-        console.log(`${url}/signin#code=${code}`);
+        console.log(inviteLink(url, made));
         break;
       }
       console.log(`\nOpen this on the device. It works once, for ${CODE_MINUTES} minutes.\n`);
-      console.log(`  ${ansi.cyan(`${url}/signin#code=${code}`)}\n`);
-      console.log(`Or open ${ansi.bold(url)} there and type ${ansi.bold(code)}`);
+      console.log(`  ${ansi.cyan(inviteLink(url, made))}\n`);
+      console.log(`Or open ${ansi.bold(url)} there and type ${ansi.bold(made.code)}`);
       if (plainest(open) !== url) console.log(ansi.dim(`If that name doesn't open, use ${plainest(open)}`));
       console.log("");
       break;

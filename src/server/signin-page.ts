@@ -67,21 +67,25 @@ export function signInWithCode(): Response {
   try { localStorage.removeItem("bodo:state:v1"); } catch {}
   if ("caches" in window) caches.delete("bodo-pictures-v1").catch(() => {});
   const say = (text) => { said.textContent = text; button.disabled = false; };
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  const signIn = async (code) => {
     if (button.disabled) return;
     said.textContent = "";
     button.disabled = true;
     try {
-      const res = await fetch("/api/access/signin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: field.value }) });
+      const res = await fetch("/api/access/signin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
       if (res.ok) return location.replace(location.pathname === "/signin" ? "/" : location.pathname + location.search);
       say((await res.json()).error);
       field.select();
     } catch {
       say("Board didn’t answer. Try again.");
     }
+  };
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    // Again with the link's, as long as nothing else is typed
+    signIn(field.value || given[1]);
   });
-  if (given) { field.value = given[1]; form.requestSubmit(); } else field.focus();
+  if (given) { field.required = false; signIn(given[1]); } else field.focus();
 </script>
 </body>
 </html>`;

@@ -9,7 +9,7 @@ import { networkInterfaces } from "node:os";
 import { bareIp, isLoopback, isPrivate, isTailnet } from "../shared/addresses";
 import type { AccessKind, AccessState } from "../shared/access";
 import { whyNotName } from "../shared/reserved-names";
-import { type Access, Guesses, type Who } from "./access";
+import { type Access, Guesses, isFromLink, type Who } from "./access";
 import type { BoardHub } from "./hub";
 import { rejectCrossSite, rejectOtherName } from "./origin";
 import { OwnNames } from "./own-names";
@@ -298,14 +298,20 @@ export class Guard {
   private async signIn(req: Request, from: string, socketIp: string, cookieName: string, secure: boolean): Promise<Response> {
     const { access } = this.opts;
     if (req.method !== "POST") return refuse(405, "Send the code with POST.");
-    const wait = Math.max(this.codes.wait(from), this.connections.wait(socketIp));
-    if (wait > 0) return refuse(429, `Too many tries. Wait ${wait} seconds.`, { "retry-after": String(wait) });
     if (Number(req.headers.get("content-length") ?? Infinity) > MAX_CODE_BODY) return refuse(413, "That is no code.");
     const { code } = ((await req.json().catch(() => null)) ?? {}) as { code?: unknown };
-    const made = typeof code === "string" ? access.redeem(code, deviceName(req.headers.get("user-agent"))) : null;
+    if (typeof code !== "string") return refuse(400, "Body: `code` is required.");
+    // Somebody else at the same address can't keep out who has a link, and only what is short can be guessed
+    const guessable = !isFromLink(code);
+    // From here on nothing else happens in between, so as many as there are at once, they are counted one by one
+    const wait = guessable ? Math.max(this.codes.wait(from), this.connections.wait(socketIp)) : 0;
+    if (wait > 0) return refuse(429, `Too many tries. Wait ${wait} seconds, or use a link.`, { "retry-after": String(wait) });
+    const made = access.redeem(code, deviceName(req.headers.get("user-agent")));
     if (!made) {
-      this.codes.missed(from);
-      this.connections.missed(socketIp);
+      if (guessable) {
+        this.codes.missed(from);
+        this.connections.missed(socketIp);
+      }
       return refuse(401, "That code doesn’t work. It was used already, ran out, or has a typo.");
     }
     this.codes.forget(from);

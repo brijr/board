@@ -9,6 +9,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { startBoardServer } from "../src/server/index";
 import { whereToListen } from "../src/server/network";
+import { inviteLink } from "../src/shared/access";
 import { getTailscaleInfo } from "../src/shared/tailscale";
 import type { CreatePostInput, T3SignInStatus, T3Thread, T3WorkflowQuestion } from "../src/shared/types";
 import { buildWeb } from "./build-web";
@@ -334,7 +335,7 @@ function startScenario(s: Scenario, port: number): string {
   const sql = hub.db.db;
   // The sign-in is by port, and here each one is a board of its own
   void network?.ready.then(() => {
-    for (const url of network.addresses()) console.log(`${s.name}: ${url}/signin#code=${access.invite().code}`);
+    for (const url of network.addresses()) console.log(`${s.name}: ${inviteLink(url, access.invite())}`);
   });
   const url = `http://${listening.hostname}:${port}`;
 

@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import type { AccessEntry, AccessKind } from "../shared/access";
+import type { AccessEntry, AccessKind, Invite } from "../shared/access";
 import { v6 } from "../shared/addresses";
 
 const MINUTE = 60_000;
@@ -35,6 +35,10 @@ export const whyNotSignal = (who?: Who): string | null =>
 /** As typed, with or without the dash, in capitals or not. */
 const readCode = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/o/g, "0").replace(/[il]/g, "1");
 
+const CODE_LENGTH = 8;
+/** Too long to be a code that somebody types. Trying those needs no slowing down. */
+export const isFromLink = (typed: string) => readCode(typed).length > CODE_LENGTH;
+
 export class Access {
   private db: Database;
   /** When each key's last use was written down, which is enough once a minute. */
@@ -58,7 +62,7 @@ export class Access {
         used_from TEXT
       );
       -- key_id is the device that made it, when that needed a key itself
-      CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, until INTEGER NOT NULL, key_id TEXT);
+      CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, link BLOB NOT NULL, until INTEGER NOT NULL, key_id TEXT);
     `);
   }
 
@@ -129,22 +133,26 @@ export class Access {
     return `${data_version}.${this.removed}`;
   }
 
-  /** A code that lets one phone or browser in, once. `by` is the key of the device that makes it, if it has one. */
-  invite(by: string | null = null): { code: string; until: string } {
+  /**
+   * A code that lets one phone or browser in, once. A link has a longer one for the same, which nobody can
+   * guess. `by` is the key of the device that makes it, if it has one.
+   */
+  invite(by: string | null = null): Invite {
     const now = Date.now();
     this.db.query(`DELETE FROM codes WHERE until < ?`).run(now);
     this.db.query(`DELETE FROM codes WHERE rowid NOT IN (SELECT rowid FROM codes ORDER BY until DESC LIMIT ?)`).run(MAX_CODES - 1);
-    const code = random(8);
+    const code = random(CODE_LENGTH);
+    const link = random(24);
     const until = now + CODE_MINUTES * MINUTE;
-    this.db.query(`INSERT INTO codes (hash, until, key_id) VALUES (?, ?, ?)`).run(hash(code), until, by);
-    return { code: `${code.slice(0, 4)}-${code.slice(4)}`.toUpperCase(), until: new Date(until).toISOString() };
+    this.db.query(`INSERT INTO codes (hash, link, until, key_id) VALUES (?, ?, ?, ?)`).run(hash(code), hash(link), until, by);
+    return { code: `${code.slice(0, 4)}-${code.slice(4)}`.toUpperCase(), link, until: new Date(until).toISOString() };
   }
 
-  /** Trades a code for a key of one's own. */
+  /** Trades a code, or what a link has, for a key of one's own. */
   redeem(typed: string, name: string): { id: string; key: string } | null {
     const guess = hash(readCode(typed));
-    const open = this.db.query(`SELECT hash FROM codes WHERE until >= ?`).all(Date.now()) as { hash: Uint8Array }[];
-    const match = open.filter((row) => timingSafeEqual(row.hash, guess))[0];
+    const open = this.db.query(`SELECT hash, link FROM codes WHERE until >= ?`).all(Date.now()) as { hash: Uint8Array; link: Uint8Array }[];
+    const match = open.filter((row) => timingSafeEqual(isFromLink(typed) ? row.link : row.hash, guess))[0];
     // Whoever deletes it has it, so two at once can't both get in
     if (!match || this.db.query(`DELETE FROM codes WHERE hash = ?`).run(match.hash).changes === 0) return null;
     return this.add("person", name);

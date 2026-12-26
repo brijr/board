@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { toast } from "@ui-sdk/react/toast";
-import type { AccessEntry, AccessState } from "../../shared/access";
+import { type AccessEntry, type AccessState, type Invite, inviteLink } from "../../shared/access";
 import { easiest, joinLine, keyLines, plainest } from "../../shared/key-lines";
 import { addAgent, addMachine, askToSignIn, invite, removeAccess } from "../access";
 import { errorText } from "../api";
@@ -268,7 +268,7 @@ function AddMachine({ addresses, onAdded }: { addresses: string[]; onAdded: () =
 
 /** A code for one phone or browser. Goes away once it has been used. */
 function AddDevice({ addresses, entries, onRefresh }: { addresses: string[]; entries: AccessEntry[]; onRefresh: () => Promise<void> }) {
-  const [made, setMade] = useState<{ code: string; until: string } | null>(null);
+  const [made, setMade] = useState<Invite | null>(null);
   const before = useRef(new Set<string>());
 
   useEffect(() => {
@@ -320,7 +320,7 @@ function AddDevice({ addresses, entries, onRefresh }: { addresses: string[]; ent
             Works once, until {new Date(made.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
             {plain !== url && ` If that name doesn't open there, use ${plain}.`}
           </p>
-          <CopyButton value={`${url}/signin#code=${made.code}`} variant="outline" size="sm" className="mt-2.5">
+          <CopyButton value={inviteLink(url, made)} variant="outline" size="sm" className="mt-2.5">
             Copy a link instead
           </CopyButton>
         </div>

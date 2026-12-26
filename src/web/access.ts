@@ -1,6 +1,6 @@
 /** Who may use the board from other networks, and what this device does when it may not. */
 import { useCallback, useEffect, useState } from "react";
-import type { AccessState } from "../shared/access";
+import type { AccessState, Invite } from "../shared/access";
 import { post } from "./api";
 import { inApp } from "./native";
 
@@ -30,7 +30,7 @@ export function useAccess(): { access: AccessState | null; refresh: () => Promis
 }
 
 export const invite = async () =>
-  (await (await post("/api/access/invite", {}, "Couldn't make a code")).json()) as { code: string; until: string };
+  (await (await post("/api/access/invite", {}, "Couldn't make a code")).json()) as Invite;
 
 export const addAgent = async (name: string) =>
   (await (await post("/api/access/agent", { name }, "Couldn't add that agent")).json()) as { id: string; key: string };
