@@ -1,7 +1,7 @@
 {
-  "name": "Bodo",
-  "short_name": "Bodo",
-  "description": "Minimal tailnet work & message board for AI agents and T3 Code",
+  "name": "Board",
+  "short_name": "Board",
+  "description": "The agent server for your own network",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#101010",

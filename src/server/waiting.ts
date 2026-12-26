@@ -25,19 +25,19 @@ const DECISION_HEADING =
   /\bneeds? your (?:decision|call|ok|okay|approval|input|sign-?off|answer)\b|^your (?:call|decision)\b|\bdecisions? (?:needed|for you)\b/i;
 const NOTHING = /^(?:[-•]\s+)?(?:none|nothing|no decisions?)\b/i;
 
-// Messages that explicitly say the open question/decision is already on Bodo (so t3stop
+// Messages that explicitly say the open question/decision is already on the board (so t3stop
 // should not synthesize a duplicate choiceless T3-waiting card for it).
-const BODO_REF = [
+const BOARD_REF = [
   /\bpost_[a-f0-9]{8,}\b/i,
-  /\b(?:posted|asked|put|sent|dropped|open|waiting|pending)\b[^.!?\n]{0,80}\b(?:on|in|to) bodo\b/i,
-  /\b(?:on|in) bodo\b[^.!?\n]{0,40}\b(?:waiting|needs[- ]you|to click|to tap)\b/i,
-  /\bbodo (?:answer|reply|decision|question|card|post)\b/i,
+  /\b(?:posted|asked|put|sent|dropped|open|waiting|pending)\b[^.!?\n]{0,80}\b(?:on|in|to) board\b/i,
+  /\b(?:on|in) board\b[^.!?\n]{0,40}\b(?:waiting|needs[- ]you|to click|to tap)\b/i,
+  /\bboard (?:answer|reply|decision|question|card|post)\b/i,
 ];
 
-/** Whether `text` explicitly points at a Bodo post/decision rather than forgetting to use Bodo. */
-export function refersToBodo(text: string): boolean {
+/** Whether `text` explicitly points at a question on the board, so its agent didn't forget to ask there. */
+export function refersToBoard(text: string): boolean {
   const plain = text.replace(/[`*_~]/g, "").trim();
-  return BODO_REF.some((re) => re.test(plain));
+  return BOARD_REF.some((re) => re.test(plain));
 }
 
 const bare = (text: string) => text.replace(/[`*_~]/g, "").trim();
@@ -166,7 +166,7 @@ export function closingSentences(text: string, max = 140): string {
 }
 
 // Phrases where a needs-you / blocked post sends the human back to the T3 thread or terminal
-// instead of putting the draft, details, or options right on the Bodo card.
+// instead of putting the draft, details, or options right on the card.
 const THREAD_POINTER = [
   /\b(?:(?:drafted|posted|written|left|shared|pasted|printed|shown|put|logged)\s+)?in (?:(?:the|this|that|our|my) (?:t3 )?|t3 )thread\b/i,
   /\b(?:see|check|view|read|look in|back in) (?:the |this |that |our |my )?(?:t3 )?thread\b/i,

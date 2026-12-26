@@ -16,7 +16,7 @@ export type AnswerTarget =
   | { kind: "t3-question"; host: string; runId: string; waitName: string; seen: SeenCard | undefined }
   | { kind: "t3-request"; host: string; threadId: string; seen: SeenCard | undefined };
 
-/** `onItsWay` has the keys of what you wrote on it that Bodo doesn't show yet. */
+/** `onItsWay` has the keys of what you wrote on it that Board doesn't show yet. */
 export function postTarget(
   { id, replies, resolvedAt }: Pick<Post, "id" | "replies" | "resolvedAt">,
   resolve: boolean,

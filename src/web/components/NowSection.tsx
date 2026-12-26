@@ -53,7 +53,7 @@ const threadKey = (t: T3Thread) => `${t.host}:${t.id}`;
 const isLive = (t: T3Thread) => isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
 const isFailed = (t: T3Thread) => isFailedT3Status(t.runStatus) && !isLive(t);
 const isFailedRow = (r: Row) => r.kind === "thread" && isFailed(r.thread);
-/** A thread named for the work ("Fix webhook retry backoff…"), not for the agent ("bodo orchestrator"). */
+/** A thread named for the work ("Fix webhook retry backoff…"), not for the agent ("board orchestrator"). */
 const namedForTask = (title: string) =>
   title.trim().split(/\s+/).length >= 5 && !/orchestrator|agent|monitor|worker|reviewer/i.test(title);
 /** Cron/system instructions shouldn't leak verbatim as a human task title. */
@@ -63,7 +63,7 @@ const looksLikePrompt = (text: string) =>
 const sideBranch = (b: string | null) => (b && b !== "main" && b !== "master" ? b : null);
 
 /**
- * What the agent told the human on Bodo, else what it last said in its thread, or the
+ * What the agent told the human on Board, else what it last said in its thread, or the
  * thread's name when that isn't written for a person.
  */
 function latestUpdate(t: T3Thread): string | null {
@@ -353,7 +353,7 @@ export function NowSection({
                 name={t.post.agent}
                 provider={t.provider}
                 time={timeAgo(t.post.updatedAt)}
-                note="on Bodo"
+                note="on Board"
               >
                 <Markdown text={t.post.message} className={postText} />
               </ThreadPost>

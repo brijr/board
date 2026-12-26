@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { closingAsk, closingSentences, pointsToThread, refersToBodo, splitQuestion, waitingPhrase } from "../src/server/waiting";
+import { closingAsk, closingSentences, pointsToThread, refersToBoard, splitQuestion, waitingPhrase } from "../src/server/waiting";
 import { snippet } from "../src/t3/reader";
 import { extractMessagesFromShow, latestAssistantMessage } from "../src/web/utils";
 
@@ -45,7 +45,7 @@ test("describing waiting or negating it is not waiting", () => {
   expect(waitingPhrase("Added a hint that flags agents that are waiting on you, and kept snippets.")).toBeNull();
   expect(waitingPhrase("Catches disguised done posts with awaiting language.")).toBeNull();
   expect(waitingPhrase("Nothing needs your input right now.")).toBeNull();
-  expect(waitingPhrase("Nothing needs your input on Bodo right now.")).toBeNull();
+  expect(waitingPhrase("Nothing needs your input on Board right now.")).toBeNull();
   expect(waitingPhrase("This does not need your approval.")).toBeNull();
   expect(waitingPhrase("Not awaiting your review anymore.")).toBeNull();
   expect(waitingPhrase("Still waiting on your OK for the deploy.")).not.toBeNull();
@@ -56,7 +56,7 @@ test("catches questions followed by option lists or file references without flag
   for (const t of [
     "Which option do you want?\n1. Ship now\n2. Hold until Monday",
     "How should we proceed?\n- Merge PR #42\n- Keep as draft",
-    "Does this wording look right?\nFiles: /Users/brijr/Projects/app/copy.ts",
+    "Does this wording look right?\nFiles: /Users/you/Projects/app/copy.ts",
     "Please sign in to Milo through Aside so I can continue.",
     "Pick one:\n- Option A\n- Option B",
   ]) {
@@ -205,22 +205,22 @@ test("a stopped thread's closing words are read the same way in one long paragra
   expect(closingAsk(one, null)).toEqual({ summary: one, details: null });
 });
 
-test("refersToBodo identifies messages that point at a Bodo post", () => {
+test("refersToBoard identifies messages that point at the board", () => {
   for (const t of [
-    "Nothing else is affected. Draft PR #106 is still waiting on your answer on Bodo.",
-    "Posted to Bodo (`post_d5b73c138ea1`, `needs-you`) — let me know if you want me to merge.",
-    "Posted `needs-you` on Bodo (`post_d073f37fb19e`) — tap your call there!",
-    "N9 is still waiting on Bridger's Bodo answer.",
-    "I've asked on Bodo which you want, with Fly.io as the recommendation.",
+    "Nothing else is affected. Draft PR #106 is still waiting on your answer on Board.",
+    "Posted to Board (`post_d5b73c138ea1`, `needs-you`) — let me know if you want me to merge.",
+    "Posted `needs-you` on Board (`post_d073f37fb19e`) — tap your call there!",
+    "N9 is still waiting on Bridger's Board answer.",
+    "I've asked on Board which you want, with Fly.io as the recommendation.",
   ]) {
-    expect(refersToBodo(t)).toBe(true);
+    expect(refersToBoard(t)).toBe(true);
   }
   for (const t of [
     "PR #446 is ready. Want me to merge it?",
-    "Fixed the bug in Bodo's sidebar. Should I push it?",
-    "Updated Bodo settings and tests pass.",
+    "Fixed the bug in Board's sidebar. Should I push it?",
+    "Updated Board settings and tests pass.",
   ]) {
-    expect(refersToBodo(t)).toBe(false);
+    expect(refersToBoard(t)).toBe(false);
   }
 });
 
@@ -273,7 +273,7 @@ test("pointsToThread flags posts that send the human back to T3 or terminal", ()
 
   for (const t of [
     "Open T3 to approve the command.",
-    "Pass thread_id when calling bodo_post.",
+    "Pass thread_id when calling board_post.",
     "Want me to start this in a new thread?",
     "Fixed the sidebar bug in T3.",
     "Started a worker in T3 for the release.",

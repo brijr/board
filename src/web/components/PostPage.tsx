@@ -118,7 +118,7 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
       >
         <div
           className="flex shrink-0 items-center gap-1 border-b border-border/70 px-2 select-none"
-          style={{ paddingTop: "var(--bodo-header-inset)" }}
+          style={{ paddingTop: "var(--board-header-inset)" }}
         >
           <DrawerClose
             aria-label="Back"

@@ -58,7 +58,7 @@ export function spoken(markdown: string): string {
 
 /** What T3 is asking to be allowed to do. Its own words can be a whole command, with anything in it. */
 function approval(kind: string): string {
-  if (/input|question|elicit/i.test(kind)) return `${NO_WORDS} Open Bodo to answer it.`;
+  if (/input|question|elicit/i.test(kind)) return `${NO_WORDS} Open Board to answer it.`;
   const wants = /command|exec|shell|bash|terminal/i.test(kind)
     ? "Asks to run a command."
     : /read/i.test(kind)
@@ -66,7 +66,7 @@ function approval(kind: string): string {
       : /file|edit|write|patch/i.test(kind)
         ? "Asks to change files."
         : "Asks for your approval.";
-  return `${wants} Open Bodo to review it.`;
+  return `${wants} Open Board to review it.`;
 }
 
 /** Says where a question is, not what it asks. */
@@ -79,7 +79,7 @@ function where(item: NeedsYouItem): AlertText {
         : "Needs you";
   const topic = item.title !== item.repo && item.title !== item.actor ? item.title : null;
   const body = [item.repo, topic ?? item.actor].filter(Boolean).join(" · ");
-  return { title: `Bodo · ${what}`, body: body.slice(0, 200) };
+  return { title: `Board · ${what}`, body: body.slice(0, 200) };
 }
 
 /** Who asks and what, with the answers when they fit. Without `showQuestion` it only says where. */
@@ -88,7 +88,7 @@ export function alertText(item: NeedsYouItem, showQuestion = true): AlertText {
   const who = item.kind === "post" ? item.actor : item.title;
   const names = [item.repo, who].flatMap((n) => (n && spoken(n)) || []);
   const name = names[0] === names[1] ? names[0]! : names.join(": ");
-  const title = cut(name, TITLE_MAX) || "Bodo";
+  const title = cut(name, TITLE_MAX) || "Board";
 
   if (item.kind === "t3-request" && item.requestKind !== "waiting") {
     return { title, body: approval(item.requestKind) };

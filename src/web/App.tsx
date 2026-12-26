@@ -71,9 +71,9 @@ import {
 import { createStateCachePersister, readCachedState, readHeardAt, saveHeardAt } from "./stateCache";
 import { swapIfJustOpened, updateChecker } from "./updates";
 
-declare const __BODO_BUILD__: string;
-const BUILD = typeof __BODO_BUILD__ === "string" ? __BODO_BUILD__ : "dev";
-/** How long Bodo has to answer before the board says it can't be reached. */
+declare const __BOARD_BUILD__: string;
+const BUILD = typeof __BOARD_BUILD__ === "string" ? __BOARD_BUILD__ : "dev";
+/** How long the hub has to answer before the page says it can't be reached. */
 const ANSWER_WAIT_MS = 10_000;
 
 const NO_ITEMS: NeedsYouItem[] = [];
@@ -104,7 +104,7 @@ export function App() {
   }
   const [state, setState] = useState<BoardState | null>(initialCachedState);
   const [connected, setConnected] = useState(false);
-  /** Whether this board came from Bodo since the app opened, not from what was saved. */
+  /** Whether what shows came from the hub since the app opened, not from what was saved. */
   const [heard, setHeard] = useState(false);
   const heardAt = useRef(useMemo(readHeardAt, []));
   const [loadFailed, setLoadFailed] = useState(false);
@@ -218,7 +218,7 @@ export function App() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [checkForUpdate]);
-  // Bodo restarts to change its version
+  // Board restarts to change its version
   useEffect(() => {
     if (connected) checkForUpdate();
   }, [connected, checkForUpdate]);
@@ -242,7 +242,7 @@ export function App() {
       live = on;
       setConnected(on);
       clearTimeout(retry);
-      // Bodo may take the call and never answer, or turn it down, and neither is tried again by itself
+      // Board may take the call and never answer, or turn it down, and neither is tried again by itself
       if (!on) retry = setTimeout(connect, ANSWER_WAIT_MS);
     };
 
@@ -450,7 +450,7 @@ export function App() {
       return;
     }
     if (needsInstall()) {
-      setAlertsHint("On iPhone, add Bodo to your Home Screen first, then turn this on there.");
+      setAlertsHint("On iPhone, add Board to your Home Screen first, then turn this on there.");
       return;
     }
     if (typeof Notification === "undefined") {
@@ -477,7 +477,7 @@ export function App() {
       await enablePush();
       setPushOn(true);
     } catch {
-      setAlertsHint("On while Bodo is open. This browser couldn't set up alerts for when it's closed.");
+      setAlertsHint("On while Board is open. This browser couldn't set up alerts for when it's closed.");
     }
   }
 
@@ -519,7 +519,7 @@ export function App() {
   const needsYouCount = openNeedsYou.length;
   const needsYouIds = openNeedsYou.map((i) => i.id).join("\n");
   useEffect(() => {
-    document.title = needsYouCount > 0 ? `(${needsYouCount}) Bodo` : "Bodo";
+    document.title = needsYouCount > 0 ? `(${needsYouCount}) Board` : "Board";
     // A saved board can be older than the last alert, which brought a number of its own
     if (!heard) return;
     const nav = navigator as Navigator & {
@@ -1046,15 +1046,15 @@ export function App() {
       <div id={BEHIND_PAGE} className="overflow-x-clip">
       <header
         className={cn(
-          "bodo-header sticky top-0 z-30 select-none border-b transition-[border-color] duration-(--duration-state)",
+          "board-header sticky top-0 z-30 select-none border-b transition-[border-color] duration-(--duration-state)",
           scrolled ? "border-border/70" : "border-transparent"
         )}
-        style={{ paddingTop: "var(--bodo-header-inset)" }}
+        style={{ paddingTop: "var(--board-header-inset)" }}
       >
         <div
           aria-hidden="true"
           className={cn(
-            "bodo-header-backdrop pointer-events-none absolute inset-x-0 bottom-0 bg-background/90 backdrop-blur-xl backdrop-saturate-180 transition-opacity duration-(--duration-state)",
+            "board-header-backdrop pointer-events-none absolute inset-x-0 bottom-0 bg-background/90 backdrop-blur-xl backdrop-saturate-180 transition-opacity duration-(--duration-state)",
             scrolled ? "opacity-100" : "opacity-0"
           )}
           // Behind the clock iOS paints a page from the Home Screen itself, but not one in an app
@@ -1063,8 +1063,8 @@ export function App() {
         <div
           className="relative z-10 mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
           style={{
-            paddingRight: "calc(var(--bodo-page-x) + env(safe-area-inset-right, 0px))",
-            paddingLeft: "calc(var(--bodo-page-x) + env(safe-area-inset-left, 0px))",
+            paddingRight: "calc(var(--board-page-x) + env(safe-area-inset-right, 0px))",
+            paddingLeft: "calc(var(--board-page-x) + env(safe-area-inset-left, 0px))",
           }}
         >
           <div className="flex min-w-0 items-center gap-1.5">
@@ -1077,7 +1077,7 @@ export function App() {
                 }
               }}
               className={cn(
-                "bodo-brand inline-flex items-center gap-1.5 rounded-md transition-[scale] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "board-brand inline-flex items-center gap-1.5 rounded-md transition-[scale] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                 scrolled ? "cursor-pointer active:scale-[0.97]" : "cursor-default"
               )}
             >
@@ -1087,14 +1087,14 @@ export function App() {
                 className="-ml-0.5"
               />
               <span className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
-                <span className="bodo-wordmark-en">Bodo</span>
-                <span aria-hidden="true" className="bodo-wordmark-ja select-none">
+                <span className="board-wordmark-en">Board</span>
+                <span aria-hidden="true" className="board-wordmark-ja select-none">
                   ボード
                 </span>
               </span>
             </button>
             {!connected && state && (
-              <span className="bodo-late ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
+              <span className="board-late ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
                 <span className="truncate">Reconnecting…</span>
                 <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
                   Retry
@@ -1173,7 +1173,7 @@ export function App() {
       <div
         aria-hidden={ptr.pullPx === 0 && !ptr.refreshing}
         className="pointer-events-none fixed inset-x-0 z-20 flex justify-center select-none"
-        style={{ top: "calc(3.25rem + var(--bodo-header-inset))" }}
+        style={{ top: "calc(3.25rem + var(--board-header-inset))" }}
       >
         <div
           className={cn(
@@ -1203,9 +1203,9 @@ export function App() {
         className="mx-auto max-w-[680px]"
         style={{
           paddingTop: "1rem",
-          paddingRight: "calc(var(--bodo-page-x) + env(safe-area-inset-right, 0px))",
-          paddingBottom: "calc(3rem + var(--bodo-tab-bar) + env(safe-area-inset-bottom, 0px))",
-          paddingLeft: "calc(var(--bodo-page-x) + env(safe-area-inset-left, 0px))",
+          paddingRight: "calc(var(--board-page-x) + env(safe-area-inset-right, 0px))",
+          paddingBottom: "calc(3rem + var(--board-tab-bar) + env(safe-area-inset-bottom, 0px))",
+          paddingLeft: "calc(var(--board-page-x) + env(safe-area-inset-left, 0px))",
         }}
       >
       {/* The other pages show their name */}
@@ -1217,7 +1217,7 @@ export function App() {
             className="flex items-center justify-between gap-3 rounded-lg bg-muted/70 px-3 py-2 text-xs text-muted-foreground ring-1 ring-border"
             role="alert"
           >
-            <span>Could not reach Bodo hub.</span>
+            <span>Could not reach Board.</span>
             <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
               Retry
             </Button>
@@ -1259,10 +1259,10 @@ export function App() {
           ) : isBrandNewEmpty ? (
             <Empty variant="outline">
               <EmptyHeader>
-                <EmptyTitle>Bodo is ready</EmptyTitle>
+                <EmptyTitle>Board is ready</EmptyTitle>
                 <EmptyDescription>
-                  Point any agent on your tailnet at the MCP endpoint and updates, active T3 threads,
-                  and decisions needing your input will appear here live.
+                  Point any agent on your tailnet at it, and updates, active T3 threads and decisions needing your input
+                  appear here live.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -1289,7 +1289,7 @@ export function App() {
                         strokeWidth="2"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        className="bodo-check-path"
+                        className="board-check-path"
                       />
                     </svg>
                   </span>
@@ -1298,7 +1298,7 @@ export function App() {
               )}
 
               <p data-motion="status" className="text-[13px] leading-5 text-muted-foreground tabular-nums">
-                {!connected && age && <span className="bodo-late">{`As of ${age}: `}</span>}
+                {!connected && age && <span className="board-late">{`As of ${age}: `}</span>}
                 {filtered.waiting > 0 && `${formatCount(filtered.waiting)} waiting on you, `}
                 {filtered.working > 0 ? (
                   <button
@@ -1434,7 +1434,7 @@ export function App() {
             haptic("light");
             showNew();
           }}
-          className="bodo-new-pill fixed top-[calc(3.75rem+var(--bodo-header-inset))] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground pr-4 pl-3 text-[14px] font-medium text-background tabular-nums shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="board-new-pill fixed top-[calc(3.75rem+var(--board-header-inset))] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground pr-4 pl-3 text-[14px] font-medium text-background tabular-nums shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
         >
           <ArrowUp aria-hidden="true" className="size-4" />
           {formatCount(newAbove.length)} new

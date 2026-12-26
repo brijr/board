@@ -147,7 +147,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
       if (url.pathname === "/signin" && req.method === "POST") {
         const { ticket, ...step } = ((await req.json().catch(() => null)) ?? {}) as SignInStep & { ticket?: unknown };
         if (!(await fromHub(step, ticket))) {
-          return Response.json({ ok: false, error: "Only its own Bodo can ask for this." }, { status: 403 });
+          return Response.json({ ok: false, error: "Only its own hub can ask for this." }, { status: 403 });
         }
         const res = await signIn.run(step);
         await pushSnapshot(true);

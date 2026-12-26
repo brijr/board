@@ -53,7 +53,7 @@ export function ArrivalBanners({ banners, onOpen, onAnswer, onDismiss }: Arrival
       side="top"
       align="center"
       aria-label="New on the board"
-      className="pointer-events-none mt-[calc(3.75rem+var(--bodo-header-inset))] w-[min(26rem,calc(100%-1.5rem))] overflow-visible border-0 bg-transparent p-0"
+      className="pointer-events-none mt-[calc(3.75rem+var(--board-header-inset))] w-[min(26rem,calc(100%-1.5rem))] overflow-visible border-0 bg-transparent p-0"
     >
       {() => (
         <li role="status" className="relative block">

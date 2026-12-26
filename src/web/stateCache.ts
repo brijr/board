@@ -72,7 +72,7 @@ export function readCachedState(storage: StorageLike | null = browserStorage()):
   }
 }
 
-/** When this device last had word from Bodo, so a saved board can say how old it is. */
+/** When this device last had word from the hub, so a saved board can say how old it is. */
 export function readHeardAt(storage: StorageLike | null = browserStorage()): number | null {
   try {
     return Number(storage?.getItem(HEARD_AT_KEY)) || null;

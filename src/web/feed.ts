@@ -53,7 +53,7 @@ export function withOlder(stream: Post[], ...older: Post[][]): Post[] {
   return byId.size === stream.length ? stream : [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** A post as Bodo gave it back when you wrote on it, until the feed has caught up. */
+/** A post as Board gave it back when you wrote on it, until the feed has caught up. */
 export const withReply = (p: Post, back: Post | undefined): Post =>
   back && back.replies.length > p.replies.length ? { ...p, ...back } : p;
 

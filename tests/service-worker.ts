@@ -6,7 +6,7 @@ type Listener = (event: never) => void;
 export async function startWorker(globals: Record<string, unknown>) {
   const listeners = new Map<string, Listener>();
   const self = {
-    location: new URL("https://bodo.test/sw.js"),
+    location: new URL("https://board.test/sw.js"),
     addEventListener: (type: string, fn: Listener) => listeners.set(type, fn),
     skipWaiting: async () => {},
     ...(globals.self as object),

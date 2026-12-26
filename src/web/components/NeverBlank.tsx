@@ -23,7 +23,7 @@ export class NeverBlank extends React.Component<{ children: React.ReactNode }, {
     return (
       <div role="alert" className="mx-auto max-w-[680px] px-5 pt-[calc(4.5rem+env(safe-area-inset-top,0px))]">
         <p className="text-[20px] leading-7 font-semibold">Something went wrong</p>
-        <p className="mt-1 mb-4 text-[15px] text-muted-foreground">Bodo couldn’t show the board.</p>
+        <p className="mt-1 mb-4 text-[15px] text-muted-foreground">The page couldn’t be shown.</p>
         <Button onClick={() => location.reload()}>Try again</Button>
       </div>
     );

@@ -107,10 +107,10 @@ export function isUndelivered(p: Post, now = Date.now()): boolean {
   return ((minutes >= 15 && !p.delivering) || p.deliveryFailed === true) && minutes < 24 * 60;
 }
 
-/** What Bodo is doing about an answer that didn't get there, or null when that is up to you. */
+/** What Board is doing about an answer that didn't get there, or null when that is up to you. */
 export function deliveryNote(p: Post, now = Date.now()): string | null {
   if (p.delivering) return "Sent again. Waiting for it to start on it.";
-  if (p.gaveUp) return "Bodo has stopped trying. Send it again if it still matters.";
+  if (p.gaveUp) return "Board has stopped trying. Send it again if it still matters.";
   if (!p.retryAt) return null;
   const minutes = Math.round((Date.parse(p.retryAt) - now) / 60_000);
   // It is held back while its agent is on something else

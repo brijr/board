@@ -1,6 +1,6 @@
 /**
  * Generates crisp, lightweight light & dark iOS PWA launch splash PNGs
- * (`apple-touch-startup-image`) with the centered Bodo mark, using only
+ * (`apple-touch-startup-image`) with the centered Board mark, using only
  * Bun's built-in zlib (`Bun.deflateSync`) — zero external dependencies.
  */
 import { mkdir, writeFile } from "node:fs/promises";
@@ -91,7 +91,7 @@ function renderSplashPng(w: number, h: number, theme: "light" | "dark"): Uint8Ar
     raw.set(solidRow, y * stride);
   }
 
-  // Draw the Bodo glyph (same 32x32 viewBox as Logo.tsx) centered at ~20% of screen width
+  // Draw the Board glyph (same 32x32 viewBox as Logo.tsx) centered at ~20% of screen width
   const glyphSize = Math.round(Math.min(w, h) * 0.19);
   const scale = glyphSize / 32;
   const ox = (w - glyphSize) / 2;

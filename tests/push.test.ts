@@ -209,12 +209,12 @@ test("each device chooses whether alerts show the question, and gets the number 
     await subscribe("shared", { showQuestion: false });
     const first = await ask("First?");
     expect(first.sent.get("/phone")).toMatchObject({ title: "shop: claude", body: "First?", count: 1 });
-    expect(first.sent.get("/shared")).toMatchObject({ title: "Bodo · Needs you", body: "shop · First?", count: 1 });
+    expect(first.sent.get("/shared")).toMatchObject({ title: "Board · Needs you", body: "shop · First?", count: 1 });
 
     // A page from before the switch existed subscribes again without a word about it
     await subscribe("shared");
     const second = await ask("Second?");
-    expect(second.sent.get("/shared")).toMatchObject({ title: "Bodo · Needs you", count: 2 });
+    expect(second.sent.get("/shared")).toMatchObject({ title: "Board · Needs you", count: 2 });
 
     // One answered elsewhere sends nothing by itself, and the next alert has it taken off
     const before = got.length;

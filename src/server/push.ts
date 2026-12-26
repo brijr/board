@@ -1,5 +1,5 @@
 /**
- * Web Push, so a question reaches a phone while Bodo is closed. Implements
+ * Web Push, so a question reaches a phone while Board is closed. Implements
  * RFC 8291 (encryption) and RFC 8292 (VAPID) on WebCrypto; only the phone can
  * read a message, not the push service that carries it. The iPhone app gets the
  * same, scrambled the same way, from Apple.
@@ -150,7 +150,7 @@ export class PushSender {
     opts: PushOptions = {}
   ) {
     this.allow = opts.allow ?? ((u) => u.protocol === "https:" && u.port === "" && isPushService(u));
-    this.contact = opts.contact ?? process.env.BODO_PUSH_CONTACT ?? DEFAULT_CONTACT;
+    this.contact = opts.contact ?? process.env.BOARD_PUSH_CONTACT ?? DEFAULT_CONTACT;
     this.apple = opts.apple ? new ApplePush(opts.apple) : null;
     this.appleServers = opts.appleServers ?? [PRODUCTION, SANDBOX];
     this.tidyMs = opts.tidyMs ?? TIDY_MS;
@@ -194,7 +194,7 @@ export class PushSender {
       topic?: unknown;
     };
     const app = typeof endpoint === "string" && APP_ENDPOINT.test(endpoint);
-    if (app && !this.apple) return "This Bodo has no key from Apple yet. Its README says how to give it one.";
+    if (app && !this.apple) return "This board has no key from Apple yet. Its README says how to give it one.";
     if (app && (typeof topic !== "string" || !BUNDLE_ID.test(topic))) return "`topic` must be the app's bundle ID.";
     if (!app && (typeof endpoint !== "string" || endpoint.length > 2048 || !this.allowed(endpoint))) {
       return "`endpoint` must be a browser push service.";
@@ -222,7 +222,7 @@ export class PushSender {
   async test(endpoint: string): Promise<string | null> {
     const sub = this.db.listPushSubscriptions().find((s) => s.endpoint === endpoint);
     if (!sub) return "This device isn't subscribed. Turn alerts off and on again.";
-    return this.send(sub, { title: "Bodo", body: "Alerts work on this device." }, "test");
+    return this.send(sub, { title: "Board", body: "Alerts work on this device." }, "test");
   }
 
   /** `waiting` is every question that waits, this one included. */
@@ -360,12 +360,12 @@ export class PushSender {
 
 const isApp = (sub: PushSubscriptionKeys): boolean => Boolean(sub.topic);
 
-/** What Apple carries: that Bodo has a question, and the rest scrambled. What doesn't fit is left to the board. */
+/** What Apple carries: that Board has a question, and the rest scrambled. What doesn't fit is left to the board. */
 async function sealForApp(sub: PushSubscriptionKeys, message: AppMessage, quiet: boolean): Promise<object> {
   const aps = quiet
     ? { "content-available": 1 }
     : {
-        alert: { title: "Bodo", body: "Has a question for you." },
+        alert: { title: "Board", body: "Has a question for you." },
         sound: "default",
         "mutable-content": 1,
         // Gives the app a moment to send what still waits

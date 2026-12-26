@@ -54,7 +54,7 @@ export type Outcome = "early" | "going" | "had" | "refused" | "dropped";
 export function outcomeOf({ status, ranMs, read, own }: T3Run, steered = false): Outcome {
   const ran = ranMs ?? 0;
   if (read || status === "completed") return "had";
-  // T3 only says `read` of what is in a turn that began before it, also when Bodo never heard that it went in
+  // T3 only says `read` of what is in a turn that began before it, also when Board never heard that it went in
   if ((steered && !own) || read === false) {
     if (status === "failed") return "refused";
     // Somebody stopped the agent, so sending it again is theirs to say

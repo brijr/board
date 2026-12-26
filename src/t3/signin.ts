@@ -48,7 +48,7 @@ const fail = (error: string): StepResult => ({ ok: false, error });
 const secret = () => randomBytes(32).toString("base64url");
 
 /**
- * Bodo's sign-in to the T3 on this machine, which only the human can give, on T3's own page. It is
+ * Board's sign-in to the T3 on this machine, which only the human can give, on T3's own page. It is
  * what putting a message into a running turn takes. It stays in a file only its owner can read, and
  * goes nowhere but to this T3: not to the hub, not into the database and not into anything said here.
  */
@@ -81,7 +81,7 @@ export class T3SignIn {
       case "remove":
         return this.remove();
       default:
-        return Promise.resolve(fail("Bodo doesn't know that step."));
+        return Promise.resolve(fail("Board doesn't know that step."));
     }
   }
 
@@ -93,7 +93,7 @@ export class T3SignIn {
       .then((res) => res.json() as Promise<{ issuer?: unknown }>)
       .catch(() => null);
     if (about?.issuer !== issuer) return fail(`T3 has no approval page at ${issuer}. Check that it is running and up to date.`);
-    const client = await this.post(issuer, "register", { client_name: "Bodo", redirect_uris: [back] });
+    const client = await this.post(issuer, "register", { client_name: "Board", redirect_uris: [back] });
     if (typeof client?.client_id !== "string") return fail("T3 didn't take the request. Try again.");
 
     const now = Date.now();
@@ -148,7 +148,7 @@ export class T3SignIn {
     if (saved?.token && this.status().state !== "ended") {
       await this.revoke(saved.token);
       const after = await this.call("orchestrator_capabilities", {});
-      if (after.ok || after.code !== "signed-out") return fail("T3 isn't answering there, so Bodo is still allowed. Try again when it runs.");
+      if (after.ok || after.code !== "signed-out") return fail("T3 isn't answering there, so Board is still allowed. Try again when it runs.");
     }
     rmSync(this.file, { force: true });
     return { ok: true };
@@ -177,7 +177,7 @@ export class T3SignIn {
       const hello = await say({
         id: 1,
         method: "initialize",
-        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Bodo", version: "1" } },
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Board", version: "1" } },
       });
       if (hello.status === 401) {
         this.mark(token, { token: "", ended: true });

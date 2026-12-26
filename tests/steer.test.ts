@@ -12,14 +12,14 @@ import { T3SignIn } from "../src/t3/signin";
 import { fakeT3 } from "./fake-t3";
 
 const cleanups: (() => void)[] = [];
-const homeBefore = process.env.BODO_HOME;
+const homeBefore = process.env.BOARD_HOME;
 afterEach(() => {
   for (const clean of cleanups.splice(0).reverse()) clean();
-  if (homeBefore === undefined) delete process.env.BODO_HOME;
-  else process.env.BODO_HOME = homeBefore;
+  if (homeBefore === undefined) delete process.env.BOARD_HOME;
+  else process.env.BOARD_HOME = homeBefore;
 });
 const tempDir = () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
@@ -33,11 +33,11 @@ const OPENED = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate" };
 /** A board on one machine, and T3 on another that has joined it. */
 async function joined() {
   const home = tempDir();
-  process.env.BODO_HOME = home;
+  process.env.BOARD_HOME = home;
   const t3 = fakeT3();
   cleanups.push(t3.stop);
   t3.busy();
-  const dbPath = path.join(home, "bodo.sqlite");
+  const dbPath = path.join(home, "board.sqlite");
   const board = startBoardServer({ port: 0, dbPath, hubHost: "studio", maintenance: false, deliveryGraceMs: 40 });
   cleanups.push(board.stop);
   const base = `http://127.0.0.1:${board.server.port}`;
@@ -321,7 +321,7 @@ test("nobody gets to say `mode` from outside", async () => {
   expect(b.t3.sends()).toBe(0);
   // What an agent sends this way is the next turn, as ever
   expect((await b.post(`${b.base}/api/t3/action`, { action: "send", host: "laptop", threadId: "t1", message: "Now" })).status).toBe(200);
-  const tool = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "bodo_t3", arguments: { action: "send", host: "laptop", thread_id: "t1", message: "Now", mode: "steer" } } };
+  const tool = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "board_t3", arguments: { action: "send", host: "laptop", thread_id: "t1", message: "Now", mode: "steer" } } };
   await b.post(`${b.base}/mcp`, tool);
   expect(b.t3.moves).toEqual([]);
 });

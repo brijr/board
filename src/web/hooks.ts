@@ -71,9 +71,9 @@ const SETTLE_MS = 15_000;
 /** After a reload, how long another tab gets to finish sending before this one does. */
 const HANDOVER_MS = 2000;
 
-/** Something you did that has not reached Bodo yet, or only just has. */
+/** Something you did that has not reached Board yet, or only just has. */
 export interface Acting {
-  /** What Bodo knows it by. A reply is stored as `rep_<key>`. */
+  /** What Board knows it by. A reply is stored as `rep_<key>`. */
   key: string;
   at: number;
 }
@@ -122,7 +122,7 @@ const RETRY_MS = 20_000;
  * window. The delivery timer is separate from the toast's, which pauses when
  * the window loses focus: an answer must still go out if you switch apps.
  *
- * An answer is kept on this device until Bodo has it. If the page closes
+ * An answer is kept on this device until Board has it. If the page closes
  * first, the next one sends it, under the same key so it can't arrive twice.
  * One that can't be sent is in `waiting`, and goes out once `connected` or
  * something else suggests that it can.
@@ -817,7 +817,7 @@ export function useDrafts(storageKey: string) {
 /** What can take the board's place. */
 export type BoardPage = "settings";
 
-// Any other page is one Bodo used to have, and the board is there instead
+// Any other page is one there used to be, and the board shows instead
 const pageInHistory = (): BoardPage | null => (history.state?.page === "settings" ? "settings" : null);
 
 /** Settings as a page of its own, so the browser's back leaves it. The board is put back where it was scrolled to. */
@@ -859,7 +859,7 @@ export function useBoardPage() {
   }, []);
   const closePage = useCallback(() => {
     setPage(null);
-    // Going back takes a moment, and doing it twice would leave Bodo
+    // Going back takes a moment, and doing it twice would leave Board
     if (!pageInHistory() || leaving.current) return;
     if (history.state.inPlace) return history.replaceState(null, "");
     leaving.current = true;

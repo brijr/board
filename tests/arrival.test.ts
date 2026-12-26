@@ -24,7 +24,7 @@ afterEach(() => {
   for (const clean of cleanups.splice(0).reverse()) clean();
 });
 const tempDir = () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
@@ -66,7 +66,7 @@ function start(opts: Partial<StartServerOptions> = {}, firstRun = 1) {
     runs: {} as Record<string, T3Run | null>,
     next: WORKING as T3Run | null,
     delivery: "started",
-    /** T3 that says nothing of the run, or a machine whose Bodo doesn't know the question. */
+    /** T3 that says nothing of the run, or a machine whose Board doesn't know the question. */
     names: true, knows: true, ok: true,
   };
   running.hub.runT3Action = async (req) => {
@@ -134,7 +134,7 @@ test("a run only counts once it can't have been refused", () => {
   // One put into a turn that has run for an hour isn't there until the agent has read it
   expect(outcomeOf({ status: "running", ranMs: 60 * MIN }, true)).toBe("going");
   expect(outcomeOf({ status: "running", ranMs: 60 * MIN, read: true }, true)).toBe("had");
-  // Also when Bodo never heard that it went in
+  // Also when Board never heard that it went in
   expect(outcomeOf({ status: "running", ranMs: 60 * MIN, read: false })).toBe("going");
   expect(outcomeOf({ status: "completed", ranMs: 60 * MIN }, true)).toBe("had");
   expect(outcomeOf({ status: "failed", ranMs: 60 * MIN }, true)).toBe("refused");
@@ -215,7 +215,7 @@ test("T3 calling a run running isn't proof: it is still on its way, without an a
   expect(early).toMatchObject({ delivering: true });
   expect([early.deliveryFailed, early.retryAt, early.gaveUp]).toEqual([undefined, undefined, undefined]);
   // The agent isn't handed it a second time while T3 has it
-  expect(await b.mcp("bodo_read", { for: "claude", repo: "shop" })).toContain("no new answers");
+  expect(await b.mcp("board_read", { for: "claude", repo: "shop" })).toContain("no new answers");
   expect((await b.http("POST", `/api/posts/${id}/nudge`)).status).toBe(409);
 
   b.t3.runs.r1 = { status: "failed", ranMs: 160 };
@@ -348,11 +348,11 @@ test("the end of a run is a reason to try before the time is up", async () => {
 });
 
 for (const [how, take] of [
-  ["bodo_reply", (b: ReturnType<typeof start>, id: string) => b.mcp("bodo_reply", { post_id: id })],
-  ["bodo_read", (b: ReturnType<typeof start>) => b.mcp("bodo_read", { for: "claude", repo: "shop" })],
-  ["bodo_post", (b: ReturnType<typeof start>) =>
-    b.mcp("bodo_post", { agent: "claude", host: "studio", repo: "shop", thread_id: "t1", state: "working", message: "On it" })],
-  ["waiting", (b: ReturnType<typeof start>, id: string) => b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 })],
+  ["board_reply", (b: ReturnType<typeof start>, id: string) => b.mcp("board_reply", { post_id: id })],
+  ["board_read", (b: ReturnType<typeof start>) => b.mcp("board_read", { for: "claude", repo: "shop" })],
+  ["board_post", (b: ReturnType<typeof start>) =>
+    b.mcp("board_post", { agent: "claude", host: "studio", repo: "shop", thread_id: "t1", state: "working", message: "On it" })],
+  ["waiting", (b: ReturnType<typeof start>, id: string) => b.mcp("board_reply", { post_id: id, wait_seconds: 5 })],
 ] as const) {
   test(`an agent that gets the answer by ${how} between two tries isn't sent it again`, async () => {
     const b = start({ deliveryGaps: NEVER });
@@ -378,7 +378,7 @@ test("an agent that reads it while T3 has it has it, whatever becomes of the run
   const id = await b.ask();
   await b.answer(id);
   await b.until(() => b.asks.length > 0);
-  expect(await b.mcp("bodo_reply", { post_id: id })).toContain("Yes");
+  expect(await b.mcp("board_reply", { post_id: id })).toContain("Yes");
   b.t3.runs.r1 = REFUSED;
   await Bun.sleep(GRACE * 6);
   expect(b.sent).toHaveLength(1);
@@ -408,7 +408,7 @@ test("a question its agent closed isn't pursued, nor one taken out of T3's line"
 });
 
 test("a board that restarts goes on where it was", async () => {
-  const dbPath = path.join(tempDir(), "bodo.sqlite");
+  const dbPath = path.join(tempDir(), "board.sqlite");
   const first = start({ dbPath, deliveryGaps: NEVER });
   first.sync([first.thread("t1"), first.thread("t2"), first.thread("t3")]);
   // One between two tries, one T3 has, and one that was tapped just before
@@ -448,7 +448,7 @@ test("a board that restarts goes on where it was", async () => {
 });
 
 test("a send the board died in the middle of is made again", async () => {
-  const dbPath = path.join(tempDir(), "bodo.sqlite");
+  const dbPath = path.join(tempDir(), "board.sqlite");
   const first = start({ dbPath });
   first.sync([first.thread("t1")]);
   first.hub.runT3Action = async (req) => {
@@ -465,7 +465,7 @@ test("a send the board died in the middle of is made again", async () => {
 });
 
 test("a board from before this keeps its answers, and sends none of the old ones by itself", async () => {
-  const dbPath = path.join(tempDir(), "bodo.sqlite");
+  const dbPath = path.join(tempDir(), "board.sqlite");
   const before = start({ dbPath });
   const [old, had] = [await before.ask(), await before.ask()];
   before.db.createReply({ postId: old, message: "Yes", author: "you", source: "human" });
@@ -556,7 +556,7 @@ test("an answer that comes in late says what has been written since", async () =
   expect(b.sent[2]!.message).toContain("This came before “No, wait”, which is their last word.");
 });
 
-test("a machine with an older Bodo or T3 is taken at its word, unless its thread fails", async () => {
+test("a machine with an older version or T3 is taken at its word, unless its thread fails", async () => {
   for (const old of [{ knows: false }, { names: false }]) {
     const b = start({ deliveryGaps: NEVER });
     Object.assign(b.t3, old);
@@ -625,7 +625,7 @@ test("a machine that couldn't be reached is tried when it checks in", async () =
 // ---- Handoffs
 
 const handOver = (b: ReturnType<typeof start>, extra = {}) =>
-  b.mcp("bodo_post", { agent: "lead", host: "studio", repo: "shop", state: "note", to: "builder", message: "Wire up the limiter", thread_id: "t-lead", ...extra })
+  b.mcp("board_post", { agent: "lead", host: "studio", repo: "shop", state: "note", to: "builder", message: "Wire up the limiter", thread_id: "t-lead", ...extra })
     .then((text) => text.match(/post_\w+/)![0]);
 const builder = (b: ReturnType<typeof start>) => {
   b.sync([b.thread("t-builder")]);
@@ -639,11 +639,11 @@ test("a handoff whose run fails at once is sent again too, until it is taken", a
   b.t3.runs.r1 = { status: "queued", ranMs: null };
   const id = await handOver(b);
   await b.until(() => b.asks.length > 0);
-  expect(await b.mcp("bodo_read", { for: "lead" })).toContain("handoff, open, on its way to its thread");
+  expect(await b.mcp("board_read", { for: "lead" })).toContain("handoff, open, on its way to its thread");
   b.t3.runs.r1 = REFUSED;
   await b.until(() => b.db.getDelivery(id)?.fails === 1);
   expect(b.post(id).handoff!.wokenAt).toBeNull();
-  expect(await b.mcp("bodo_read", { for: "lead" })).toContain("handoff, open, not woken");
+  expect(await b.mcp("board_read", { for: "lead" })).toContain("handoff, open, not woken");
   b.due();
   b.sync([b.thread("t-builder")]);
   await b.until(() => b.post(id).handoff!.wokenAt);
@@ -654,7 +654,7 @@ test("a handoff whose run fails at once is sent again too, until it is taken", a
   b.t3.next = REFUSED;
   const taken = await handOver(b, { message: "Another" });
   await b.until(() => b.db.getDelivery(taken)?.fails === 1);
-  await b.mcp("bodo_reply", { post_id: taken, action: "take", author: "builder" });
+  await b.mcp("board_reply", { post_id: taken, action: "take", author: "builder" });
   b.due();
   b.sync([b.thread("t-builder")]);
   await Bun.sleep(GRACE * 2);
@@ -718,7 +718,7 @@ test("the state of a run comes from T3's own record, and T3 without one can't sa
 
 // ---- What the human writes to a busy agent
 
-/** T3 that the human lets Bodo into, and that puts a message into a running turn when asked to. */
+/** T3 that the human lets Board into, and that puts a message into a running turn when asked to. */
 function steerable(opts: Partial<StartServerOptions> = {}) {
   const b = start({ deliveryGaps: NEVER, ...opts });
   const sync = (threads: T3Thread[], host = "studio", signIn: T3SignInStatus = { state: "on" }) => b.sync(threads, host, signIn);
@@ -761,7 +761,7 @@ test("until the human allows it on a machine, or once that ran out, it waits the
 });
 
 test("the choice outlives a restart", async () => {
-  const dbPath = path.join(tempDir(), "bodo.sqlite");
+  const dbPath = path.join(tempDir(), "board.sqlite");
   const first = steerable({ dbPath });
   await first.choose("now");
   first.stop();
@@ -808,7 +808,7 @@ test("an agent that waits on the answer gets it once either way", async () => {
     await b.choose(when);
     b.sync([b.thread("t1", { runStatus: "running" })]);
     const id = await b.ask();
-    const wait = b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 });
+    const wait = b.mcp("board_reply", { post_id: id, wait_seconds: 5 });
     await Bun.sleep(20);
     await b.answer(id);
     expect(await wait).toContain("Yes");
@@ -903,7 +903,7 @@ test("the choice is for what the human writes, on tasks and by hand too, and not
   await b.http("POST", `/api/posts/${forged}/replies`, { message: "Yes", author: "you", source: "human" });
   await b.http("POST", `/api/posts/${forged}/nudge`);
   await b.until(() => b.sent.length === 1);
-  // Bodo saying yes for them isn't them either
+  // Board saying yes for them isn't them either
   await b.http("POST", "/api/always-yes", { repo: "shop", kind: "merge", on: true }, { origin: b.base });
   const always = await b.ask({ message: "Merge PR 12?", choices: ["Merge it", "Hold"], recommended: "Merge it" });
   expect(b.post(always).replies).toHaveLength(1);
@@ -934,11 +934,11 @@ test("an answer a phone kept without a connection, and sent more than once, reac
   expect(b.said()).toEqual(["Yes"]);
   expect(b.post(id).replies.map((r) => r.message)).toEqual(["Yes"]);
 
-  // Asked later on, Bodo knows that it has it
+  // Asked later on, Board knows that it has it
   expect((await b.http("GET", "/api/sent/kept0000offline1")).json).toEqual({ sent: true });
 });
 
-test("one that T3 turns down at first is sent again by Bodo, not by the phone", async () => {
+test("one that T3 turns down at first is sent again by Board, not by the phone", async () => {
   const b = start();
   b.sync([b.thread("t1")]);
   const id = await b.ask();

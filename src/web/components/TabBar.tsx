@@ -47,7 +47,7 @@ function AppTabBar({ current, waiting, onSelect }: TabBarProps) {
   return (
     <div
       aria-hidden="true"
-      className="bodo-tabs invisible fixed inset-x-0 bottom-0 h-[calc(var(--bodo-tab-bar)+env(safe-area-inset-bottom,0px))] sm:hidden"
+      className="board-tabs invisible fixed inset-x-0 bottom-0 h-[calc(var(--board-tab-bar)+env(safe-area-inset-bottom,0px))] sm:hidden"
     />
   );
 }
@@ -55,10 +55,10 @@ function AppTabBar({ current, waiting, onSelect }: TabBarProps) {
 function PageTabBar({ current, waiting, onSelect }: TabBarProps) {
   return (
     <nav
-      aria-label="Bodo"
-      className="bodo-tabs fixed inset-x-0 bottom-0 z-30 border-t border-border/70 bg-background/90 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-xl backdrop-saturate-180 select-none sm:hidden"
+      aria-label="Board"
+      className="board-tabs fixed inset-x-0 bottom-0 z-30 border-t border-border/70 bg-background/90 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-xl backdrop-saturate-180 select-none sm:hidden"
     >
-      <div className="grid h-(--bodo-tab-bar) grid-cols-3">
+      <div className="grid h-(--board-tab-bar) grid-cols-3">
         {TABS.map(({ id, label, icon: Icon }) => {
           const active = id === current;
           const marked = id === "home" && !active && waiting > 0;

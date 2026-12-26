@@ -22,20 +22,20 @@ import (
 var authURLPattern = regexp.MustCompile(`https://login\.tailscale\.com/\S+`)
 
 func defaultStateDir(hostname string) string {
-	home := os.Getenv("BODO_HOME")
+	home := os.Getenv("BOARD_HOME")
 	if home == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
 			userHome = "."
 		}
-		home = filepath.Join(userHome, ".bodo")
+		home = filepath.Join(userHome, ".board")
 	}
 	return filepath.Join(home, "tsnet", hostname)
 }
 
 func main() {
-	hostname := flag.String("hostname", "bodo", "Tailscale MagicDNS hostname")
-	stateDir := flag.String("dir", "", "tsnet state directory (default ~/.bodo/tsnet/<hostname>)")
+	hostname := flag.String("hostname", "board", "Tailscale MagicDNS hostname")
+	stateDir := flag.String("dir", "", "tsnet state directory (default ~/.board/tsnet/<hostname>)")
 	target := flag.String("target", "http://127.0.0.1:3333", "Local upstream URL to proxy")
 	flag.Parse()
 
@@ -119,7 +119,7 @@ func main() {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
-		http.Error(w, "Bodo upstream unavailable", http.StatusBadGateway)
+		http.Error(w, "Board upstream unavailable", http.StatusBadGateway)
 	}
 
 	tlsLn, err := srv.ListenTLS("tcp", ":443")
@@ -135,7 +135,7 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	// Best-effort HTTP -> HTTPS redirect so http://bodo lands on https://bodo.<tailnet>.ts.net
+	// Best-effort HTTP -> HTTPS redirect so http://board lands on https://board.<tailnet>.ts.net
 	var httpSrv *http.Server
 	if httpLn, err := srv.Listen("tcp", ":80"); err == nil {
 		httpSrv = &http.Server{

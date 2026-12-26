@@ -14,8 +14,8 @@ let images: string;
 let copies: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(path.join(os.tmpdir(), "bodo-images-"));
-  dbPath = path.join(dir, "bodo.sqlite");
+  dir = mkdtempSync(path.join(os.tmpdir(), "board-images-"));
+  dbPath = path.join(dir, "board.sqlite");
   images = path.join(dir, "images");
   copies = path.join(dir, "backups", "images");
 });
@@ -51,7 +51,7 @@ test("a new picture is a file beside the database, once however often it is sent
     expect(Buffer.from(db.getImage(id)!.data)).toEqual(Buffer.from(bytes));
     expect(db.getImage(id)!.mime).toBe("image/png");
     expect(db.getImage("img_00000000000000000000")).toBeNull();
-    expect(db.getImage("../../bodo")).toBeNull();
+    expect(db.getImage("../../board")).toBeNull();
 
     // Lost from disk: missing until the same picture is sent again
     rmSync(path.join(images, `${id}.png`));

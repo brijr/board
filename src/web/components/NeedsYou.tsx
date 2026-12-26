@@ -67,7 +67,7 @@ interface NeedsYouProps {
   send: Send;
   /** Call when a tap puts another card where it landed. */
   singleTaps: () => void;
-  /** What is on its way to Bodo, or can still be undone. */
+  /** What is on its way to Board, or can still be undone. */
   acting: ReadonlyMap<string, Acting>;
   ref?: React.Ref<CardsHandle>;
 }

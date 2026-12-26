@@ -27,7 +27,7 @@ export function StatusDot({
         {pulse && tone === "live" && (
           <span
             aria-hidden="true"
-            className="bodo-radar-ring absolute inset-0 rounded-full bg-success/55"
+            className="board-radar-ring absolute inset-0 rounded-full bg-success/55"
           />
         )}
         <span

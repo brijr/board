@@ -19,7 +19,7 @@ const STATIC_FILES = [
 ];
 
 /** Stands in for the version until everything is built, since the version comes from what was built. */
-const UNSTAMPED = "BODO_BUILD_ID";
+const UNSTAMPED = "BOARD_BUILD_ID";
 /** What a phone keeps to open without the network. The service worker looks after itself. */
 const SAVED_FILES = [...STATIC_FILES.filter((f) => f !== "sw.js"), "main.js", "styles.css"].sort();
 
@@ -58,7 +58,7 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
         sourcemap: opts.dev ? "inline" : "none",
         naming: "[name].[ext]",
         define: {
-          __BODO_BUILD__: JSON.stringify(opts.dev ? "dev" : UNSTAMPED),
+          __BOARD_BUILD__: JSON.stringify(opts.dev ? "dev" : UNSTAMPED),
           // React's own build for real use is several times faster, which a long feed needs
           "process.env.NODE_ENV": JSON.stringify(opts.dev ? "development" : "production"),
         },

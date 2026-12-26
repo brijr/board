@@ -1,4 +1,4 @@
-/** Alerts that arrive while Bodo is closed. */
+/** Alerts that arrive while Board is closed. */
 import { askApp, inApp } from "./native";
 import { parseErrorResponse } from "./utils";
 
@@ -8,7 +8,7 @@ async function send(method: string, path: string, body: unknown): Promise<void> 
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not reach Bodo"));
+  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not reach Board"));
 }
 
 export function pushSupported(): boolean {
@@ -67,7 +67,7 @@ export async function enablePush(): Promise<void> {
   await navigator.serviceWorker.register("/sw.js");
   const { pushManager } = await navigator.serviceWorker.ready;
   const res = await fetch("/api/push", { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not reach Bodo");
+  if (!res.ok) throw new Error("Could not reach Board");
   const key = bytes(((await res.json()) as { publicKey: string }).publicKey);
 
   let sub = await pushManager.getSubscription();

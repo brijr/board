@@ -159,7 +159,7 @@ export async function sendWebhook(opts: {
   const timestamp = Math.floor(Date.now() / 1000);
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    "user-agent": "bodo/0.1",
+    "user-agent": "board/0.1",
     "webhook-id": webhookId,
     "webhook-timestamp": String(timestamp),
   };

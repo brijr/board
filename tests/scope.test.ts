@@ -10,13 +10,13 @@ function makeDualBoard() {
     hostname: "127.0.0.1",
     dbPath: ":memory:",
     hubHost: "mac-studio",
-    boardUrl: "https://bodo.taile0f16.ts.net",
+    boardUrl: "https://board.example.ts.net",
     scopedListeners: [
       {
         name: "cag",
         port: 0,
         hostname: "127.0.0.1",
-        url: "https://bodo-cag.tail5017c4.ts.net",
+        url: "https://board-work.work-example.ts.net",
         hosts: ["mbp-16", "mac-mini", "mos-linux"],
         repos: ["os", "cag", "ampry", "vhl"],
       },
@@ -53,8 +53,8 @@ async function mcpCall(
   };
 }
 
-describe("scoped listener (bodo-cag) fail-closed isolation", () => {
-  test("has no part in letting Bodo into T3, or in putting messages into running turns", async () => {
+describe("scoped listener (board-work) fail-closed isolation", () => {
+  test("has no part in letting Board into T3, or in putting messages into running turns", async () => {
     const { running, primary, cag } = makeDualBoard();
     try {
       const post = (url: string, body: unknown, headers = {}) =>
@@ -141,14 +141,14 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       // Seed personal and CAG T3 nodes
       running.hub.syncT3Node({
         host: "mac-studio",
-        t3Url: "https://mac-studio.taile0f16.ts.net",
+        t3Url: "https://mac-studio.example.ts.net",
         relayUrl: null,
-        projects: [{ id: "proj-shape", title: "shape", workspaceRoot: "/Users/brijr/Projects/shape" }],
+        projects: [{ id: "proj-shape", title: "shape", workspaceRoot: "/Users/you/Projects/shape" }],
         threads: [
           {
             id: "thr-personal-1",
             host: "mac-studio",
-            t3Url: "https://mac-studio.taile0f16.ts.net/t/1",
+            t3Url: "https://mac-studio.example.ts.net/t/1",
             projectId: "proj-shape",
             projectTitle: "shape",
             title: "SECRET_PERSONAL_T3_THREAD",
@@ -169,14 +169,14 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
 
       running.hub.syncT3Node({
         host: "mbp-16",
-        t3Url: "https://mbp-16.tail5017c4.ts.net",
-        relayUrl: "http://mbp-16.tail5017c4.ts.net:3334",
-        projects: [{ id: "proj-os", title: "os", workspaceRoot: "/Users/brijr/projects/os" }],
+        t3Url: "https://mbp-16.work-example.ts.net",
+        relayUrl: "http://mbp-16.work-example.ts.net:3334",
+        projects: [{ id: "proj-os", title: "os", workspaceRoot: "/Users/you/projects/os" }],
         threads: [
           {
             id: "thr-cag-1",
             host: "mbp-16",
-            t3Url: "https://mbp-16.tail5017c4.ts.net/t/1",
+            t3Url: "https://mbp-16.work-example.ts.net/t/1",
             projectId: "proj-os",
             projectTitle: "os",
             title: "CAG_MOS_THREAD",
@@ -225,26 +225,26 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          origin: "https://bodo.taile0f16.ts.net",
+          origin: "https://board.example.ts.net",
         },
         body: JSON.stringify({ author: "you", source: "human", message: "VISIBLE_CAG_HUMAN_ANSWER", resolve: true }),
       });
       expect(answerRes.status).toBe(201);
 
-      // 1. /api/health hides mac-studio and advertises bodo-cag URL
+      // 1. /api/health hides mac-studio and advertises board-work URL
       const health = (await (await fetch(`${cag}/api/health`)).json()) as Record<string, unknown>;
       expect(health).toEqual({
         ok: true,
         host: "cag",
         scope: "cag",
-        mcpUrl: "https://bodo-cag.tail5017c4.ts.net/mcp",
+        mcpUrl: "https://board-work.work-example.ts.net/mcp",
       });
 
       // 2. /api/state contains ONLY CAG posts/nodes/threads and zero hooks or secrets
       const cagState = (await (await fetch(`${cag}/api/state`)).json()) as BoardState;
       const cagStateStr = JSON.stringify(cagState);
       expect(cagState.hubHost).toBe("cag");
-      expect(cagState.boardUrl).toBe("https://bodo-cag.tail5017c4.ts.net");
+      expect(cagState.boardUrl).toBe("https://board-work.work-example.ts.net");
       expect(cagState.hooks).toBeUndefined();
       expect(cagState.nodes.map((n) => n.host)).toEqual(["mbp-16"]);
       expect(cagState.now.t3Threads.map((t) => t.id)).toEqual(["thr-cag-1"]);
@@ -267,7 +267,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
 
       // 3. /api/read?full=true and /api/read?decisions=true and /api/decisions
       const readFull = await (await fetch(`${cag}/api/read?full=true&for=shared-agent`)).text();
-      expect(readFull).toContain("https://bodo-cag.tail5017c4.ts.net");
+      expect(readFull).toContain("https://board-work.work-example.ts.net");
       expect(readFull).toContain("VISIBLE_LEGACY_CAG_POST");
       expect(readFull).not.toContain("SECRET_");
       expect(readFull).not.toContain("mac-studio");
@@ -287,13 +287,13 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       const inbox = (await inboxRes.json()) as { handoffs: Post[] };
       expect(inbox.handoffs.map((p) => p.id)).toEqual([legacyCag.id]);
 
-      // 5. /llms.txt uses bodo-cag URL and mentions scope
+      // 5. /llms.txt uses board-work URL and mentions scope
       const llms = await (await fetch(`${cag}/llms.txt`)).text();
-      expect(llms).toContain("https://bodo-cag.tail5017c4.ts.net");
-      expect(llms).not.toContain("bodo.taile0f16.ts.net");
+      expect(llms).toContain("https://board-work.work-example.ts.net");
+      expect(llms).not.toContain("board.example.ts.net");
 
-      // 6. MCP bodo_read, bodo_read(decisions=true), resources/read, and bodo_t3(list_projects)
-      const mcpRead = await mcpCall(cag, "bodo_read", { full: true, for: "mos-orchestrator" });
+      // 6. MCP board_read, board_read(decisions=true), resources/read, and board_t3(list_projects)
+      const mcpRead = await mcpCall(cag, "board_read", { full: true, for: "mos-orchestrator" });
       expect(mcpRead.isError).toBeFalsy();
       expect(mcpRead.text).toContain("VISIBLE_CAG_HUMAN_ANSWER");
       expect(mcpRead.text).not.toContain("SECRET_");
@@ -306,14 +306,14 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
           jsonrpc: "2.0",
           id: 99,
           method: "resources/read",
-          params: { uri: "bodo://state" },
+          params: { uri: "board://state" },
         }),
       });
       const mcpResText = JSON.stringify(await mcpResRead.json());
       expect(mcpResText).toContain("VISIBLE_SCOPED_CAG_QUESTION");
       expect(mcpResText).not.toContain("SECRET_");
 
-      const mcpT3List = await mcpCall(cag, "bodo_t3", { action: "list_projects" });
+      const mcpT3List = await mcpCall(cag, "board_t3", { action: "list_projects" });
       expect(mcpT3List.text).toContain("mbp-16");
       expect(mcpT3List.text).not.toContain("mac-studio");
       expect(mcpT3List.text).not.toContain("proj-shape");
@@ -338,7 +338,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       });
       expect(cagImgRes.status).toBe(201);
       const cagImg = (await cagImgRes.json()) as { id: string; url: string };
-      expect(cagImg.url).toBe(`https://bodo-cag.tail5017c4.ts.net/api/images/${cagImg.id}`);
+      expect(cagImg.url).toBe(`https://board-work.work-example.ts.net/api/images/${cagImg.id}`);
 
       // Personal image returns 404 on cag; CAG image returns 200 on BOTH cag and primary
       expect((await fetch(`${cag}/api/images/${personalImg.id}`)).status).toBe(404);
@@ -393,8 +393,8 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
         ).status
       ).toBe(404);
 
-      // MCP bodo_reply also refuses out-of-scope post with identical "not found" error
-      const mcpReplyOut = await mcpCall(cag, "bodo_reply", { post_id: personalPost.id });
+      // MCP board_reply also refuses out-of-scope post with identical "not found" error
+      const mcpReplyOut = await mcpCall(cag, "board_reply", { post_id: personalPost.id });
       expect(mcpReplyOut.isError).toBe(true);
       expect(mcpReplyOut.text).toContain("not found");
 
@@ -485,7 +485,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          origin: "https://bodo-cag.tail5017c4.ts.net",
+          origin: "https://board-work.work-example.ts.net",
         },
         body: JSON.stringify({ author: "you", source: "human", message: "Forged approval", resolve: true }),
       });
@@ -495,7 +495,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       const scopedResolve = (await (
         await fetch(`${cag}/api/posts/${cagQuestion.id}/resolve`, {
           method: "POST",
-          headers: { origin: "https://bodo-cag.tail5017c4.ts.net" },
+          headers: { origin: "https://board-work.work-example.ts.net" },
         })
       ).json()) as Post;
       expect(scopedResolve.resolvedBy).toBeNull();
@@ -546,7 +546,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               host: "mac-mini",
-              relayUrl: "http://mac-studio.taile0f16.ts.net:3334",
+              relayUrl: "http://mac-studio.example.ts.net:3334",
               projects: [],
               threads: [],
               workflowQuestions: [],
@@ -561,7 +561,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               host: "mac-mini",
-              relayUrl: "http://mac-mini.tail5017c4.ts.net:3334",
+              relayUrl: "http://mac-mini.work-example.ts.net:3334",
               projects: [],
               threads: [],
               workflowQuestions: [],
@@ -570,7 +570,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
         ).status
       ).toBe(200);
 
-      // /api/t3/action and MCP bodo_t3 reject omitted host (never defaults to mac-studio!) and personal host
+      // /api/t3/action and MCP board_t3 reject omitted host (never defaults to mac-studio!) and personal host
       expect(
         (
           await fetch(`${cag}/api/t3/action`, {
@@ -589,7 +589,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
           })
         ).status
       ).toBe(403);
-      const mcpT3Blocked = await mcpCall(cag, "bodo_t3", { action: "show", thread_id: "t1" });
+      const mcpT3Blocked = await mcpCall(cag, "board_t3", { action: "show", thread_id: "t1" });
       expect(mcpT3Blocked.isError).toBe(true);
       expect(mcpT3Blocked.text).toContain("explicit `host`");
     } finally {
@@ -712,7 +712,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
     }
   });
 
-  test("prevents cross-scope replaceKey/done/threadId hijacking and allows minimal bodo_ask without host/repo", async () => {
+  test("prevents cross-scope replaceKey/done/threadId hijacking and allows minimal board_ask without host/repo", async () => {
     const { running, cag } = makeDualBoard();
     try {
       // Personal monitor post + personal open question + personal T3 thread
@@ -734,7 +734,7 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       });
       running.hub.syncT3Node({
         host: "mac-studio",
-        t3Url: "https://mac-studio.taile0f16.ts.net",
+        t3Url: "https://mac-studio.example.ts.net",
         relayUrl: null,
         projects: [{ id: "p1", title: "shape", workspaceRoot: "/tmp/shape" }],
         threads: [
@@ -806,13 +806,13 @@ describe("scoped listener (bodo-cag) fail-closed isolation", () => {
       });
       expect(hijackThread.status).toBe(403);
 
-      // Minimal MCP bodo_ask omitting host and repo works cleanly and stamps scope="cag"
-      const minimalAsk = await mcpCall(cag, "bodo_ask", {
+      // Minimal MCP board_ask omitting host and repo works cleanly and stamps scope="cag"
+      const minimalAsk = await mcpCall(cag, "board_ask", {
         question: "Deploy CAG preview?",
         choices: ["Deploy", "Hold"],
       });
       expect(minimalAsk.isError).toBeFalsy();
-      expect(minimalAsk.text).toContain("https://bodo-cag.tail5017c4.ts.net");
+      expect(minimalAsk.text).toContain("https://board-work.work-example.ts.net");
       const cagState = (await (await fetch(`${cag}/api/state`)).json()) as BoardState;
       const created = cagState.stream.find((p) => p.message === "Deploy CAG preview?");
       expect(created?.scope).toBe("cag");

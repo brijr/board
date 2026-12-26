@@ -100,7 +100,7 @@ test("over MCP the agent has its answer at once, and isn't told twice", async ()
   try {
     await b.set(true);
     const { message, state: _, threadId, ...rest } = b.question;
-    const text = await b.mcp("bodo_ask", { ...rest, question: message, thread_id: threadId });
+    const text = await b.mcp("board_ask", { ...rest, question: message, thread_id: threadId });
     expect(text).toContain('Already answered: "Merge"');
     expect(text).not.toContain("alerted");
     await Bun.sleep(GRACE * 3);

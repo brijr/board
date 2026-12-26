@@ -58,7 +58,7 @@ test("an answer goes to the thread that asked, unless its agent takes it first",
     await Bun.sleep(GRACE * 2);
     expect(b.sent).toHaveLength(1);
     expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t1" });
-    expect(b.sent[0]!.message).toStartWith(`[Bodo reply to post:${id}]`);
+    expect(b.sent[0]!.message).toStartWith(`[Board reply to post:${id}]`);
     expect(b.sent[0]!.message).toContain("Answer: Yes");
     expect(b.post(id).nudgedAt).toBeTruthy();
 
@@ -72,7 +72,7 @@ test("an answer goes to the thread that asked, unless its agent takes it first",
 
     // Waiting on it
     id = await b.ask();
-    const wait = b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 });
+    const wait = b.mcp("board_reply", { post_id: id, wait_seconds: 5 });
     await Bun.sleep(20);
     await b.answer(id);
     expect(await wait).toContain("Yes");
@@ -81,16 +81,16 @@ test("an answer goes to the thread that asked, unless its agent takes it first",
 
     // Between two waits, it has longer to ask again
     id = await b.ask();
-    await b.mcp("bodo_reply", { post_id: id, wait_seconds: 1 });
+    await b.mcp("board_reply", { post_id: id, wait_seconds: 1 });
     await b.answer(id);
     await Bun.sleep(GRACE * 2);
-    expect(await b.mcp("bodo_reply", { post_id: id, wait_seconds: 1 })).toContain("Yes");
+    expect(await b.mcp("board_reply", { post_id: id, wait_seconds: 1 })).toContain("Yes");
     await Bun.sleep(GRACE * 5);
     expect(b.sent).toHaveLength(2);
 
     // Somebody else waiting isn't the asker having it
     id = await b.ask();
-    const other = b.mcp("bodo_reply", { post_id: id, author: "codex", wait_seconds: 5 });
+    const other = b.mcp("board_reply", { post_id: id, author: "codex", wait_seconds: 5 });
     await Bun.sleep(20);
     await b.answer(id);
     await other;
@@ -204,7 +204,7 @@ test("posts name the machine, repo and thread they really come from", async () =
     const note = await b.http<Post>("POST", "/api/posts", { agent: "you", message: "hi" }, { origin: b.base, "x-forwarded-for": "100.64.0.3" });
     expect(note.host).toBe("studio");
     // MCP too
-    const text = await b.mcp("bodo_post", { agent: "codex", host: "remote", repo: "brijr/shop", message: "hi" }, { "x-forwarded-for": "100.64.0.2" });
+    const text = await b.mcp("board_post", { agent: "codex", host: "remote", repo: "brijr/shop", message: "hi" }, { "x-forwarded-for": "100.64.0.2" });
     expect(b.post(text.match(/post_\w+/)![0])).toMatchObject({ host: "laptop", repo: "shop" });
   } finally {
     b.stop();
@@ -271,20 +271,20 @@ test("details travel with the post, and hints say what would have helped", async
   try {
     b.sync("studio", []);
     const ask = { agent: "shop-orchestrator", host: "studio", repo: "shop", state: "needs-you", message: "Ship it?", choices: ["Yes", "No"] };
-    let text = await b.mcp("bodo_post", { ...ask, details: "Step 1\nStep 2" });
+    let text = await b.mcp("board_post", { ...ask, details: "Step 1\nStep 2" });
     expect(text).toContain("Hint: If you would pick one");
     expect(text).toContain("Hint: Nothing can wake you with this answer");
     const id = text.match(/post_\w+/)![0];
     expect((await b.http("GET", "/api/state")).needsYou[0].details).toBe("Step 1\nStep 2");
-    expect(await b.mcp("bodo_read", {})).toContain("[+details]");
-    expect(await b.mcp("bodo_read", {})).not.toContain("Step 2");
-    expect(await b.mcp("bodo_reply", { post_id: id })).toContain("Step 2");
+    expect(await b.mcp("board_read", {})).toContain("[+details]");
+    expect(await b.mcp("board_read", {})).not.toContain("Step 2");
+    expect(await b.mcp("board_reply", { post_id: id })).toContain("Step 2");
 
-    text = await b.mcp("bodo_post", { ...ask, recommended: "Yes", thread_id: "t1" });
+    text = await b.mcp("board_post", { ...ask, recommended: "Yes", thread_id: "t1" });
     expect(text).not.toContain("Hint");
-    expect(await b.mcp("bodo_post", { ...ask, recommended: "Yes", thread_id: "t1", message: "Long ".repeat(80) })).toContain("put the rest in `details`");
+    expect(await b.mcp("board_post", { ...ask, recommended: "Yes", thread_id: "t1", message: "Long ".repeat(80) })).toContain("put the rest in `details`");
     for (const quiet of [{ state: "done" }, { state: "note" }, { state: "working", host: "ci" }]) {
-      expect(await b.mcp("bodo_post", { agent: "shop-orchestrator", host: "studio", message: "x", ...quiet })).not.toContain("Hint");
+      expect(await b.mcp("board_post", { agent: "shop-orchestrator", host: "studio", message: "x", ...quiet })).not.toContain("Hint");
     }
     // Over HTTP too, but not for you
     expect((await b.http("POST", "/api/posts", ask)).hints).toHaveLength(2);
@@ -305,7 +305,7 @@ test("a done that waits on the human gets a warning, and a plain done does not",
     expect((await done("PR #446 is ready for review")).hints[0]).toContain("needs-you");
     expect((await done("Shipped. Roll out to the other pages?")).hints[0]).toContain("ends with a question");
     expect((await done("Fixed the retry backoff; tests pass.")).hints).toBeUndefined();
-    expect(await b.mcp("bodo_post", { agent: "claude", state: "done", message: "Want me to merge it?" })).toContain(
+    expect(await b.mcp("board_post", { agent: "claude", state: "done", message: "Want me to merge it?" })).toContain(
       "Hint: This `done` reads like you are waiting on the human"
     );
   } finally {
@@ -352,7 +352,7 @@ test("a question can take several answers", async () => {
     expect(multi.multiSelect).toBe(true);
     expect(b.hub.getState().needsYou.find((i) => i.kind === "post" && i.postId === multi.id)).toMatchObject({ multiSelect: true });
     // Over MCP too, and never with fewer than two choices
-    expect(await b.mcp("bodo_post", { agent: "claude", state: "needs-you", message: "Which?", choices, multi_select: true })).toContain("Posted");
+    expect(await b.mcp("board_post", { agent: "claude", state: "needs-you", message: "Which?", choices, multi_select: true })).toContain("Posted");
     expect(b.db.listPosts({ limit: 1 })[0]!.multiSelect).toBe(true);
     const one = await b.http<Post>("POST", "/api/posts", {
       agent: "claude", state: "needs-you", message: "Ok?", choices: ["Yes"], multiSelect: true,
@@ -394,9 +394,9 @@ test("agents attach uploaded screenshots to a post", async () => {
     // An ID that was never uploaded says how to upload, over HTTP and MCP, and posts nothing
     const before = b.db.listPosts({ limit: 50 }).length;
     expect((await b.http("POST", "/api/posts", { agent: "claude", message: "x", images: ["img_nope"] })).error).toContain("/api/images");
-    expect(await b.mcp("bodo_post", { agent: "claude", message: "x", images: ["shot.png"] })).toContain("/api/images");
+    expect(await b.mcp("board_post", { agent: "claude", message: "x", images: ["shot.png"] })).toContain("/api/images");
     expect(b.db.listPosts({ limit: 50 }).length).toBe(before);
-    expect(await b.mcp("bodo_post", { agent: "claude", message: "see", images: [shot.id] })).toContain("Posted");
+    expect(await b.mcp("board_post", { agent: "claude", message: "see", images: [shot.id] })).toContain("Posted");
   } finally {
     b.stop();
   }
@@ -438,19 +438,19 @@ test("questions can expire or be replaced, but not be scheduled", async () => {
     // A new link replaces the old question, which says so
     const again = await b.http<Post>("POST", "/api/posts", { ...base, message: "New sign-in link", supersedes: link.id });
     expect(b.post(link.id)).toMatchObject({ resolvedBy: `replaced by ${again.id}` });
-    expect(await b.mcp("bodo_reply", { post_id: link.id })).toContain(`replaced by ${again.id}`);
+    expect(await b.mcp("board_reply", { post_id: link.id })).toContain(`replaced by ${again.id}`);
     expect((await b.http("POST", "/api/posts", { agent: "other", message: "x", supersedes: again.id })).error).toContain("your own");
 
     // Time runs out
     b.db.db.query("UPDATE posts SET expires_at = ?1 WHERE id = ?2").run(new Date(Date.now() - 1000).toISOString(), again.id);
     expect(b.db.tick()).toBe(true);
     expect(b.post(again.id).resolvedBy).toBe("expired");
-    expect(await b.mcp("bodo_reply", { post_id: again.id })).toContain("expired");
+    expect(await b.mcp("board_reply", { post_id: again.id })).toContain("expired");
 
     // A question is asked when it's needed, not held for later
     const soon = new Date(Date.now() + 3_600_000).toISOString();
     expect((await b.http("POST", "/api/posts", { ...base, message: "x", remindAt: soon })).error).toContain("when you need the answer");
-    expect(await b.mcp("bodo_post", { ...base, message: "x", remind_at: soon })).toContain("when you need the answer");
+    expect(await b.mcp("board_post", { ...base, message: "x", remind_at: soon })).toContain("when you need the answer");
     // One held before this change is on the list now
     const held = await b.http<Post>("POST", "/api/posts", { ...base, message: "Do the 7 call steps" });
     b.db.db.query("UPDATE posts SET remind_at = ?1 WHERE id = ?2").run(soon, held.id);
@@ -458,8 +458,8 @@ test("questions can expire or be replaced, but not be scheduled", async () => {
 
     // The agent closing its own question is told so
     const mine = await b.http<Post>("POST", "/api/posts", { ...base, message: "Still need this?" });
-    await b.mcp("bodo_reply", { post_id: mine.id, action: "resolve", author: "mos" });
-    expect(await b.mcp("bodo_reply", { post_id: mine.id })).toContain("You closed it");
+    await b.mcp("board_reply", { post_id: mine.id, action: "resolve", author: "mos" });
+    expect(await b.mcp("board_reply", { post_id: mine.id })).toContain("You closed it");
   } finally {
     b.stop();
   }
@@ -471,7 +471,7 @@ test("agents are warned when they change the same PR or paths, whatever their br
     await b.http("POST", "/api/posts", {
       agent: "builder", host: "studio", repo: "os", branch: "feat/a", state: "working", message: "Call UI", touches: ["PR #447", "src/call/"],
     });
-    const warned = await b.mcp("bodo_post", {
+    const warned = await b.mcp("board_post", {
       agent: "helper", host: "laptop", repo: "os", branch: "feat/b", state: "working", message: "Fixing", touches: ["#447"],
     });
     expect(warned).toContain("builder on studio is changing #447");
@@ -479,7 +479,7 @@ test("agents are warned when they change the same PR or paths, whatever their br
       agent: "helper2", host: "laptop", repo: "os", branch: "feat/c", state: "working", message: "x", touches: ["src/call/bar.tsx"],
     });
     expect(path.hints.join(" ")).toContain("src/call");
-    const clear = await b.mcp("bodo_post", {
+    const clear = await b.mcp("board_post", {
       agent: "helper3", host: "laptop", repo: "os", branch: "feat/d", state: "working", message: "x", touches: ["#12", "docs/**"],
     });
     expect(clear).not.toContain("changing");
@@ -494,7 +494,7 @@ test("a monitor's checks replace each other, and the human's answers can be list
     const check = { agent: "mos-monitor", host: "studio", repo: "os", state: "note", replaceKey: "prod-check" };
     await b.http("POST", "/api/posts", { ...check, message: "Check 1 ok" });
     await b.http("POST", "/api/posts", { ...check, message: "Check 2 ok" });
-    await b.mcp("bodo_post", { ...check, replaceKey: undefined, replace_key: "prod-check", message: "Check 3 ok" });
+    await b.mcp("board_post", { ...check, replaceKey: undefined, replace_key: "prod-check", message: "Check 3 ok" });
     expect(b.db.listPosts({ repo: "os" }).filter((p) => p.agent === "mos-monitor").map((p) => p.message)).toEqual(["Check 3 ok"]);
 
     const id = await b.ask({ agent: "mos", repo: "os", topic: "release" });
@@ -502,11 +502,11 @@ test("a monitor's checks replace each other, and the human's answers can be list
     const decisions = (await b.http<any>("GET", `/api/decisions?repo=os`)).decisions;
     expect(decisions).toHaveLength(1);
     expect(decisions[0]).toMatchObject({ agent: "mos", question: "Ship it?", answers: [{ message: "Fix the sentence and ship", source: "human" }] });
-    const text = await b.mcp("bodo_read", { decisions: true, repo: "os" });
+    const text = await b.mcp("board_read", { decisions: true, repo: "os" });
     expect(text).toContain("Fix the sentence and ship");
     expect(text).toContain("(human, 20");
     // The reply itself says it came from the human, and when
-    expect(await b.mcp("bodo_reply", { post_id: id })).toMatch(/you \(human, 20\d\d-/);
+    expect(await b.mcp("board_reply", { post_id: id })).toMatch(/you \(human, 20\d\d-/);
   } finally {
     b.stop();
   }
@@ -522,20 +522,20 @@ test("an answer the agent already has isn't handed over again", async () => {
     await b.answer(id, "Ship it");
     await Bun.sleep(GRACE * 3);
     expect(b.sent).toHaveLength(1);
-    expect(await b.mcp("bodo_post", { ...at, message: "Shipping" })).not.toContain("Answers to your earlier posts");
+    expect(await b.mcp("board_post", { ...at, message: "Shipping" })).not.toContain("Answers to your earlier posts");
 
     // Not delivered: shown once, then not again
     b.t3.ok = false;
     const other = await b.ask();
     await b.answer(other, "Hold");
-    expect(await b.mcp("bodo_post", { ...at, message: "Next" })).toContain("Hold");
-    expect(await b.mcp("bodo_post", { ...at, message: "Again" })).not.toContain("Hold");
-    expect(await b.mcp("bodo_read", { for: "claude" })).toContain("FOR claude: no new answers");
+    expect(await b.mcp("board_post", { ...at, message: "Next" })).toContain("Hold");
+    expect(await b.mcp("board_post", { ...at, message: "Again" })).not.toContain("Hold");
+    expect(await b.mcp("board_read", { for: "claude" })).toContain("FOR claude: no new answers");
 
     // A question it closed itself isn't news to it
     const mine = await b.ask();
-    await b.mcp("bodo_reply", { post_id: mine, action: "resolve", author: "claude" });
-    expect(await b.mcp("bodo_read", { for: "claude" })).toContain("FOR claude: no new answers");
+    await b.mcp("board_reply", { post_id: mine, action: "resolve", author: "claude" });
+    expect(await b.mcp("board_read", { for: "claude" })).toContain("FOR claude: no new answers");
   } finally {
     b.stop();
   }
@@ -559,14 +559,14 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
       return b.t3.ok ? { ok: true } : { ok: false, error: "asleep" };
     };
 
-    // 1. Concurrent bodo_read, GET /api/read, bodo_post, POST /api/posts, bodo_reply, and GET /api/posts/:id
+    // 1. Concurrent board_read, GET /api/read, board_post, POST /api/posts, board_reply, and GET /api/posts/:id
     //    all skip the in-flight answer while it is being sent to T3
     let started = waitForSendStart();
     const id = await b.ask();
     await b.answer(id, "New fax number");
     await started;
 
-    const mcpRead = await b.mcp("bodo_read", { for: "claude", repo: "shop" });
+    const mcpRead = await b.mcp("board_read", { for: "claude", repo: "shop" });
     expect(mcpRead).toContain("FOR claude: no new answers");
     expect(mcpRead).not.toContain("New fax number");
     expect(mcpRead).toContain("delivering answer to your T3 thread");
@@ -575,7 +575,7 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     expect(httpRead).toContain("FOR claude: no new answers");
     expect(httpRead).not.toContain("New fax number");
 
-    const mcpPost = await b.mcp("bodo_post", { ...at, state: "working", message: "Checking in" });
+    const mcpPost = await b.mcp("board_post", { ...at, state: "working", message: "Checking in" });
     expect(mcpPost).not.toContain("Answers to your earlier posts");
     expect(mcpPost).not.toContain("New fax number");
 
@@ -584,11 +584,11 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     });
     expect(httpPost.answers).toBeUndefined();
 
-    const mcpReply = await b.mcp("bodo_reply", { post_id: id });
+    const mcpReply = await b.mcp("board_reply", { post_id: id });
     expect(mcpReply).not.toContain("New fax number");
     expect(mcpReply).toContain("being delivered to your T3 thread (t1)");
 
-    const mcpReplyWait = await b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 });
+    const mcpReplyWait = await b.mcp("board_reply", { post_id: id, wait_seconds: 5 });
     expect(mcpReplyWait).not.toContain("New fax number");
     expect(mcpReplyWait).toContain("being delivered to your T3 thread (t1)");
 
@@ -597,7 +597,7 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     expect(httpPostGet.replies).toEqual([]);
 
     // Another agent and a browser still see the reply normally during the in-flight window
-    expect(await b.mcp("bodo_reply", { post_id: id, author: "codex" })).toContain("New fax number");
+    expect(await b.mcp("board_reply", { post_id: id, author: "codex" })).toContain("New fax number");
     const browserGet = await b.http<Post>("GET", `/api/posts/${id}`, undefined, { "sec-fetch-site": "same-origin" });
     expect(browserGet.delivering).toBeUndefined();
     expect(browserGet.replies.map((r) => r.message)).toEqual(["New fax number"]);
@@ -610,13 +610,13 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     expect(b.post(id).pickup).toBe("picked-up");
     expect(b.post(id).nudgedAt).toBeTruthy();
 
-    const confirmed = await b.mcp("bodo_reply", { post_id: id });
+    const confirmed = await b.mcp("board_reply", { post_id: id });
     expect(confirmed).toContain("New fax number");
     expect(confirmed).toContain("This is resolved.");
     const confirmedHttp = await b.http<Post>("GET", `/api/posts/${id}`);
     expect(confirmedHttp.delivering).toBeUndefined();
     expect(confirmedHttp.replies.map((r) => r.message)).toEqual(["New fax number"]);
-    expect(await b.mcp("bodo_read", { for: "claude", repo: "shop" })).toContain("FOR claude: no new answers");
+    expect(await b.mcp("board_read", { for: "claude", repo: "shop" })).toContain("FOR claude: no new answers");
 
     // 2. If the T3 send fails (even after an in-flight read/post), the claim is released so
     //    the answer goes back to waiting and can be picked up or retried
@@ -627,21 +627,21 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     await started;
 
     // Agent posts & reads while the doomed send is in flight — neither claims/hides the answer permanently
-    expect(await b.mcp("bodo_post", { ...at, state: "working", message: "Mid-send work" })).not.toContain("Hold off");
-    expect(await b.mcp("bodo_reply", { post_id: failId })).not.toContain("Hold off");
+    expect(await b.mcp("board_post", { ...at, state: "working", message: "Mid-send work" })).not.toContain("Hold off");
+    expect(await b.mcp("board_reply", { post_id: failId })).not.toContain("Hold off");
 
     releaseSend!();
     await Bun.sleep(20);
     expect(b.post(failId).pickup).toBe("waiting");
     expect(b.post(failId).nudgedAt).toBeNull();
 
-    // Subsequent bodo_read picks up the answer cleanly
-    const recovered = await b.mcp("bodo_read", { for: "claude", repo: "shop" });
+    // Subsequent board_read picks up the answer cleanly
+    const recovered = await b.mcp("board_read", { for: "claude", repo: "shop" });
     expect(recovered).toContain("ANSWERS TO YOUR POSTS");
     expect(recovered).toContain("Hold off");
     expect(b.post(failId).pickup).toBe("picked-up");
 
-    // If runT3Action throws, the claim is released too and bodo_post recovers the answer
+    // If runT3Action throws, the claim is released too and board_post recovers the answer
     const origRun = b.hub.runT3Action;
     b.hub.runT3Action = async (req) => {
       b.sent.push(req);
@@ -657,7 +657,7 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     releaseSend!();
     await Bun.sleep(20);
     expect(b.post(throwId).pickup).toBe("waiting");
-    const recoveredPost = await b.mcp("bodo_post", { ...at, state: "working", message: "After crash" });
+    const recoveredPost = await b.mcp("board_post", { ...at, state: "working", message: "After crash" });
     expect(recoveredPost).toContain("Yes, ASAP");
     expect(b.post(throwId).pickup).toBe("picked-up");
     b.hub.runT3Action = origRun;
@@ -689,7 +689,7 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
 
     // Second answer arrives while "us-east" is still in flight
     await b.answer(multiId, "actually eu-west");
-    const midRead = await b.mcp("bodo_reply", { post_id: multiId });
+    const midRead = await b.mcp("board_reply", { post_id: multiId });
     expect(midRead).toContain("actually eu-west");
     expect(midRead).not.toContain("us-east");
     // Not all of it is there until the first one has landed
@@ -700,8 +700,8 @@ test("an answer being sent to T3 isn't handed over twice during the in-flight wi
     releaseSend!();
     await Bun.sleep(GRACE * 4);
     expect(b.sent).toHaveLength(sentBefore);
-    expect(await b.mcp("bodo_reply", { post_id: multiId })).toContain("us-east");
-    expect(await b.mcp("bodo_reply", { post_id: multiId })).toContain("actually eu-west");
+    expect(await b.mcp("board_reply", { post_id: multiId })).toContain("us-east");
+    expect(await b.mcp("board_reply", { post_id: multiId })).toContain("actually eu-west");
   } finally {
     b.stop();
   }
@@ -712,7 +712,7 @@ test("a missing thread_id comes only from the agent's own earlier post, never fr
   try {
     // Its own unique active row names the thread
     b.sync("studio", [b.thread("t-pres", { runStatus: "idle" })]);
-    await b.mcp("bodo_post", {
+    await b.mcp("board_post", {
       agent: "claude",
       host: "studio",
       repo: "shop",
@@ -722,7 +722,7 @@ test("a missing thread_id comes only from the agent's own earlier post, never fr
       message: "Starting feature A",
     });
 
-    const inferredMcp = await b.mcp("bodo_post", {
+    const inferredMcp = await b.mcp("board_post", {
       agent: "claude",
       host: "studio",
       repo: "shop",
@@ -751,7 +751,7 @@ test("a missing thread_id comes only from the agent's own earlier post, never fr
     );
 
     // Two distinct active presence threads on the same host+repo -> ambiguous without branch, unambiguous with branch
-    await b.mcp("bodo_post", {
+    await b.mcp("board_post", {
       agent: "claude",
       host: "studio",
       repo: "shop",
@@ -780,9 +780,9 @@ test("a missing thread_id comes only from the agent's own earlier post, never fr
     expect(narrowedPres.threadId).toBe("t-pres-2");
 
     // One live thread in the same project is not proof: this agent may be running outside T3
-    b.sync("studio", [b.thread("t-live", { projectTitle: "bodo", provider: "claudeAgent", runStatus: "running" })]);
-    const outside = await b.mcp("bodo_post", {
-      agent: "claude-code", host: "studio", repo: "bodo", state: "needs-you", message: "Ready to merge?",
+    b.sync("studio", [b.thread("t-live", { projectTitle: "board", provider: "claudeAgent", runStatus: "running" })]);
+    const outside = await b.mcp("board_post", {
+      agent: "claude-code", host: "studio", repo: "board", state: "needs-you", message: "Ready to merge?",
       choices: ["Merge", "Hold"], recommended: "Merge",
     });
     const outsideId = outside.match(/post_\w+/)![0];
@@ -813,15 +813,15 @@ test("a T3 agent is told its started posts aren't needed, unless it claims files
   try {
     b.sync("studio", [b.thread("t1", { runStatus: "running" })]);
     const working = { agent: "shop-orchestrator", host: "studio", repo: "shop", state: "working", message: "Starting" };
-    expect(await b.mcp("bodo_post", { ...working, thread_id: "t1" })).toContain("skip `working` posts");
-    expect(await b.mcp("bodo_post", { ...working, thread_id: "t1", touches: ["src/a.ts"] })).not.toContain("skip `working`");
-    expect(await b.mcp("bodo_post", { ...working, agent: "cron", host: "laptop" })).not.toContain("skip `working`");
+    expect(await b.mcp("board_post", { ...working, thread_id: "t1" })).toContain("skip `working` posts");
+    expect(await b.mcp("board_post", { ...working, thread_id: "t1", touches: ["src/a.ts"] })).not.toContain("skip `working`");
+    expect(await b.mcp("board_post", { ...working, agent: "cron", host: "laptop" })).not.toContain("skip `working`");
   } finally {
     b.stop();
   }
 });
 
-test("bodo_read and /api/read return compact output by default and full output with full=true", async () => {
+test("board_read and /api/read return compact output by default and full output with full=true", async () => {
   // The answer has to be there still when it is read, however long that takes
   const b = start({ deliveryGraceMs: 60_000 });
   try {
@@ -868,7 +868,7 @@ test("bodo_read and /api/read return compact output by default and full output w
     }
 
     // Compact read with `for` (default limit=5)
-    const compactFor = await b.mcp("bodo_read", { for: "claude" });
+    const compactFor = await b.mcp("board_read", { for: "claude" });
     expect(compactFor).toContain("ANSWERS TO YOUR POSTS (1");
     expect(compactFor).toContain("Yes, 30d");
     expect(compactFor).toContain("FOR YOU (1):");
@@ -884,7 +884,7 @@ test("bodo_read and /api/read return compact output by default and full output w
     expect(compactFor).toContain("Compact view. Pass full=true (or limit=N) for full stream, recent threads, and hosts.");
 
     // Compact read without `for` (default limit=8)
-    const compactDefault = await b.mcp("bodo_read", {});
+    const compactDefault = await b.mcp("board_read", {});
     expect(compactDefault).toContain("RECENT STREAM (8):");
     expect(compactDefault).not.toContain("RECENT T3 THREADS");
     expect(compactDefault).not.toContain("T3 HOSTS:");
@@ -892,7 +892,7 @@ test("bodo_read and /api/read return compact output by default and full output w
     expect(compactDefault).toContain("[thread:t-active]");
 
     // Full read via MCP restores recent threads, hosts, full stream, and stream [thread:...] tags
-    const fullMcp = await b.mcp("bodo_read", { full: true });
+    const fullMcp = await b.mcp("board_read", { full: true });
     expect(fullMcp).toContain("RECENT T3 THREADS (1):");
     expect(fullMcp).toContain("Old finished thread");
     expect(fullMcp).toContain("[thread:t-recent]");
@@ -922,7 +922,7 @@ test("bodo_read and /api/read return compact output by default and full output w
 test("needs-you post pointing back to the T3 thread gets a self-contained card hint", async () => {
   const b = start();
   try {
-    const res = await b.mcp("bodo_post", {
+    const res = await b.mcp("board_post", {
       agent: "claude",
       host: "studio",
       repo: "ppt",
@@ -934,7 +934,7 @@ test("needs-you post pointing back to the T3 thread gets a self-contained card h
     expect(res).toContain("points back to the thread");
     expect(res).toContain("details");
 
-    const clean = await b.mcp("bodo_post", {
+    const clean = await b.mcp("board_post", {
       agent: "claude",
       host: "studio",
       repo: "ppt",
@@ -962,7 +962,7 @@ test("human tasks (state='todo') stay silent, take questions saved for later, an
     const personal = await b.http(
       "POST",
       "/api/posts",
-      { agent: "you", source: "human", repo: "bodo", state: "todo", message: "Test iOS build on phone" },
+      { agent: "you", source: "human", repo: "board", state: "todo", message: "Test iOS build on phone" },
       { origin: b.base }
     );
     expect(personal.state).toBe("todo");
@@ -990,9 +990,9 @@ test("human tasks (state='todo') stay silent, take questions saved for later, an
     // Saving it for later never sends a second alert
     expect(alerts).toEqual([`post:${qId}`]);
 
-    // Compact bodo_read omits HUMAN TASKS; full=true includes them
-    expect(await b.mcp("bodo_read", {})).not.toContain("HUMAN TASKS");
-    expect(await b.mcp("bodo_read", { full: true })).toContain("HUMAN TASKS (2):");
+    // Compact board_read omits HUMAN TASKS; full=true includes them
+    expect(await b.mcp("board_read", {})).not.toContain("HUMAN TASKS");
+    expect(await b.mcp("board_read", { full: true })).toContain("HUMAN TASKS (2):");
 
     // 3. Completing personal task resolves it with NO T3 send
     await b.http("POST", `/api/posts/${personal.id}/resolve`, {}, { origin: b.base });
@@ -1005,7 +1005,7 @@ test("human tasks (state='todo') stay silent, take questions saved for later, an
     expect(b.hub.getState().todos).toHaveLength(0);
     expect(b.sent).toHaveLength(1);
     expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t-todo" });
-    expect(b.sent[0]!.message).toContain(`[Bodo reply to post:${qId}]`);
+    expect(b.sent[0]!.message).toContain(`[Board reply to post:${qId}]`);
     expect(b.sent[0]!.message).toContain("They did it");
     expect(b.sent[0]!.message).toContain("Send the 14 lab questions to Jacklyn");
   } finally {
@@ -1016,7 +1016,7 @@ test("human tasks (state='todo') stay silent, take questions saved for later, an
 test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without action_url, and long done posts", async () => {
   const b = start();
   try {
-    const generic = await b.mcp("bodo_post", {
+    const generic = await b.mcp("board_post", {
       agent: "claude",
       host: "studio",
       repo: "lvui",
@@ -1026,7 +1026,7 @@ test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without
     expect(generic).toContain("`lvui-orchestrator`");
     expect(generic).toContain("without `action_url`");
 
-    const withAction = await b.mcp("bodo_post", {
+    const withAction = await b.mcp("board_post", {
       agent: "lvui-orchestrator",
       host: "studio",
       repo: "lvui",
@@ -1036,7 +1036,7 @@ test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without
     });
     expect(withAction).not.toContain("Hint:");
 
-    const rawTid = await b.mcp("bodo_post", {
+    const rawTid = await b.mcp("board_post", {
       agent: "mos-captain",
       host: "mbp",
       repo: "os",
@@ -1048,7 +1048,7 @@ test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without
     });
     expect(rawTid).toContain("Avoid raw thread IDs in the headline");
 
-    const longDone = await b.mcp("bodo_post", {
+    const longDone = await b.mcp("board_post", {
       agent: "mos-captain",
       host: "mbp",
       repo: "os",
@@ -1102,7 +1102,7 @@ test("Rex context wins over T3 inference and scopes posts, pickup and done to th
     const post = await b.http("POST", "/api/posts", ask);
     expect(post).toMatchObject({ threadId: null, rexBlock: "block-A", rexSession: "shop" });
     expect(post.hints?.join(" ") ?? "").not.toContain("threadId");
-    const result = await b.mcp("bodo_post", { ...at, message: "Wait?", state: "blocked", rex_block: "block-B", rex_session: "other" });
+    const result = await b.mcp("board_post", { ...at, message: "Wait?", state: "blocked", rex_block: "block-B", rex_session: "other" });
     expect(result).not.toContain("thread_id");
     expect(b.hub.getState().needsYou).toContainEqual(expect.objectContaining({ rexBlock: "block-B", rexConnected: false }));
     expect(b.hub.getState().now.agents).toHaveLength(2);
@@ -1110,12 +1110,12 @@ test("Rex context wins over T3 inference and scopes posts, pickup and done to th
       expect((await b.http("POST", "/api/posts", { ...ask, ...extra })).error).toBeTruthy();
     }
     await b.answer(post.id);
-    await b.mcp("bodo_read", { for: at.agent, repo: at.repo, rex_block: "block-B" });
-    await b.mcp("bodo_read", { for: at.agent, repo: at.repo });
+    await b.mcp("board_read", { for: at.agent, repo: at.repo, rex_block: "block-B" });
+    await b.mcp("board_read", { for: at.agent, repo: at.repo });
     const other = await b.http("POST", "/api/posts", { ...ask, rexBlock: "block-B", state: "note" });
     expect(other.answers).toBeUndefined();
     expect(b.post(post.id).pickup).toBe("waiting");
-    const mine = await b.mcp("bodo_read", { for: at.agent, repo: at.repo, host: at.host, rex_block: "block-A" });
+    const mine = await b.mcp("board_read", { for: at.agent, repo: at.repo, host: at.host, rex_block: "block-A" });
     expect(mine).toContain("ANSWERS TO YOUR POSTS");
     expect(b.post(post.id).pickup).toBe("picked-up");
     await b.http("POST", "/api/posts", { ...ask, state: "working" });
@@ -1185,7 +1185,7 @@ test("Rex delivery is private, requires a matching receipt and permits retry aft
     expect(b.post(id).pickup).toBe("waiting");
     const latest = await receive();
     expect(latest.text).toContain("Actually, wait");
-    expect(await b.mcp("bodo_reply", { post_id: id })).toContain("your Rex pane");
+    expect(await b.mcp("board_reply", { post_id: id })).toContain("your Rex pane");
     await ack(latest, true);
     expect(b.post(id)).toMatchObject({ pickup: "picked-up", nudgedAt: expect.any(String) });
     expect((await ack(latest, true)).error).toBeTruthy();
@@ -1205,7 +1205,7 @@ test("Rex respects pickup during grace and releases a failed delivery on disconn
     const ask = () => b.ask({ ...target, threadId: undefined });
     const taken = await ask();
     await b.answer(taken);
-    await b.mcp("bodo_reply", { post_id: taken });
+    await b.mcp("board_reply", { post_id: taken });
     await Bun.sleep(GRACE * 2);
     expect(sent).toHaveLength(0);
     expect(b.post(taken)).toMatchObject({ pickup: "picked-up", nudgedAt: null });

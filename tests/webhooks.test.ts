@@ -95,7 +95,7 @@ test("validateWebhookUrl allows HTTPS and loopback/tailnet HTTP, blocks unsafe t
   expect(validateWebhookUrl("http://127.0.0.1:8787/hook").ok).toBe(true);
   expect(validateWebhookUrl("http://localhost:3000/hook").ok).toBe(true);
   expect(validateWebhookUrl("http://100.67.38.82:8080/hook").ok).toBe(true);
-  expect(validateWebhookUrl("http://grokbot.taile0f16.ts.net/hook").ok).toBe(true);
+  expect(validateWebhookUrl("http://grokbot.example.ts.net/hook").ok).toBe(true);
 
   expect(validateWebhookUrl("http://example.com/hook").ok).toBe(false);
   expect(validateWebhookUrl("http://169.254.169.254/latest/meta-data").ok).toBe(false);

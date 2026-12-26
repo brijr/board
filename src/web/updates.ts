@@ -35,7 +35,7 @@ export function updateChecker(build: string, onReady: (version: string) => void)
     const wait = checking ? CHECK_EVERY_MS : lastCheckedAt + CHECK_EVERY_MS - Date.now();
     clearTimeout(later);
     if (wait > 0) {
-      // Bodo may have come back with a new release since the last look
+      // Board may have come back with a new release since the last look
       later = setTimeout(check, wait);
       return;
     }

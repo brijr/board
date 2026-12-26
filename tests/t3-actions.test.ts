@@ -12,7 +12,7 @@ function writeExecutableScript(filePath: string, body: string): void {
 
 describe("T3 CLI service-state.json fallback", () => {
   test("prefers activeVersion from service-state.json when present, then falls back to newest version", () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-fallback-"));
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-t3-fallback-"));
     try {
       const older = path.join(dir, "runtime", "versions", "0.1.15-nightly", "t3");
       const active = path.join(dir, "runtime", "versions", "0.1.16-nightly", "t3");
@@ -43,7 +43,7 @@ describe("T3 CLI service-state.json fallback", () => {
   });
 
   test("retries once with activeVersion binary when primary t3 shim fails with ENOENT / exit 127", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-retry-"));
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-t3-retry-"));
     try {
       // Simulate a broken shim pointing to a pruned runtime version
       const staleShim = path.join(dir, "stale-t3");
@@ -77,7 +77,7 @@ describe("T3 CLI service-state.json fallback", () => {
   });
 
   test("falls back to newest installed version when service-state.json points to a pruned version", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-newest-"));
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-t3-newest-"));
     try {
       const missingPrimary = path.join(dir, "nonexistent-t3");
       const newestBin = path.join(dir, "runtime", "versions", "0.1.18-nightly", "t3");
@@ -105,7 +105,7 @@ describe("T3 CLI service-state.json fallback", () => {
   });
 
   test("prefers desktop t3Home/bin/t3 ahead of runtime/versions and falls back on MigrationError", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-migration-"));
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-t3-migration-"));
     try {
       const stalePrimary = path.join(dir, "stale-primary-t3");
       const desktopBin = path.join(dir, "bin", "t3");
@@ -116,8 +116,8 @@ describe("T3 CLI service-state.json fallback", () => {
 echo call >> "${callsFile}"
 cat >&2 <<'EOF'
 [20:47:24.619] ERROR (#2): MigrationError: This T3 Code build does not support database migration 149_HomeWidgetInlineWorkOutput. Its latest migration is 144.
-    at file:///Users/brijr/.t3/runtime/versions/0.1.17-nightly.20261214.6214/binCli.mjs:3589:42
-    at checkMigrations (file:///Users/brijr/.t3/runtime/versions/0.1.17-nightly.20261214.6214/binCli.mjs:3589:539)
+    at file:///Users/you/.t3/runtime/versions/0.1.17-nightly.20261214.6214/binCli.mjs:3589:42
+    at checkMigrations (file:///Users/you/.t3/runtime/versions/0.1.17-nightly.20261214.6214/binCli.mjs:3589:539)
 EOF
 exit 1
 `
@@ -153,7 +153,7 @@ exit 1
   });
 
   test("continues past outdated desktop bin/t3 to newer runtime/versions on MigrationError", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-desktop-old-"));
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-t3-desktop-old-"));
     try {
       const missingPrimary = path.join(dir, "missing-t3");
       const oldDesktopBin = path.join(dir, "bin", "t3");
@@ -182,8 +182,8 @@ exit 1
 
   test("strips Effect timestamps and JS stack frames from surfaced CLI errors", () => {
     const raw = `[20:47:24.619] ERROR (#2): MigrationError: This T3 Code build does not support database migration 149_HomeWidgetInlineWorkOutput. Its latest migration is 144.
-    at file:///Users/brijr/.t3/runtime/versions/0.1.17/binCli.mjs:3589:42
-    at checkMigrations (file:///Users/brijr/.t3/runtime/versions/0.1.17/binCli.mjs:3589:539)`;
+    at file:///Users/you/.t3/runtime/versions/0.1.17/binCli.mjs:3589:42
+    at checkMigrations (file:///Users/you/.t3/runtime/versions/0.1.17/binCli.mjs:3589:539)`;
 
     expect(formatT3CliError(raw)).toBe(
       "MigrationError: This T3 Code build does not support database migration 149_HomeWidgetInlineWorkOutput. Its latest migration is 144."

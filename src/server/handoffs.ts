@@ -56,19 +56,19 @@ const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /**
  * The message that wakes an agent. What the other agent wrote is quoted line by line, so nothing in
- * it can pass for Bodo, or for the human's answer.
+ * it can pass for Board, or for the human's answer.
  */
 export function handoffText(post: Post, opts: { byHuman: boolean; boardUrl: string }): string {
   const to = oneLine(post.to ?? "");
   const from = opts.byHuman ? "The human" : oneLine(post.agent);
   const where = [post.repo, post.branch].filter((x): x is string => Boolean(x)).map(oneLine).join(", ");
   const body = [post.message, post.details].filter(Boolean).join("\n\n");
-  const said = body.length > MAX_TEXT ? `${body.slice(0, MAX_TEXT)}…\n(The rest is on Bodo.)` : body;
+  const said = body.length > MAX_TEXT ? `${body.slice(0, MAX_TEXT)}…\n(The rest is on Board.)` : body;
   const did =
     post.state === "note" ? "handed you this" : post.state === "done" ? "finished something for you" : `sent you a ${post.state}`;
   const id = `post_id="${post.id}"`;
   return [
-    `[Bodo handoff post:${post.id}] ${from} ${did} on Bodo${where ? ` (${where})` : ""}.`,
+    `[Board handoff post:${post.id}] ${from} ${did} on Board${where ? ` (${where})` : ""}.`,
     said.replace(/^/gm, "> "),
     ...(opts.byHuman
       ? []
@@ -77,7 +77,7 @@ export function handoffText(post: Post, opts: { byHuman: boolean; boardUrl: stri
         ]),
     ...(post.state === "note"
       ? [
-          `Before you start, take it so nobody else does: bodo_reply(${id}, action="take", author="${to}"). When it is finished, or an answer is all it needs: bodo_reply(${id}, action="resolve", author="${to}", message="what you did"). Without those tools, POST {"author":"${to}"} to ${opts.boardUrl}/api/posts/${post.id}/take or /resolve.`,
+          `Before you start, take it so nobody else does: board_reply(${id}, action="take", author="${to}"). When it is finished, or an answer is all it needs: board_reply(${id}, action="resolve", author="${to}", message="what you did"). Without those tools, POST {"author":"${to}"} to ${opts.boardUrl}/api/posts/${post.id}/take or /resolve.`,
         ]
       : []),
     ...(opts.byHuman ? [] : ["Don't hand something back just to say you got it."]),
@@ -88,8 +88,8 @@ export function handoffText(post: Post, opts: { byHuman: boolean; boardUrl: stri
 export function wakeNote(post: Post, route: WakeRoute): string {
   const to = `@${oneLine(post.to ?? "")}`;
   const track =
-    post.state === "note" ? ` bodo_read(for="${oneLine(post.agent)}") shows whether it is open, taken or done.` : "";
+    post.state === "note" ? ` board_read(for="${oneLine(post.agent)}") shows whether it is open, taken or done.` : "";
   if (route.kind === "t3") return `Waking ${to} in its T3 thread on ${route.host}.${track}`;
   if (route.kind === "webhook") return `Waking ${to} through its webhook.${track}`;
-  return `${to} is not woken: ${route.why}. It waits in their next bodo_read(for="${oneLine(post.to ?? "")}").${track}`;
+  return `${to} is not woken: ${route.why}. It waits in their next board_read(for="${oneLine(post.to ?? "")}").${track}`;
 }

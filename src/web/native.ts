@@ -1,4 +1,7 @@
-/** The iPhone app around this page, when it is in there. The other side is ios/App/Bridge.swift. */
+/**
+ * The iPhone app around this page, when it is in there. The other side is ios/App/Bridge.swift. What they
+ * call each other by keeps the app's first name, since either can be older than the other.
+ */
 interface AppHandler {
   postMessage(message: object): Promise<unknown>;
 }

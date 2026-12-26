@@ -42,7 +42,7 @@ test("in the iPhone app the page leaves the swipe to itself and the taps to the 
       bodo: {
         async postMessage(message: { name: string }) {
           told.push(message);
-          if (message.name === "alerts") throw "Notifications are off for Bodo.";
+          if (message.name === "alerts") throw "Notifications are off for Board.";
           return { answers: [] };
         },
       },
@@ -54,7 +54,7 @@ test("in the iPhone app the page leaves the swipe to itself and the taps to the 
     haptic("medium");
     expect(told).toEqual([{ name: "tap", kind: "medium" }]);
     expect(await askApp<object>("take")).toEqual({ answers: [] });
-    expect(askApp("alerts", { on: true })).rejects.toThrow("Notifications are off for Bodo.");
+    expect(askApp("alerts", { on: true })).rejects.toThrow("Notifications are off for Board.");
   } finally {
     delete page.webkit;
   }

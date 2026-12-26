@@ -1,5 +1,6 @@
 // Keeps the last whole release of the app, so it opens at once and without the network, and Web Push.
 // Never touches /mcp, the live stream or anything of /api/* but pictures and icons.
+// The app's first name on purpose, here and in localStorage: a new one would lose what phones have saved
 const CACHE = "bodo-shell-v3";
 /** What never changes under its address, and how many of each to keep. Apart, so pictures don't push out icons. */
 const KEPT = {
@@ -68,7 +69,7 @@ async function download(path, version, hash) {
   throw new Error(`${url} is from another release`);
 }
 
-/** Saves the release Bodo has now, if it isn't here yet. The old one stays in use until all of it is. */
+/** Saves the release Board has now, if it isn't here yet. The old one stays in use until all of it is. */
 async function update() {
   const res = await fetch("/version.json", { cache: "no-store", signal: AbortSignal.timeout(CHECK_WAIT_MS) });
   if (!res.ok) throw new Error(`version.json: ${res.status}`);
@@ -102,7 +103,7 @@ function refresh() {
   return updating;
 }
 
-/** Shown when there is nothing saved and Bodo doesn't answer. Opens the app by itself once it does. */
+/** Shown when there is nothing saved and Board doesn't answer. Opens the app by itself once it does. */
 const unreachable = () =>
   new Response(
     `<!doctype html>
@@ -110,7 +111,7 @@ const unreachable = () =>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
-<title>Bodo</title>
+<title>Board</title>
 <script>
   try { document.documentElement.style.colorScheme = localStorage.getItem("bodo:theme") || ""; } catch {}
 </script>
@@ -120,7 +121,7 @@ const unreachable = () =>
   p { margin: 0 0 16px; max-width: 40ch; opacity: .65; }
   button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: CanvasText; color: Canvas; font: inherit; font-weight: 500; }
 </style>
-<h1>Can’t reach Bodo</h1>
+<h1>Can’t reach Board</h1>
 <p>Check that the computer it runs on is awake and that this device is on your tailnet. It opens by itself when it can.</p>
 <button onclick="location.reload()">Try again</button>
 <script>
@@ -199,7 +200,7 @@ self.addEventListener("message", (event) => {
   );
 });
 
-/** The number on the app's icon, which only an alert can change while Bodo is closed. */
+/** The number on the app's icon, which only an alert can change while Board is closed. */
 async function setBadge(count) {
   if (!Number.isInteger(count) || count < 0) return;
   try {
@@ -214,9 +215,9 @@ self.addEventListener("push", (event) => {
   } catch {}
   event.waitUntil(
     Promise.all([
-      self.registration.showNotification(message.title || "Bodo", {
+      self.registration.showNotification(message.title || "Board", {
         body: message.body || "",
-        tag: message.item || "bodo",
+        tag: message.item || "board",
         icon: "/icon-192.png",
         data: { item: message.item || null },
       }),

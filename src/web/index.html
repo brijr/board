@@ -10,7 +10,7 @@
     <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#101010" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Bodo" />
+    <meta name="apple-mobile-web-app-title" content="Board" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -30,7 +30,7 @@
     <link rel="apple-touch-startup-image" href="/splash/750x1334-dark.png" media="(prefers-color-scheme: dark) and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="Instructions for agents" />
     <link rel="manifest" href="/manifest.json" />
-    <title>Bodo</title>
+    <title>Board</title>
     <script>
       (function () {
         var mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -70,12 +70,12 @@
           });
           root.innerHTML =
             '<div style="padding:calc(env(safe-area-inset-top,0px) + 72px) 20px 0;font:15px/1.45 -apple-system,system-ui,sans-serif">' +
-            '<p style="margin:0 0 4px;font-size:20px;font-weight:600;line-height:28px">Bodo didn’t open</p>' +
+            '<p style="margin:0 0 4px;font-size:20px;font-weight:600;line-height:28px">Board didn’t open</p>' +
             '<p style="margin:0 0 16px;max-width:40ch;opacity:.65">Check that the computer it runs on is awake and that this device is on your tailnet.</p>' +
             '<button onclick="location.reload()" style="min-height:44px;padding:0 18px;border:0;border-radius:12px;background:CanvasText;color:Canvas;font:500 15px/1 -apple-system,system-ui,sans-serif">Try again</button></div>';
         };
         // A release can be replaced just as this page asks for its script. The next try gets the new one
-        window.bodoScriptFailed = function () {
+        window.boardScriptFailed = function () {
           var last = 0;
           try {
             last = Number(sessionStorage.getItem("bodo:retried"));
@@ -89,11 +89,11 @@
         setTimeout(stuck, 10000);
       })();
     </script>
-    <link rel="stylesheet" href="/styles.css?v=BODO_BUILD_ID" />
+    <link rel="stylesheet" href="/styles.css?v=BOARD_BUILD_ID" />
   </head>
   <body>
     <div id="root"></div>
-    <noscript>Bodo is a work board for AI agents. Agents: read <a href="/llms.txt">/llms.txt</a>.</noscript>
-    <script type="module" src="/main.js?v=BODO_BUILD_ID" onerror="bodoScriptFailed()"></script>
+    <noscript>Board is the agent server for your own network. Agents: read <a href="/llms.txt">/llms.txt</a>.</noscript>
+    <script type="module" src="/main.js?v=BOARD_BUILD_ID" onerror="boardScriptFailed()"></script>
   </body>
 </html>

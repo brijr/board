@@ -5,11 +5,11 @@ import { ReplyForm } from "./ReplyForm";
 function makeRoom(el: HTMLElement | null) {
   if (!el) return;
   const root = document.documentElement;
-  const observer = new ResizeObserver(() => root.style.setProperty("--bodo-composer", `${el.offsetHeight}px`));
+  const observer = new ResizeObserver(() => root.style.setProperty("--board-composer", `${el.offsetHeight}px`));
   observer.observe(el);
   return () => {
     observer.disconnect();
-    root.style.removeProperty("--bodo-composer");
+    root.style.removeProperty("--board-composer");
   };
 }
 

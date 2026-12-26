@@ -59,8 +59,8 @@ export interface StoredT3Node {
 }
 
 export function defaultDbPath(): string {
-  const dir = process.env.BODO_HOME || path.join(os.homedir(), ".bodo");
-  return path.join(dir, "bodo.sqlite");
+  const dir = process.env.BOARD_HOME || path.join(os.homedir(), ".board");
+  return path.join(dir, "board.sqlite");
 }
 
 function makeId(prefix: string): string {
@@ -983,10 +983,10 @@ export class BoardDb {
   }
 
   /**
-   * If a T3 thread's run fails immediately after Bodo nudged a human answer into it,
+   * If a T3 thread's run fails immediately after Board nudged a human answer into it,
    * the agent never processed that answer. Clear `nudged_at` and `picked_up_at` (only
    * when `picked_up_at` came from that nudge itself) so the UI can flag it for retry
-   * and the agent's next `bodo_read` / `bodo_post` hands the answer over again.
+   * and the agent's next `board_read` / `board_post` hands the answer over again.
    */
   reopenFailedDelivery(threadId: string, failedAt: string, windowMs?: number): string[] {
     const rows = this.db

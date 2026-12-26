@@ -14,7 +14,7 @@ export function tsnetSourceDir(): string {
 
 export function tsnetBinaryPath(): string {
   const ext = process.platform === "win32" ? ".exe" : "";
-  return path.join(boardHomeDir(), "bin", `bodo-tsnet${ext}`);
+  return path.join(boardHomeDir(), "bin", `board-tsnet${ext}`);
 }
 
 export function tsnetStateDir(hostname: string): string {
@@ -216,7 +216,7 @@ export async function startTsnetProxy(
       if (!readySettled) {
         resolveReady({
           ok: false,
-          error: lastErr || `bodo-tsnet exited with code ${code}`,
+          error: lastErr || `board-tsnet exited with code ${code}`,
         });
         return;
       }

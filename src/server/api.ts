@@ -192,7 +192,7 @@ export async function handleApiRequest(
     return json(hub.posts({ q: query, repo: q("repo"), kind, limit: Number(q("limit")) || undefined, cursor }, scope));
   }
 
-  // The same plain-text summary MCP agents get from bodo_read
+  // The same plain-text summary MCP agents get from board_read
   if (pathname === "/api/read" && req.method === "GET") {
     const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
     const opts = {
@@ -255,7 +255,7 @@ export async function handleApiRequest(
       return json({ agent: target, answered, handoffs });
     }
 
-    const lines: string[] = [`Bodo inbox for ${target} (${effectiveBoardUrl}):`];
+    const lines: string[] = [`Board inbox for ${target} (${effectiveBoardUrl}):`];
     if (answered.length > 0) {
       lines.push("", `ANSWERS (${answered.length}):`, ...formatAnswers(answered));
     }
@@ -271,7 +271,7 @@ export async function handleApiRequest(
     });
   }
 
-  // Filtered per-agent SSE stream with Last-Event-ID resume (used by `bodo watch --for <agent>`).
+  // Filtered per-agent SSE stream with Last-Event-ID resume (used by `board watch --for <agent>`).
   if (pathname === "/api/events/agent" && req.method === "GET") {
     const target = url.searchParams.get("for")?.trim().replace(/^@/, "");
     if (!target) {
@@ -774,7 +774,7 @@ export async function handleApiRequest(
   }
 
   if (pathname.startsWith("/api/t3/signin") || pathname === "/api/t3/confirm") {
-    if (scope) return json({ error: "Letting Bodo into T3 is only possible on the primary board." }, 403);
+    if (scope) return json({ error: "Letting Board into T3 is only possible on the primary board." }, 403);
     if (pathname === "/api/t3/confirm" && req.method === "POST") {
       const body = await readJson<{ ticket?: unknown; is?: unknown }>(req);
       return json({ ok: hub.signIns.confirm(body?.ticket, body?.is) });
@@ -818,7 +818,7 @@ export async function handleApiRequest(
       const relayErr = scope.policy.validateRelayUrl(body.relayUrl);
       if (relayErr) return json({ error: relayErr }, 403);
     }
-    // Letting Bodo further into T3 is only for the primary board
+    // Letting Board further into T3 is only for the primary board
     const signIn = !scope && ["off", "on", "partly", "ended"].includes(String(body.signIn?.state)) ? body.signIn! : null;
     hub.syncT3Node({
       host: syncHost,

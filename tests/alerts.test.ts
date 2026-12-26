@@ -178,8 +178,8 @@ describe("approval burst coalescing", () => {
   });
 
   test("approval cooldown survives hub restart via SQLite persistence", () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-alert-restart-"));
-    const dbPath = path.join(dir, "bodo.sqlite");
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-alert-restart-"));
+    const dbPath = path.join(dir, "board.sqlite");
     try {
       const db1 = new BoardDb(dbPath);
       const hub1 = new BoardHub(db1, {
@@ -317,7 +317,7 @@ describe("stop alert noise reduction", () => {
     }
   });
 
-  test("answering a Bodo question for a stopped thread does not immediately trigger a spurious t3stop alert", () => {
+  test("answering a question on the board for a stopped thread does not immediately trigger a spurious t3stop alert", () => {
     const running = startBoardServer({
       port: 0,
       dbPath: ":memory:",
@@ -349,12 +349,12 @@ describe("stop alert noise reduction", () => {
       ]);
       expect(alerts).toEqual([`post:${post.id}`]);
 
-      // Human answers on Bodo before the delivery nudge wakes T3: no t3stop should fire
+      // Human answers on Board before the delivery nudge wakes T3: no t3stop should fire
       running.hub.createReply({ postId: post.id, message: "Yes, merge", source: "human" });
       expect(alerts).toEqual([`post:${post.id}`]);
       expect(running.hub.getState().needsYou.filter((i) => i.id.startsWith("t3stop:"))).toHaveLength(0);
 
-      // A later, new stop after the reply without posting to Bodo DOES fire
+      // A later, new stop after the reply without posting to Board DOES fire
       const laterStop = new Date(Date.now() + 5_000).toISOString();
       syncThreads(running.hub, [
         makeThread("orch", {
@@ -463,7 +463,7 @@ describe("stop alert noise reduction", () => {
 });
 
 describe("T3LocalReader direct-human detection and stable stop fields", () => {
-  test("distinguishes direct human chat from Bodo replies, agent relays, and automated triggers", () => {
+  test("distinguishes direct human chat from Board replies, agent relays, and automated triggers", () => {
     expect(isDirectHumanMessage({ createdBy: "user", creationSource: "web", text: "yes" })).toBe(true);
     expect(
       isDirectHumanMessage({ createdBy: "user", creationSource: "mobile", text: "plan it out" })
@@ -479,7 +479,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       isDirectHumanMessage({
         createdBy: "agent",
         creationSource: "mcp",
-        text: "[Bodo reply to post:post_123] The human answered your question on Bodo.",
+        text: "[Board reply to post:post_123] The human answered your question on Board.",
       })
     ).toBe(false);
     expect(
@@ -515,13 +515,13 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       })
     ).toBe(false);
     // Legacy rows without createdBy/creationSource fall back to prefix checks
-    expect(isDirectHumanMessage({ text: "[Bodo reply to post:post_1] Answer" })).toBe(false);
+    expect(isDirectHumanMessage({ text: "[Board reply to post:post_1] Answer" })).toBe(false);
     expect(isDirectHumanMessage({ text: "[T3 Code: the agent in T3 thread x] hi" })).toBe(false);
     expect(isDirectHumanMessage({ text: "can i add you to slack?" })).toBe(true);
   });
 
   test("reads latestMessageId, latestMessageAt, lastRunOrdinal, and lastHumanMessageAt from T3 SQLite", async () => {
-    const t3Home = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-alerts-"));
+    const t3Home = mkdtempSync(path.join(os.tmpdir(), "board-t3-alerts-"));
     mkdirSync(path.join(t3Home, "userdata"));
     const db = new Database(getT3DbPath(t3Home), { create: true });
     db.exec(`
@@ -531,10 +531,10 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, updated_at, deleted_at, archived_at, payload_json);
       CREATE TABLE orchestration_v2_projection_messages (message_id, thread_id, role, created_at, updated_at, payload_json);
       CREATE TABLE projection_thread_pull_requests (thread_id, repository, number, url);
-      INSERT INTO projection_projects VALUES ('p', 'bodo', '/bodo', '2026-12-02T10:00:00Z', NULL, NULL);
+      INSERT INTO projection_projects VALUES ('p', 'board', '/board', '2026-12-02T10:00:00Z', NULL, NULL);
     `);
 
-    // Thread 1: human chatted directly, then a Bodo reply arrived; assistant stopped
+    // Thread 1: human chatted directly, then an answer from the board arrived; assistant stopped
     db.query(
       "INSERT INTO orchestration_v2_projection_threads VALUES ('t-human', 'p', 'MSA-1', 'antigravity', '2026-12-02T10:05:00.000Z', NULL, NULL, '{}')"
     ).run();
@@ -546,7 +546,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
     ).run(JSON.stringify({ createdBy: "user", creationSource: "web", text: "can i add you to slack?" }));
     db.query(
       "INSERT INTO orchestration_v2_projection_messages VALUES ('u2', 't-human', 'user', '2026-12-02T10:02:00.000Z', '2026-12-02T10:02:00.000Z', ?)"
-    ).run(JSON.stringify({ createdBy: "agent", creationSource: "mcp", text: "[Bodo reply to post:post_1] ok" }));
+    ).run(JSON.stringify({ createdBy: "agent", creationSource: "mcp", text: "[Board reply to post:post_1] ok" }));
     db.query(
       "INSERT INTO orchestration_v2_projection_messages VALUES ('a1', 't-human', 'assistant', '2026-12-02T10:02:10.000Z', '2026-12-02T10:02:15.000Z', ?)"
     ).run(JSON.stringify({ text: "Want me to wire that up?" }));
@@ -662,7 +662,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
     }
   });
 
-  test("t3stop does not create choiceless cards for negated phrases or messages referencing Bodo", () => {
+  test("t3stop does not create choiceless cards for negated phrases or messages referencing Board", () => {
     const db = new BoardDb(":memory:");
     const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });
     try {
@@ -676,17 +676,17 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
         threads: [
           makeThread("t-neg", {
             runStatus: "completed",
-            latestMessage: "Nothing needs your input on Bodo right now.",
-            latestMessageFull: "Nothing needs your input on Bodo right now.",
+            latestMessage: "Nothing needs your input on Board right now.",
+            latestMessageFull: "Nothing needs your input on Board right now.",
             latestMessageId: "m-neg",
             latestMessageAt: now,
             updatedAt: now,
           }),
-          makeThread("t-bodo-ref", {
+          makeThread("t-board-ref", {
             runStatus: "completed",
-            latestMessage: "Nothing else is affected. Draft PR #106 is still waiting on your answer on Bodo.",
-            latestMessageFull: "Nothing else is affected. Draft PR #106 is still waiting on your answer on Bodo.",
-            latestMessageId: "m-bodo-ref",
+            latestMessage: "Nothing else is affected. Draft PR #106 is still waiting on your answer on Board.",
+            latestMessageFull: "Nothing else is affected. Draft PR #106 is still waiting on your answer on Board.",
+            latestMessageId: "m-board-ref",
             latestMessageAt: now,
             updatedAt: now,
           }),
@@ -705,7 +705,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
         .needsYou.filter((i) => i.kind === "t3-request")
         .map((i) => i.threadId);
       expect(ids).not.toContain("t-neg");
-      expect(ids).not.toContain("t-bodo-ref");
+      expect(ids).not.toContain("t-board-ref");
       expect(ids).toContain("t-real-stop");
     } finally {
       hub.stop();
@@ -779,7 +779,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
     }
   });
 
-  test("a T3 run failing right after a Bodo delivery reopens the answer for retry and next agent read", () => {
+  test("a T3 run failing right after a delivery reopens the answer for retry and next agent read", () => {
     const db = new BoardDb(":memory:");
     const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });
     try {

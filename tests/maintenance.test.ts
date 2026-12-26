@@ -8,8 +8,8 @@ import { runDailyMaintenance, startMaintenanceScheduler } from "../src/server/ma
 import { png } from "./png";
 
 test("backupTo creates a valid online SQLite backup containing live posts and replies", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-maint-test-"));
-  const dbPath = path.join(dir, "bodo.sqlite");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-maint-test-"));
+  const dbPath = path.join(dir, "board.sqlite");
   const backupPath = path.join(dir, "backups", "snapshot.sqlite");
   const db = new BoardDb(dbPath);
 
@@ -18,7 +18,7 @@ test("backupTo creates a valid online SQLite backup containing live posts and re
       {
         agent: "claude",
         host: "studio",
-        repo: "bodo",
+        repo: "board",
         state: "needs-you",
         message: "Ship daily backups?",
       },
@@ -41,7 +41,7 @@ test("backupTo creates a valid online SQLite backup containing live posts and re
       {
         agent: "codex",
         host: "studio",
-        repo: "bodo",
+        repo: "board",
         state: "note",
         message: "Second live post",
       },
@@ -75,19 +75,19 @@ test("backupTo creates a valid online SQLite backup containing live posts and re
 });
 
 test("runDailyMaintenance creates one daily backup per UTC day, prunes old daily backups, and preserves manual backups", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-maint-test-"));
-  const dbPath = path.join(dir, "bodo.sqlite");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-maint-test-"));
+  const dbPath = path.join(dir, "board.sqlite");
   const backupDir = path.join(dir, "backups");
   mkdirSync(backupDir, { recursive: true });
 
   const db = new BoardDb(dbPath);
   try {
     db.createPost(
-      { agent: "claude", host: "studio", repo: "bodo", state: "note", message: "Daily backup check" },
+      { agent: "claude", host: "studio", repo: "board", state: "note", message: "Daily backup check" },
       "studio"
     );
 
-    const manualBackup = path.join(backupDir, "bodo-20261201-224825.sqlite");
+    const manualBackup = path.join(backupDir, "board-20261201-224825.sqlite");
     writeFileSync(manualBackup, "manual-pre-deploy-backup");
 
     for (const day of ["20261125", "20261128", "20261130", "20261202"]) {
@@ -109,7 +109,7 @@ test("runDailyMaintenance creates one daily backup per UTC day, prunes old daily
 
     const filesAfterFirst = readdirSync(backupDir).sort();
     expect(filesAfterFirst).toEqual([
-      "bodo-20261201-224825.sqlite",
+      "board-20261201-224825.sqlite",
       "bodo-daily-20261130.sqlite",
       "bodo-daily-20261202.sqlite",
       "bodo-daily-20261203.sqlite",
@@ -266,8 +266,8 @@ test("prunePushLogs deletes old push logs while keeping recent ones", () => {
 });
 
 test("startMaintenanceScheduler runs after initialDelayMs and cleans up on stop", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-maint-test-"));
-  const dbPath = path.join(dir, "bodo.sqlite");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-maint-test-"));
+  const dbPath = path.join(dir, "board.sqlite");
   const backupDir = path.join(dir, "backups");
   const db = new BoardDb(dbPath);
   const handle = startMaintenanceScheduler(db, {

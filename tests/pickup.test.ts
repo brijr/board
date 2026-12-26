@@ -62,7 +62,7 @@ test("an answer is picked up when its agent receives it, and not before", async 
     expect(b.pickup(id)).toBe("waiting");
     // You looking at it, or another agent, isn't the asker
     await b.http("GET", `/api/posts/${id}`, undefined, { "sec-fetch-site": "none" });
-    await b.mcp("bodo_reply", { post_id: id, author: "codex" });
+    await b.mcp("board_reply", { post_id: id, author: "codex" });
     await b.http("GET", "/api/read?for=codex&repo=shop");
     await b.http("GET", "/api/read?for=claude");
     expect(b.pickup(id)).toBe("waiting");
@@ -72,12 +72,12 @@ test("an answer is picked up when its agent receives it, and not before", async 
     // A second answer is news again
     await b.answer(id, "Actually, no");
     expect(b.pickup(id)).toBe("waiting");
-    expect(await b.mcp("bodo_reply", { post_id: id })).toContain("Actually, no");
+    expect(await b.mcp("board_reply", { post_id: id })).toContain("Actually, no");
     expect(b.pickup(id)).toBe("picked-up");
 
     // Blocked on a wait when the answer comes in
     id = await b.ask();
-    const wait = b.mcp("bodo_reply", { post_id: id, wait_seconds: 5 });
+    const wait = b.mcp("board_reply", { post_id: id, wait_seconds: 5 });
     await Bun.sleep(50);
     await b.answer(id);
     expect(await wait).toContain("Yes");
@@ -86,13 +86,13 @@ test("an answer is picked up when its agent receives it, and not before", async 
     // Reading the board for its repo
     id = await b.ask();
     await b.answer(id);
-    await b.mcp("bodo_read", { for: "claude", repo: "shop" });
+    await b.mcp("board_read", { for: "claude", repo: "shop" });
     expect(b.pickup(id)).toBe("picked-up");
 
     // Posting again
     id = await b.ask();
     await b.answer(id);
-    expect(await b.mcp("bodo_post", { agent: "claude", host: "mbp", repo: "shop", message: "On it", state: "working" })).toContain("Answers to your earlier posts");
+    expect(await b.mcp("board_post", { agent: "claude", host: "mbp", repo: "shop", message: "On it", state: "working" })).toContain("Answers to your earlier posts");
     expect(b.pickup(id)).toBe("picked-up");
 
     // Posting over HTTP hands the answer over too
@@ -125,12 +125,12 @@ test("another session with the same name doesn't pick up an answer", async () =>
     await b.http("POST", "/api/posts", { agent: "claude", host: "pc", repo: "shop", branch: "b", state: "working", message: "Elsewhere" });
     await b.answer(id);
     // Same name and repo, so this read could be either
-    await b.mcp("bodo_read", { for: "claude", repo: "shop" });
+    await b.mcp("board_read", { for: "claude", repo: "shop" });
     expect(b.pickup(id)).toBe("waiting");
-    await b.mcp("bodo_post", { agent: "claude", host: "pc", repo: "shop", message: "Elsewhere still", state: "working" });
-    await b.mcp("bodo_post", { agent: "claude", host: "mbp", repo: "shop", thread_id: "t2", message: "Other thread", state: "working" });
+    await b.mcp("board_post", { agent: "claude", host: "pc", repo: "shop", message: "Elsewhere still", state: "working" });
+    await b.mcp("board_post", { agent: "claude", host: "mbp", repo: "shop", thread_id: "t2", message: "Other thread", state: "working" });
     expect(b.pickup(id)).toBe("waiting");
-    await b.mcp("bodo_reply", { post_id: id, author: "Claude" });
+    await b.mcp("board_reply", { post_id: id, author: "Claude" });
     expect(b.pickup(id)).toBe("picked-up");
   } finally {
     b.stop();
@@ -207,8 +207,8 @@ test("a nudge sends the answer to the thread that asked, once; questions link to
 });
 
 test("answers from before pickups were recorded stay unknown", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-"));
-  const file = path.join(dir, "bodo.sqlite");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-"));
+  const file = path.join(dir, "board.sqlite");
   try {
     const first = new BoardDb(file);
     const ask = () => first.createPost({ agent: "claude", state: "needs-you", message: "Ship it?" }, "mbp").id;
@@ -247,8 +247,8 @@ test("answers from before pickups were recorded stay unknown", () => {
 });
 
 test("after an update, only the answer that was still on its way is owed, and nothing written on tasks", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-"));
-  const file = path.join(dir, "bodo.sqlite");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-"));
+  const file = path.join(dir, "board.sqlite");
   try {
     const before = new BoardDb(file);
     const post = (state: "todo" | "needs-you") => before.createPost({ agent: "claude", state, message: "Ship it?" }, "mbp").id;

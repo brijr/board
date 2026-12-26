@@ -36,7 +36,7 @@ test("Rex jump commands use the block's current session and a safe host label", 
 });
 
 test("Rex submit passes the exact pane as arguments and literal text on stdin, and checks exit status", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "bodo-rex-"));
+  const dir = mkdtempSync(join(tmpdir(), "board-rex-"));
   const fake = join(dir, "rex");
   const output = join(dir, "received.json");
   try {

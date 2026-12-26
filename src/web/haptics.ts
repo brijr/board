@@ -9,7 +9,7 @@
  */
 import { inApp, tellApp } from "./native";
 
-const SWITCH_ID = "bodo-haptic-switch";
+const SWITCH_ID = "board-haptic-switch";
 let switchLabel: HTMLLabelElement | null = null;
 let coarseQuery: MediaQueryList | null = null;
 

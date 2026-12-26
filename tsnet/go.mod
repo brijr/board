@@ -1,4 +1,4 @@
-module github.com/brijr/bodo/tsnet
+module github.com/brijr/board/tsnet
 
 go 1.27.4
 

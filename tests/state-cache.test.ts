@@ -13,10 +13,10 @@ function makePost(id: string, overrides: Partial<Post> = {}): Post {
   return {
     id,
     createdAt: "2026-12-20T23:00:00.000Z",
-    agent: "bodo-orchestrator",
+    agent: "board-orchestrator",
     source: "mcp",
     host: "mac-studio",
-    repo: "bodo",
+    repo: "board",
     branch: "main",
     topic: "wal-fix",
     to: null,
@@ -47,7 +47,7 @@ function makeThread(id: string): T3Thread {
     host: "mac-studio",
     t3Url: null,
     projectId: "proj-1",
-    projectTitle: "bodo",
+    projectTitle: "board",
     title: "Test thread",
     provider: "antigravity",
     branch: "main",
@@ -66,8 +66,8 @@ function makeThread(id: string): T3Thread {
 function makeState(overrides: Partial<BoardState> = {}): BoardState {
   return {
     generatedAt: "2026-12-20T23:00:00.000Z",
-    boardUrl: "https://bodo.taile0f16.ts.net",
-    mcpUrl: "https://bodo.taile0f16.ts.net/mcp",
+    boardUrl: "https://board.example.ts.net",
+    mcpUrl: "https://board.example.ts.net/mcp",
     hubHost: "mac-studio",
     needsYou: [],
     todos: [makePost("todo_1", { state: "todo", resolvedAt: null })],

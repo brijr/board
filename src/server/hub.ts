@@ -55,7 +55,7 @@ import { SignIns } from "./signins";
 import { executeLocalT3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
-import { closingAsk, refersToBodo, splitQuestion } from "./waiting";
+import { closingAsk, refersToBoard, splitQuestion } from "./waiting";
 import {
   sendWebhook,
   summarizePost,
@@ -113,7 +113,7 @@ function replyWords(post: Post): { did: string; about: string; reply: string } {
 export function taskStatus(post: Post): string[] {
   const said = lastWord(post)?.message;
   if (post.state !== "todo" || !said) return [];
-  const reply = `bodo_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
+  const reply = `board_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
   if (post.resolvedAt) {
     if (said === DONE) return ["They did it, so this is finished."];
     if (said === YOU_DO_IT) return ["They want you to do it yourself. That is their OK for what it says and nothing more. It is closed now."];
@@ -121,7 +121,7 @@ export function taskStatus(post: Post): string[] {
   }
   if (said === STILL_NEEDED) {
     return [
-      `They want to know whether this is still needed. If it isn't, close it: bodo_reply(post_id="${post.id}", action="resolve", author="${post.agent}"). If it is, write back on the same post with where things stand, in a line or two: ${reply}.`,
+      `They want to know whether this is still needed. If it isn't, close it: board_reply(post_id="${post.id}", action="resolve", author="${post.agent}"). If it is, write back on the same post with where things stand, in a line or two: ${reply}.`,
     ];
   }
   return [`It is still open on their board. If this needs an answer, write back on the same post: ${reply}.`];
@@ -197,11 +197,11 @@ export class BoardHub {
   private humanActiveWindowMinutes: number;
   private hasGracedStop = false;
   private localT3Refresh: (() => Promise<void>) | null = null;
-  /** Bodo's own sign-in to the T3 on this machine, which only the human can give. */
+  /** Board's own sign-in to the T3 on this machine, which only the human can give. */
   localSignIn: T3SignIn | null = null;
   readonly signIns = new SignIns(this);
   /**
-   * Answers that were typed on the board. Agents can write as anyone, and Bodo answers some
+   * Answers that were typed on the board. Agents can write as anyone, and Board answers some
    * questions itself. After a restart those that are left just wait their turn.
    */
   private typed = new Set<string>();
@@ -413,7 +413,7 @@ export class BoardHub {
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
             (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
-            !refersToBodo((t.latestMessageFull || t.latestMessage)!)
+            !refersToBoard((t.latestMessageFull || t.latestMessage)!)
           ) {
             const stopId = stopAlertId(t);
             const ask = closingAsk(t.latestMessageFull, t.latestMessage);
@@ -1016,7 +1016,7 @@ export class BoardHub {
       .listAgentSessions(to, since)
       .filter((s) => seesPost(s.scope) && (!policy || (policy.allowsHost(s.host) && policy.allowsPost(s))));
     const session = currentSession(sessions);
-    if (session === "several") return none("it is posting from several T3 threads at once, so send to one with bodo_t3");
+    if (session === "several") return none("it is posting from several T3 threads at once, so send to one with board_t3");
     if (!session) return none(unknown);
     if (session.threadId === post.threadId) return none("it is the thread you are in");
     const owner = threadOwner(to, this.db.listThreadAgents(session.threadId, since));
@@ -1081,7 +1081,7 @@ export class BoardHub {
     const isQuestion = post.state === "needs-you" || post.state === "blocked" || post.deferred;
     const last = this.db.lastByHuman(postId);
     if (last && !seen.replies.includes(last.id)) {
-      if (last.author === ALWAYS_AUTHOR) return `Bodo already answered ${quote(last.message)} for you.`;
+      if (last.author === ALWAYS_AUTHOR) return `Board already answered ${quote(last.message)} for you.`;
       return `You already ${isQuestion ? "answered" : "wrote"} ${quote(last.message)}.`;
     }
     if (!seen.open || !post.resolvedAt) return null;
@@ -1103,7 +1103,7 @@ export class BoardHub {
     if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {
       const words = replyWords(res.post);
       const text = [
-        `[Bodo reply to post:${res.post.id}] ${res.reply.source === "human" || res.reply.source === "cli" ? "The human" : res.reply.author} ${words.did} on Bodo.`,
+        `[Board reply to post:${res.post.id}] ${res.reply.source === "human" || res.reply.source === "cli" ? "The human" : res.reply.author} ${words.did} on Board.`,
         `${words.about}: ${res.post.message}`,
         `${words.reply}: ${res.reply.message}`,
         `Answered by ${res.reply.author} (source: ${res.reply.source}) at ${res.reply.createdAt}.`,
@@ -1158,7 +1158,7 @@ export class BoardHub {
       event: "test",
       boardUrl: this.boardUrl,
       agent: hook.agent,
-      text: `Test ping from Bodo (${this.boardUrl}) — webhook delivery for ${hook.agent} is working.`,
+      text: `Test ping from Board (${this.boardUrl}) — webhook delivery for ${hook.agent} is working.`,
     });
     return res;
   }
@@ -1458,7 +1458,7 @@ export class BoardHub {
     const now = Date.now();
     const age = now - Date.parse(run.sentAt);
     const state = res?.ok ? (res.output as T3Run | null | undefined) : null;
-    // T3 may take a moment to write a run down. A machine with an older Bodo doesn't know the question
+    // T3 may take a moment to write a run down. A machine with an older version doesn't know the question
     const cantSay = res?.ok ? !state && age > this.deliveryGraceMs * 4 : /^Unknown T3 action/.test(res?.error ?? "");
     const outcome = state ? outcomeOf(state, run.steered) : res?.ok ? "early" : "going";
     const others = { ...row, runs: row.runs.filter((r) => r.runId !== runId) };
@@ -1564,10 +1564,10 @@ export class BoardHub {
     const words = replyWords(post);
     const newest = post.replies.findLast(byHuman)!;
     const formattedMessage = [
-      `[Bodo reply to post:${post.id}] ${
+      `[Board reply to post:${post.id}] ${
         latest.author === ALWAYS_AUTHOR
-          ? "The human always says yes to this kind of question here, so Bodo answered it for them."
-          : `The human ${words.did} on Bodo.`
+          ? "The human always says yes to this kind of question here, so Board answered it for them."
+          : `The human ${words.did} on Board.`
       }`,
       `${words.about}: ${post.message}`,
       ...unhad.map((r) => `${words.reply}: ${r.message}`),
@@ -1745,7 +1745,7 @@ export class BoardHub {
     return result;
   }
 
-  /** T3 only takes words from Bodo, so pictures go along as links that the agent can open on its machine. */
+  /** T3 only takes words from Board, so pictures go along as links that the agent can open on its machine. */
   private withPictures(req: T3ActionRequest, ids: string[]): T3ActionRequest {
     const images = this.db.findImages(ids);
     const scope = [...this.scopes.values()].find((s) => s.policy.allowsHost(req.host || this.hubHost));
@@ -1827,7 +1827,7 @@ export class BoardHub {
       const joinUrl = scope ? scope.boardUrl : this.boardUrl;
       return {
         ok: false,
-        error: `Unknown T3 host "${targetHost}". Run "bodo join ${joinUrl}" on that machine.`,
+        error: `Unknown T3 host "${targetHost}". Run "board join ${joinUrl}" on that machine.`,
       };
     }
     if (!node.relayUrl) {
@@ -1892,7 +1892,7 @@ export class BoardHub {
    * Whether a stopped T3 turn is still inside its brief post-stop grace period for
    * active back-and-forth human chat. If the agent replied within 15 minutes of a
    * direct human message, we wait `humanActiveWindowMinutes` (default 3m) before
-   * surfacing the unanswered question on Bodo — keeping live chat noise-free while
+   * surfacing the unanswered question on the board — keeping live chat noise-free while
    * still catching threads the human walked away from. Long unattended runs (>15m)
    * and autonomous threads surface immediately.
    */
@@ -1906,7 +1906,7 @@ export class BoardHub {
   }
 
   private sendMacosNotification(item: NeedsYouItem): void {
-    const title = `Bodo · ${item.state === "blocked" ? "Blocked" : "Needs You"}`;
+    const title = `Board · ${item.state === "blocked" ? "Blocked" : "Needs You"}`;
     const subtitle = [item.repo, item.host, item.actor].filter(Boolean).join(" · ");
     const body = item.message.replace(/\s+/g, " ").slice(0, 140);
     const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -1942,7 +1942,7 @@ function stopAlertId(t: T3Thread): string {
   return `t3stop:${t.host}:${t.id}:msg:${digest}`;
 }
 
-/** Whether a Bodo question for this thread was already answered/closed at or after this stop. */
+/** Whether a question on the board for this thread was already answered/closed at or after this stop. */
 function answeredAfterStop(resolvedAt: string | undefined, stopUpdatedAt: string): boolean {
   if (!resolvedAt) return false;
   const resolvedMs = Date.parse(resolvedAt);

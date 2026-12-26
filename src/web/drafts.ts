@@ -50,12 +50,13 @@ export function draftStore(storageKey: string): DraftStore {
   return store;
 }
 
+// Everything kept in the browser has the app's first name, or an update would lose what waits there
 /** Drafts of answers, on a question card and on the task it becomes when it is saved for later. */
 export const ANSWER_DRAFTS = "bodo:drafts:needs-you";
 
-/** An answer that is on its way, from the tap on it or on Send until Bodo has it. */
+/** An answer that is on its way, from the tap on it or on Send until Board has it. */
 export interface Outgoing {
-  /** What Bodo knows it by, so it is kept once however often it is sent. */
+  /** What Board knows it by, so it is kept once however often it is sent. */
   key: string;
   /** What it hides on the board while it can be undone. */
   id: string;

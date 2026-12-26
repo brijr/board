@@ -14,7 +14,7 @@ export interface ScopedListenerConfig {
   port: number;
   /** Optional bind address (default "127.0.0.1"). */
   hostname?: string;
-  /** Optional tsnet node hostname (e.g. "bodo-cag") to join a separate tailnet. */
+  /** Optional tsnet node hostname (e.g. "board-work") to join a separate tailnet. */
   tsnetName?: string;
   /** Optional public URL override. */
   url?: string;
@@ -41,7 +41,7 @@ export function normalizeScopeHost(host: string | null | undefined): string | nu
 }
 
 /**
- * Fail-closed isolation policy for a secondary Bodo listener (e.g. `bodo-cag`).
+ * Fail-closed isolation policy for a secondary listener (e.g. `board-work`).
  * Everything outside the configured host/repo boundary is denied by default.
  */
 export class ScopePolicy {

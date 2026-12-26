@@ -15,7 +15,7 @@ function hostOf(rawUrl: string): string {
   }
 }
 
-/** The agents Bodo wakes by calling a URL, because they don't run in T3. */
+/** The agents Board wakes by calling a URL, because they don't run in T3. */
 export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRefresh: () => void }) {
   const [hookFormOpen, setHookFormOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<string | null>(null);

@@ -1,6 +1,6 @@
 /**
  * Demo boards for editing the UI: fake data, in memory, rebuilt and reloaded on
- * save. Never touches dist/web, ~/.bodo or T3, so it is safe next to a live hub.
+ * save. Never touches dist/web, ~/.board or T3, so it is safe next to a live hub.
  */
 import { watch } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -52,7 +52,7 @@ interface Scenario {
   posts: DemoPost[];
   threads: DemoThread[];
   questions: T3WorkflowQuestion[];
-  /** Other machines, and what you let Bodo do on each. */
+  /** Other machines, and what you let Board do on each. */
   machines?: Array<[string, T3SignInStatus]>;
   /** Keep new work arriving. */
   live?: boolean;
@@ -414,7 +414,7 @@ function startScenario(s: Scenario, port: number): string {
     if (req.action === "show") return { ok: true, output: { messages: log } };
     if (req.action === "send") {
       log.push({ role: "user", text: req.message ?? "" });
-      const asked = /^\[Bodo reply to post:(\w+)\][^]*Still needed\?/.exec(req.message ?? "")?.[1];
+      const asked = /^\[Board reply to post:(\w+)\][^]*Still needed\?/.exec(req.message ?? "")?.[1];
       const post = asked && hub.db.getPost(asked);
       if (post) {
         setTimeout(() => hub.createReply({ postId: post.id, author: post.agent, message: "Yes, it is the last thing before Friday.", source: "mcp" }), 4000);

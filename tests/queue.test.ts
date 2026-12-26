@@ -9,13 +9,13 @@ const HOUR = 3_600_000;
 const spies: Array<{ mockRestore: () => void }> = [];
 let running: RunningBoardServer;
 let base: string;
-/** `deaf` lets everything through to Bodo and loses what it says back. */
+/** `deaf` lets everything through to Board and loses what it says back. */
 let line: "ok" | "off" | "deaf" | "silent";
 let asked: string[];
 let clock: number;
 
 const realFetch = globalThis.fetch;
-const bodo = (method: string, path: string, body?: unknown) =>
+const board = (method: string, path: string, body?: unknown) =>
   realFetch(`${base}${path}`, {
     method,
     headers: { "content-type": "application/json", origin: base },
@@ -55,11 +55,11 @@ afterEach(() => {
 
 const ask = async (message = "Ship it?") =>
   (await (
-    await bodo("POST", "/api/posts", { agent: "claude", host: "mbp", repo: "shop", state: "needs-you", message, choices: ["Yes", "No"] })
+    await board("POST", "/api/posts", { agent: "claude", host: "mbp", repo: "shop", state: "needs-you", message, choices: ["Yes", "No"] })
   ).json()) as Post;
-/** What you have said on it, as Bodo has it. */
+/** What you have said on it, as Board has it. */
 const said = async (postId: string) => {
-  const post = (await (await bodo("GET", `/api/posts/${postId}`)).json()) as Post;
+  const post = (await (await board("GET", `/api/posts/${postId}`)).json()) as Post;
   return post.replies.filter((r) => r.source === "human").map((r) => r.message);
 };
 
@@ -79,7 +79,7 @@ function device() {
     });
     /** Taps an answer on the card for `post` as the board showed it then. */
     const tap = async (post: Post, text: string, draftKey?: string) => {
-      const state = (await (await bodo("GET", "/api/state")).json()) as BoardState;
+      const state = (await (await board("GET", "/api/state")).json()) as BoardState;
       const item = state.needsYou.find((i) => i.id === `post:${post.id}`)!;
       const answer: Outgoing = {
         key: newSendKey(), id: item.id, text, about: "shop: Ship it?", to: answerTarget(item), draftKey, at: Date.now(),
@@ -153,8 +153,8 @@ test("a question that closed meanwhile, or that you answered elsewhere, is left 
   line = "off";
   await tap(closed, "Yes");
   await tap(answered, "Yes");
-  await bodo("POST", `/api/posts/${closed.id}/resolve`, {});
-  await bodo("POST", `/api/posts/${answered.id}/replies`, { author: "you", source: "human", message: "No", resolve: true });
+  await board("POST", `/api/posts/${closed.id}/resolve`, {});
+  await board("POST", `/api/posts/${answered.id}/replies`, { author: "you", source: "human", message: "No", resolve: true });
 
   line = "ok";
   await queue.flush();
@@ -292,6 +292,6 @@ test("one that takes a while says that it waits, and one that doesn't says nothi
   const slow = go("slow");
   await Bun.sleep(40);
   expect(changes.at(-1)).toEqual(["slow"]);
-  finish(new Unreachable("Could not reach Bodo."));
+  finish(new Unreachable("Could not reach Board."));
   expect(await slow).toBe("waiting");
 });

@@ -17,7 +17,7 @@ const isTailnet = (ip: string) =>
 /** The caller's tailnet address, or null when it isn't known to be one. */
 export function callerIp(req: Request, socketIp: string | undefined): string | null {
   let ip = socketIp?.replace(/^::ffff:/, "") ?? "";
-  // Only our own proxy (bodo-tsnet or tailscale serve) connects from here. It appends the real caller.
+  // Only our own proxy (board-tsnet or tailscale serve) connects from here. It appends the real caller.
   if (isLoopback(ip)) ip = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
   return isTailnet(ip) ? ip : null;
 }

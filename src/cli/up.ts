@@ -70,11 +70,11 @@ export async function runUp(flags: UpFlags): Promise<void> {
 
   const tsnetName = flags.name?.trim().toLowerCase() || undefined;
   const publicUrl =
-    (flags.url || process.env.BODO_PUBLIC_URL || "").trim().replace(/\/$/, "") || undefined;
+    (flags.url || process.env.BOARD_PUBLIC_URL || "").trim().replace(/\/$/, "") || undefined;
 
   if (tsnetName && !isValidTsnetHostname(tsnetName)) {
     console.error(
-      `Invalid --name "${flags.name}". Use lowercase letters, numbers, and hyphens (e.g. "bodo").`
+      `Invalid --name "${flags.name}". Use lowercase letters, numbers, and hyphens (e.g. "board").`
     );
     process.exit(1);
   }
@@ -90,7 +90,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
       const url = cfg.url || `http://127.0.0.1:${flags.port}`;
       console.log("");
       console.log(
-        `  ${ansi.green("●")} ${ansi.bold("Bodo")} ${ansi.dim(
+        `  ${ansi.green("●")} ${ansi.bold("Board")} ${ansi.dim(
           `service already running${svc.pid ? ` (pid ${svc.pid})` : ""}`
         )}`
       );
@@ -99,8 +99,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
       console.log(kvLine("MCP", ansi.cyan(link(`${url}/mcp`))));
       console.log("");
       console.log(
-        `  ${ansi.dim("Use")} ${ansi.bold("bodo watch")} ${ansi.dim("to follow live, or")} ${ansi.bold(
-          "bodo service restart"
+        `  ${ansi.dim("Use")} ${ansi.bold("board watch")} ${ansi.dim("to follow live, or")} ${ansi.bold(
+          "board service restart"
         )} ${ansi.dim("to reload.")}`
       );
       console.log("");
@@ -110,7 +110,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     const cfg = loadConfig();
     if (!isServiceInstalled() && !cfg.servicePrompted && !flags.noPrompt && process.stdin.isTTY) {
       console.log("");
-      const yes = await promptYesNo("Run Bodo in the background across reboots (launchd)?");
+      const yes = await promptYesNo("Run Board in the background across reboots (launchd)?");
       saveConfig({ ...cfg, servicePrompted: true });
       if (yes) {
         const installed = await installLaunchdService({
@@ -137,15 +137,15 @@ export async function runUp(flags: UpFlags): Promise<void> {
                 const mcpUrl = h.mcpUrl || `http://127.0.0.1:${flags.port}/mcp`;
                 const uiUrl = mcpUrl.replace(/\/mcp$/, "");
                 console.log("");
-                console.log(`  ${ansi.green("●")} ${ansi.bold("Bodo")} ${ansi.dim(`· ${hubHost} · launchd`)}`);
+                console.log(`  ${ansi.green("●")} ${ansi.bold("Board")} ${ansi.dim(`· ${hubHost} · launchd`)}`);
                 console.log("");
                 console.log(kvLine("UI", link(uiUrl)));
                 console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
                 console.log("");
                 console.log(
-                  `  ${ansi.dim("Manage with")} ${ansi.bold("bodo service status")} ${ansi.dim("/")} ${ansi.bold(
+                  `  ${ansi.dim("Manage with")} ${ansi.bold("board service status")} ${ansi.dim("/")} ${ansi.bold(
                     "uninstall"
-                  )} ${ansi.dim("· follow live with")} ${ansi.bold("bodo watch")}`
+                  )} ${ansi.dim("· follow live with")} ${ansi.bold("board watch")}`
                 );
                 console.log("");
                 return;
@@ -319,7 +319,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
   const mcpUrl = running.hub.mcpUrl;
 
   console.log("");
-  console.log(`  ${ansi.green("●")} ${ansi.bold("Bodo")} ${ansi.dim(`· ${hubHost}${t3Label}`)}`);
+  console.log(`  ${ansi.green("●")} ${ansi.bold("Board")} ${ansi.dim(`· ${hubHost}${t3Label}`)}`);
   console.log("");
   console.log(kvLine("UI", link(running.hub.boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));

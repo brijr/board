@@ -11,15 +11,15 @@ const ICONS = ["favicon.svg", "favicon.ico", "icon.svg", "icon-192.png", "icon-5
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), "bodo-web-"));
+  dir = mkdtempSync(path.join(tmpdir(), "board-web-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Writes a small release the way the build does. `stamp: false` stops before its list of files. */
 async function build(name: string, stamp = true): Promise<string> {
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, "index.html"), `<html><script src="/main.js?v=BODO_BUILD_ID"></script>${name}</html>`);
-  await writeFile(path.join(dir, "main.js"), `const build = "BODO_BUILD_ID"; // ${name} ${"x".repeat(2000)}`);
+  await writeFile(path.join(dir, "index.html"), `<html><script src="/main.js?v=BOARD_BUILD_ID"></script>${name}</html>`);
+  await writeFile(path.join(dir, "main.js"), `const build = "BOARD_BUILD_ID"; // ${name} ${"x".repeat(2000)}`);
   await writeFile(path.join(dir, "styles.css"), `/* ${name} */`);
   await writeFile(path.join(dir, "manifest.json"), "{}");
   await writeFile(path.join(dir, "sw.js"), "// worker");
@@ -28,7 +28,7 @@ async function build(name: string, stamp = true): Promise<string> {
 }
 
 const get = (web: WebFiles, url: string, headers: Record<string, string> = {}) =>
-  web.respond(new Request(`https://bodo.test${url}`, { headers }), new URL(url, "https://bodo.test"));
+  web.respond(new Request(`https://board.test${url}`, { headers }), new URL(url, "https://board.test"));
 
 describe("a release is served whole", () => {
   test("the page names its scripts by version, and the version follows the contents", async () => {
@@ -115,8 +115,8 @@ describe("a release is served whole", () => {
 test("the iPhone app gets everything in one page, and only again when it has changed", async () => {
   const page = async (name: string) => {
     await build(name, false);
-    const link = `<link rel="stylesheet" href="/styles.css?v=BODO_BUILD_ID" />`;
-    const script = `<script type="module" src="/main.js?v=BODO_BUILD_ID" onerror="x()"></script>`;
+    const link = `<link rel="stylesheet" href="/styles.css?v=BOARD_BUILD_ID" />`;
+    const script = `<script type="module" src="/main.js?v=BOARD_BUILD_ID" onerror="x()"></script>`;
     await writeFile(path.join(dir, "index.html"), `<html>${link}<body>${script}</body></html>`);
     return stampRelease(dir);
   };
@@ -150,7 +150,7 @@ test("the iPhone app gets everything in one page, and only again when it has cha
 /** Cache Storage, enough of it for the worker. */
 function cacheStorage() {
   const all = new Map<string, Map<string, Response>>();
-  const key = (k: string) => new URL(k, "https://bodo.test").href;
+  const key = (k: string) => new URL(k, "https://board.test").href;
   return {
     all,
     async open(name: string) {
@@ -168,7 +168,7 @@ function cacheStorage() {
   };
 }
 
-/** A phone with Bodo on it, and a line to a server that can be cut, left ringing or tampered with. */
+/** A phone with Board on it, and a line to a server that can be cut, left ringing or tampered with. */
 async function phone(caches = cacheStorage()) {
   const web = new WebFiles(dir);
   const line = {
@@ -177,7 +177,7 @@ async function phone(caches = cacheStorage()) {
     tamper: (_path: string, res: Response) => res,
   };
   const fetch = async (input: string | { url: string }, init: { signal?: AbortSignal } = {}) => {
-    const url = new URL(typeof input === "string" ? input : input.url, "https://bodo.test");
+    const url = new URL(typeof input === "string" ? input : input.url, "https://board.test");
     line.asked.push(url.pathname + url.search);
     if (line.state === "off") throw new TypeError("Load failed");
     if (line.state === "silent") {
@@ -194,7 +194,7 @@ async function phone(caches = cacheStorage()) {
   const send = await startWorker({ caches, fetch, AbortSignal, self: { clients: { claim: async () => {} } } });
   const ask = async (url: string, mode = "no-cors") => {
     const { answer, done } = await send("fetch", {
-      request: { method: "GET", url: new URL(url, "https://bodo.test").href, mode },
+      request: { method: "GET", url: new URL(url, "https://board.test").href, mode },
     });
     return { res: answer as Response | undefined, done };
   };
@@ -311,14 +311,14 @@ describe("the app on a phone", () => {
       p.line.state = state;
       const page = await p.open();
       expect(page.status).toBe(503);
-      expect(page.text).toContain("Can’t reach Bodo");
+      expect(page.text).toContain("Can’t reach Board");
       expect(page.text).toContain("Try again");
       await page.settled();
     }
-    // What a proxy says while Bodo restarts
+    // What a proxy says while Board restarts
     p.line.state = "ok";
     p.line.tamper = () => new Response("Bad Gateway", { status: 502 });
-    expect((await p.open()).text).toContain("Can’t reach Bodo");
+    expect((await p.open()).text).toContain("Can’t reach Board");
     p.line.tamper = (_, res) => res;
     expect((await p.open()).text).toContain("one");
   });

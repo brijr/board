@@ -14,7 +14,7 @@ import { alertAnswers } from "../src/shared/alert";
 import type { NeedsYouItem } from "../src/shared/types";
 import { b64, decrypt, ecdh, keyPair, text } from "./sealed";
 
-const TOPIC = "com.example.bodo";
+const TOPIC = "com.example.board";
 const PHONE = `apple:${"a1".repeat(32)}`;
 const phone = async () => ({
   keys: await keyPair(sealed.phone.publicKey, sealed.phone.privateKey),
@@ -128,7 +128,7 @@ const read = async ({ payload }: Sent) => {
   return JSON.parse(await decrypt(new Uint8Array(Buffer.from(payload.sealed, "base64")), keys, auth));
 };
 
-test("Bodo scrambles a notification into what the iPhone app is tested to read", async () => {
+test("Board scrambles a notification into what the iPhone app is tested to read", async () => {
   const made = await encryptPush(
     JSON.stringify(sealed.message),
     { p256dh: sealed.phone.publicKey, auth: sealed.phone.auth },
@@ -159,7 +159,7 @@ test("a question goes to Apple signed, scrambled, and with what it takes to answ
   expect(await crypto.subtle.verify(ecdsa, b.publicKey, b64(s), Buffer.from(`${h}.${c}`))).toBe(true);
 
   // Apple learns that there is a question, and nothing else
-  expect(payload.aps).toMatchObject({ alert: { title: "Bodo", body: "Has a question for you." }, "mutable-content": 1 });
+  expect(payload.aps).toMatchObject({ alert: { title: "Board", body: "Has a question for you." }, "mutable-content": 1 });
   expect(Object.keys(payload).sort()).toEqual(["aps", "sealed"]);
 
   const message = await read(b.sent[0]!);
@@ -208,7 +208,7 @@ test("a question that is hidden from notifications is hidden here too", async ()
   await b.ask({ message: "Ship the secret plan?" });
   await until(() => b.sent.length === 1);
   const message = await read(b.sent[0]!);
-  expect(message).toMatchObject({ title: "Bodo · Needs you", answers: null });
+  expect(message).toMatchObject({ title: "Board · Needs you", answers: null });
   expect(JSON.stringify(message)).not.toContain("secret");
 });
 
@@ -219,7 +219,7 @@ test("only the app can register as one, and only where there is a key", async ()
     { endpoint: `apple:${"a1".repeat(32)}/../../x` },
     { endpoint: "a1".repeat(32) },
     { topic: undefined },
-    { topic: "com.example.bodo\r\nx: y" },
+    { topic: "com.example.board\r\nx: y" },
     { keys: { p256dh: "AAAA", auth: sealed.phone.auth } },
   ]) {
     expect((await b.register(over)).status).toBe(400);
@@ -270,7 +270,7 @@ test("a phone with the app and the web app buzzes once, unless Apple turns it do
   const web = (name: string) => ({ endpoint: `${b.browser}/${name}`, topic: undefined });
   await b.register(web("phone"));
   await b.register(web("laptop"), "100.64.0.2");
-  // From before Bodo knew whose it was
+  // From before Board knew whose it was
   await b.register(web("unknown"), "");
   await b.register();
 
@@ -476,16 +476,16 @@ test("a long question still fits in what Apple carries", async () => {
 });
 
 test("the key is read from the file Apple gave, and a wrong one is no reason to stop", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "bodo-apple-"));
-  const before = process.env.BODO_HOME;
+  const dir = mkdtempSync(path.join(tmpdir(), "board-apple-"));
+  const before = process.env.BOARD_HOME;
   const said = console.error;
   stops.push(() => {
     rmSync(dir, { recursive: true, force: true });
-    if (before === undefined) delete process.env.BODO_HOME;
-    else process.env.BODO_HOME = before;
+    if (before === undefined) delete process.env.BOARD_HOME;
+    else process.env.BOARD_HOME = before;
     console.error = said;
   });
-  process.env.BODO_HOME = dir;
+  process.env.BOARD_HOME = dir;
   const lines: string[] = [];
   console.error = (line: string) => lines.push(line);
   writeFileSync(path.join(dir, "AuthKey_ABC123DEFG.p8"), "key");

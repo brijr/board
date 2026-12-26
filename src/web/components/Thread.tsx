@@ -89,10 +89,10 @@ function Entry({ avatar, children }: { avatar: React.ReactNode; children: React.
   const entrance = useContext(EntranceContext);
   const [enters] = useState(entrance);
   return (
-    <div data-enters={enters} className={cn(postGrid, "bodo-post group/post")}>
+    <div data-enters={enters} className={cn(postGrid, "board-post group/post")}>
       <div className={avatarColumn}>
         {avatar}
-        <span aria-hidden="true" className="bodo-thread-line my-1.5 w-[2px] flex-1 rounded-full bg-(--thread-line) group-last/post:hidden" />
+        <span aria-hidden="true" className="board-thread-line my-1.5 w-[2px] flex-1 rounded-full bg-(--thread-line) group-last/post:hidden" />
       </div>
       <div className="min-w-0 pb-5 group-last/post:pb-0">{children}</div>
     </div>

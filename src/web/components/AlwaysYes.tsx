@@ -6,7 +6,7 @@ import { alwaysLabel } from "../utils";
 import { SettingRow } from "./SettingRow";
 import { Button } from "./ui/button";
 
-/** What Bodo says yes to without asking, and the way to stop it. */
+/** What Board says yes to without asking, and the way to stop it. */
 export function AlwaysYes({ rules, onRefresh }: { rules: AlwaysRule[]; onRefresh: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -29,7 +29,7 @@ export function AlwaysYes({ rules, onRefresh }: { rules: AlwaysRule[]; onRefresh
       title="Always yes"
       hint={
         rules.length > 0
-          ? "Bodo answers these for you and lists each one in the feed."
+          ? "Board answers these for you and lists each one in the feed."
           : "Nothing yet. When an agent asks to merge or push, the question's … menu can make it always yes."
       }
     >

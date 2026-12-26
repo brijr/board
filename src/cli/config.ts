@@ -7,14 +7,14 @@ import type { ScopedListenerConfig } from "../server/scope";
 export interface BoardClientConfig {
   url?: string;
   servicePrompted?: boolean;
-  /** Optional isolated secondary listeners (e.g. bodo-cag) started alongside the main hub. */
+  /** Optional isolated secondary listeners (e.g. board-work) started alongside the main hub. */
   scopes?: ScopedListenerConfig[];
   /** For notifications in the iPhone app: where Apple's .p8 key is, and the team it belongs to. */
   apple?: { key: string; team: string };
 }
 
 export function boardHomeDir(): string {
-  return process.env.BODO_HOME || path.join(os.homedir(), ".bodo");
+  return process.env.BOARD_HOME || path.join(os.homedir(), ".board");
 }
 
 export function configPath(): string {
@@ -54,7 +54,7 @@ export function loadAppleKey({ apple } = loadConfig()): AppleKey | undefined {
 export function resolveHubUrl(flagUrl?: string): string {
   const raw =
     flagUrl ||
-    process.env.BODO_URL ||
+    process.env.BOARD_URL ||
     loadConfig().url ||
     "http://127.0.0.1:3333";
   return raw.replace(/\/$/, "");

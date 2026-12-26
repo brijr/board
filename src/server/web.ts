@@ -82,7 +82,7 @@ export class WebFiles {
     const name = url.pathname === "/" ? "/index.html" : path.posix.normalize(url.pathname);
     const type = MIME[path.extname(name)];
     if (!this.current) {
-      if (this.broken) return unavailable("Bodo is being updated. Try again in a moment.\n");
+      if (this.broken) return unavailable("Board is being updated. Try again in a moment.\n");
       if (!existsSync(path.join(this.dir, "index.html"))) {
         return unavailable("Web UI not built yet. Run `bun run build:web`.\n");
       }
@@ -96,7 +96,7 @@ export class WebFiles {
       ? [this.current, this.previous].find((r) => r?.version === version)
       : this.current;
     if (version && !release) {
-      return new Response("That version of Bodo is gone. Reload the page.\n", {
+      return new Response("That version of Board is gone. Reload the page.\n", {
         status: 404,
         headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
       });

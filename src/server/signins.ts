@@ -8,7 +8,7 @@ const MINUTE = 60_000;
 export const BACK_PATH = "/api/t3/signin/back";
 
 /**
- * Letting Bodo into the T3 on a machine. The machine itself makes the request and keeps what T3
+ * Letting Board into the T3 on a machine. The machine itself makes the request and keeps what T3
  * gives it, so the board only sends the human to T3's page and hands on what comes back.
  */
 export class SignIns {
@@ -35,12 +35,12 @@ export class SignIns {
     return known.is === is && known.until >= Date.now();
   }
 
-  /** Returns T3's page, where the human says what Bodo may do. */
+  /** Returns T3's page, where the human says what Board may do. */
   async start(host: string): Promise<StepResult> {
     const back = `${this.hub.boardUrl}${BACK_PATH}`;
     const { protocol, hostname } = new URL(back);
     if (protocol !== "https:" && hostname !== "127.0.0.1" && hostname !== "localhost") {
-      return { ok: false, error: "T3 only answers a Bodo that has an https address." };
+      return { ok: false, error: "T3 only answers a board that has an https address." };
     }
     const res = await this.step(host, { step: "start", back });
     if (!res.ok || !res.url || !res.state) return { ok: false, error: res.error ?? "T3 didn't answer. Try again." };
@@ -49,7 +49,7 @@ export class SignIns {
     const url = URL.canParse(res.url) ? new URL(res.url) : null;
     const same = !relay || new URL(relay).hostname === url?.hostname;
     if (!url || !same || !/^https?:$/.test(url.protocol) || url.pathname !== "/oauth/mcp/authorize" || url.searchParams.get("redirect_uri") !== back) {
-      return { ok: false, error: `The answer from ${host} doesn't look right, so Bodo stopped there.` };
+      return { ok: false, error: `The answer from ${host} doesn't look right, so Board stopped there.` };
     }
     const now = Date.now();
     for (const [state, { until }] of this.open) if (until < now) this.open.delete(state);
@@ -83,7 +83,7 @@ export class SignIns {
       return res;
     }
     const node = hub.db.getT3Node(host);
-    if (!node?.relayUrl || !node.payload.signIn) return { ok: false, error: `Bodo can't do this on ${host}. It may need a newer Bodo.` };
+    if (!node?.relayUrl || !node.payload.signIn) return { ok: false, error: `Board can't do this on ${host}. It may need a newer version of Board.` };
     try {
       const res = await fetch(`${node.relayUrl.replace(/\/$/, "")}/signin`, {
         method: "POST",
@@ -121,7 +121,7 @@ export function signInPage(title: string, text: string, boardUrl: string, status
 <main>
   <h1>${escape(title)}</h1>
   <p>${escape(text)}</p>
-  <a href="${escape(boardUrl)}/">Back to Bodo</a>
+  <a href="${escape(boardUrl)}/">Back to Board</a>
 </main>
 </html>`;
   return new Response(html, {

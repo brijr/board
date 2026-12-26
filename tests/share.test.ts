@@ -6,7 +6,7 @@ import { png } from "./png";
 const stops: Array<() => void> = [];
 afterEach(() => stops.splice(0).reverse().forEach((stop) => stop()));
 
-const BOARD = "https://bodo.example.ts.net";
+const BOARD = "https://board.example.ts.net";
 
 function board() {
   const running = startBoardServer({

@@ -25,7 +25,7 @@ interface SettingsPageProps {
   alertsEnabled: boolean;
   alertsHint: string;
   onToggleAlerts: () => void;
-  /** Alerts reach this device while Bodo is closed. */
+  /** Alerts reach this device while Board is closed. */
   pushOn: boolean;
   onTestAlert: () => void;
   showsQuestion: boolean;
@@ -100,7 +100,7 @@ function Machine({ node }: { node: T3NodeSummary }) {
   );
 }
 
-/** Whether this is an iPhone that could have the app, on a Bodo that can reach it. */
+/** Whether this is an iPhone that could have the app, on a board that can reach it. */
 function useOffersApp(): boolean {
   const [offers, setOffers] = useState(false);
   useEffect(() => {
@@ -115,7 +115,7 @@ function useOffersApp(): boolean {
 
 const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: "long", day: "numeric" });
 
-/** Whether Bodo may reach busy agents on a machine, and a way to change that. */
+/** Whether Board may reach busy agents on a machine, and a way to change that. */
 function Allowed({ node, onRefresh }: { node: T3NodeSummary; onRefresh: () => Promise<unknown> }) {
   const [removing, setRemoving] = useState(false);
   const { state = "none", until } = node.signIn ?? {};
@@ -192,7 +192,7 @@ export function SettingsPage({
   const hooks = state.hooks ?? [];
   const machines = state.nodes.toSorted((a, b) => Number(b.online) - Number(a.online) || a.host.localeCompare(b.host));
 
-  // Moves at once, and back if Bodo didn't take it
+  // Moves at once, and back if Board didn't take it
   const [picked, setPicked] = useState<Partial<BoardSettings>>({});
   async function change(pick: Partial<BoardSettings>) {
     haptic("light");
@@ -214,7 +214,7 @@ export function SettingsPage({
   const showsAllowed = whenBusy === "now" || machines.some((n) => n.signIn && n.signIn.state !== "off");
 
   return (
-    <div className="bodo-view-in pb-4">
+    <div className="board-view-in pb-4">
       <PageTitle onBack={onBack}>Settings</PageTitle>
 
       <SettingGroup title="This device">
@@ -223,9 +223,9 @@ export function SettingsPage({
           hint={
             alertsHint ||
             (pushOn
-              ? "Questions reach you here, even when Bodo is closed."
+              ? "Questions reach you here, even when Board is closed."
               : alertsEnabled
-                ? "On while Bodo is open."
+                ? "On while Board is open."
                 : "Get a notification when an agent needs you.")
           }
           checked={alertsEnabled}
@@ -269,9 +269,10 @@ export function SettingsPage({
         )}
         {offersApp && (
           <SettingRow
-            title="Bodo for iPhone"
+            title="Board for iPhone"
             hint="If you have built the app, this opens it on this board."
             control={
+              // The app's links keep its first name, which copies already on a phone know
               <Button
                 variant="outline"
                 size="sm"
@@ -341,7 +342,7 @@ export function SettingsPage({
                   ))}
                 </ul>
                 <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">
-                  This lets Bodo do anything in T3 that you can, and Bodo only uses it for what you write. T3 asks you
+                  This lets Board do anything in T3 that you can, and Board only uses it for what you write. T3 asks you
                   how much to allow. Pick Full access.
                 </p>
               </>
@@ -363,8 +364,8 @@ export function SettingsPage({
           <div className="flex flex-col gap-3.5">
             <CodeSnippet title="The line for any agent" code={prompt} />
             <CodeSnippet title="MCP URL" code={`${boardUrl}/mcp`} />
-            <CodeSnippet title="Claude Code" code={`claude mcp add --transport http bodo ${boardUrl}/mcp`} />
-            <CodeSnippet title="Wake a terminal agent" code={`bodo watch --for ops-agent --exec 'your-handler'`} />
+            <CodeSnippet title="Claude Code" code={`claude mcp add --transport http board ${boardUrl}/mcp`} />
+            <CodeSnippet title="Wake a terminal agent" code={`board watch --for ops-agent --exec 'your-handler'`} />
           </div>
         </SettingFold>
       </SettingGroup>
@@ -378,7 +379,7 @@ export function SettingsPage({
           </ul>
         )}
         <SettingFold title="Add a machine" hint="Shows its T3 threads here, and lets you answer them.">
-          <CodeSnippet title="Run this on that machine" code={`bodo join ${boardUrl}`} />
+          <CodeSnippet title="Run this on that machine" code={`board join ${boardUrl}`} />
         </SettingFold>
       </SettingGroup>
 

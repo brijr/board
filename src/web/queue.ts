@@ -1,7 +1,7 @@
 import { errorText, sendAnswer, Unreachable, wasSent } from "./api";
 import { isStale, type Outbox, type Outgoing } from "./drafts";
 
-/** How long an answer waits to go out by itself. Bodo knows a repeat for longer than this, so it can't count twice. */
+/** How long an answer waits to go out by itself. Board knows a repeat for longer than this, so it can't count twice. */
 export const KEEP_MS = 12 * 60 * 60_000;
 
 /** `arrived` is for one you took back: it had got there before that. */
@@ -21,7 +21,7 @@ interface QueueOptions {
 
 /**
  * Sends answers, and keeps those that can't be sent until they can, oldest first. Each goes out under
- * the key it was given at the tap, so trying again never answers twice, and Bodo turns down one for a
+ * the key it was given at the tap, so trying again never answers twice, and Board turns down one for a
  * question that has closed or has a newer answer.
  */
 export function createAnswerQueue({
@@ -72,7 +72,7 @@ export function createAnswerQueue({
     }
   }
 
-  /** Whether Bodo could say if one that was taken back had arrived. */
+  /** Whether Board could say if one that was taken back had arrived. */
   async function settleUndone(answer: Outgoing): Promise<boolean> {
     let arrived = false;
     try {
@@ -131,7 +131,7 @@ export function createAnswerQueue({
     undo(key: string): Outgoing | null {
       const answer = find(key);
       if (!answer?.waiting) return null;
-      // It may have arrived without word of that, so Bodo is still asked
+      // It may have arrived without word of that, so Board is still asked
       outbox.update(key, { waiting: undefined, undone: true });
       const attempt = going.get(key);
       if (attempt) attempt.abort();

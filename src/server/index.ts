@@ -35,7 +35,7 @@ export interface StartServerOptions {
   humanActiveWindowMinutes?: number;
   /** Run automatic daily SQLite backups and retention pruning (default true for file DBs). */
   maintenance?: boolean;
-  /** Optional isolated secondary listeners sharing this DB/hub (e.g. bodo-cag). */
+  /** Optional isolated secondary listeners sharing this DB/hub (e.g. board-work). */
   scopedListeners?: ScopedListenerConfig[];
 }
 

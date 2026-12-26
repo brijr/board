@@ -48,9 +48,9 @@
 
 :root {
   color-scheme: light;
-  --bodo-header-inset: env(safe-area-inset-top, 0px);
-  --bodo-tab-bar: 0px;
-  --bodo-page-x: 1.25rem;
+  --board-header-inset: env(safe-area-inset-top, 0px);
+  --board-tab-bar: 0px;
+  --board-page-x: 1.25rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -218,7 +218,7 @@
     touch-action: manipulation;
   }
   [data-nav-item] {
-    scroll-margin-top: calc(4.5rem + var(--bodo-header-inset));
+    scroll-margin-top: calc(4.5rem + var(--board-header-inset));
   }
   .theme-switching *,
   .theme-switching *::before,
@@ -276,7 +276,7 @@
 [data-stack] {
   --stack-step: 8px;
   touch-action: pan-y;
-  scroll-margin-top: calc(6rem + var(--bodo-header-inset));
+  scroll-margin-top: calc(6rem + var(--board-header-inset));
   /* Only cut off while it slides in, or its cards could not leave it */
   clip-path: inset(calc(var(--clip-top) * 1.2 - 3rem) -100vw -100vh);
 }
@@ -298,35 +298,35 @@
   clip-path: inset(0 calc(var(--aside) + var(--border-hairline)) calc(max(0px, var(--stack-grow)) + var(--aside)) round var(--radius-2xl));
 }
 
-.bodo-wordmark-en,
-.bodo-wordmark-ja {
+.board-wordmark-en,
+.board-wordmark-ja {
   grid-area: 1 / 1;
   transition:
     transform 200ms cubic-bezier(0.23, 1, 0.32, 1),
     opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.bodo-wordmark-ja {
+.board-wordmark-ja {
   opacity: 0;
   transform: translateY(35%);
   pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .bodo-brand:hover .bodo-wordmark-en {
+  .board-brand:hover .board-wordmark-en {
     opacity: 0;
     transform: translateY(-35%);
   }
 
-  .bodo-brand:hover .bodo-wordmark-ja {
+  .board-brand:hover .board-wordmark-ja {
     opacity: 1;
     transform: translateY(0);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bodo-wordmark-en,
-  .bodo-wordmark-ja {
+  .board-wordmark-en,
+  .board-wordmark-ja {
     transition: opacity 120ms ease;
     transform: none;
   }
@@ -398,18 +398,18 @@
 /* Give WebKit an opaque edge to sample for the Home Screen app's status bar. */
 @supports (-webkit-touch-callout: none) {
   @media (display-mode: standalone) {
-    .bodo-header {
+    .board-header {
       background-color: var(--background);
     }
 
-    .bodo-header-backdrop {
+    .board-header-backdrop {
       display: none;
     }
   }
 }
 
 /* Calm radar pulse for live running agents */
-@keyframes bodo-radar {
+@keyframes board-radar {
   0% {
     transform: scale(0.95);
     opacity: 0.65;
@@ -424,12 +424,12 @@
   }
 }
 
-.bodo-radar-ring {
-  animation: bodo-radar 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+.board-radar-ring {
+  animation: board-radar 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 /* Celebratory "All clear" checkmark draw */
-@keyframes bodo-check-draw {
+@keyframes board-check-draw {
   from {
     stroke-dashoffset: 24;
   }
@@ -438,15 +438,15 @@
   }
 }
 
-.bodo-check-path {
+.board-check-path {
   stroke-dasharray: 24;
   stroke-dashoffset: 0;
-  animation: bodo-check-draw 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: board-check-draw 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bodo-radar-ring,
-  .bodo-check-path {
+  .board-radar-ring,
+  .board-check-path {
     animation: none;
   }
 }
@@ -462,8 +462,8 @@
 
 @media (max-width: 639.98px) {
   :root {
-    --bodo-tab-bar: 3.25rem;
-    --bodo-page-x: 0.75rem;
+    --board-tab-bar: 3.25rem;
+    --board-page-x: 0.75rem;
   }
 
   .feed-part ~ .feed-part::before {
@@ -472,11 +472,11 @@
 }
 
 /* Out of the way of the keyboard, and back only once what you tapped to leave it has been hit */
-.bodo-tabs {
+.board-tabs {
   transition: visibility 0s 300ms;
 }
 
-:root:has(textarea:focus) .bodo-tabs {
+:root:has(textarea:focus) .board-tabs {
   visibility: hidden;
   transition-delay: 0s;
 }
@@ -486,11 +486,11 @@
  * and the keyboard uncovers it. The kit has put it over the keyboard and the safe area already.
  */
 :root:has([data-reply-sheet]) [data-slot="toast-region"][data-side="bottom"] {
-  margin-bottom: calc(1rem + env(safe-area-inset-bottom, 0px) + var(--bodo-tab-bar) - var(--keyboard-inset, 0px));
+  margin-bottom: calc(1rem + env(safe-area-inset-bottom, 0px) + var(--board-tab-bar) - var(--keyboard-inset, 0px));
 }
 
 :root:has([data-reply-sheet][data-open]) [data-slot="toast-region"][data-side="bottom"] {
-  margin-bottom: calc(0.75rem + var(--bodo-composer, 0px) - env(safe-area-inset-bottom, 0px));
+  margin-bottom: calc(0.75rem + var(--board-composer, 0px) - env(safe-area-inset-bottom, 0px));
 }
 
 /* Its safe area is under the keyboard, once there is one */
@@ -511,7 +511,7 @@
   }
 }
 
-.bodo-new-pill {
+.board-new-pill {
   transition:
     translate 320ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 200ms var(--easing-enter),
@@ -524,7 +524,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bodo-new-pill {
+  .board-new-pill {
     transition: opacity 200ms ease;
 
     @starting-style {
@@ -534,20 +534,20 @@
 }
 
 /* Posts joining a thread. One you open unrolls from the top; a reply lands at the end of its line. */
-@keyframes bodo-post-in {
+@keyframes board-post-in {
   from {
     opacity: 0;
     transform: translateY(var(--post-from));
   }
 }
 
-@keyframes bodo-line-in {
+@keyframes board-line-in {
   from {
     transform: scaleY(0);
   }
 }
 
-.bodo-post {
+.board-post {
   --post-from: -6px;
   --post-delay: 0ms;
 
@@ -566,7 +566,7 @@
 
   &[data-enters="cascade"],
   &[data-enters="arrive"] {
-    animation: bodo-post-in 280ms var(--easing-state) var(--post-delay) backwards;
+    animation: board-post-in 280ms var(--easing-state) var(--post-delay) backwards;
   }
   &[data-enters="arrive"] {
     --post-from: 12px;
@@ -575,24 +575,24 @@
 }
 
 /* Also runs when a post stops being the last and its line appears */
-.bodo-thread-line {
+.board-thread-line {
   transform-origin: top;
-  animation: bodo-line-in 320ms var(--easing-enter) var(--post-delay, 0ms) backwards;
+  animation: board-line-in 320ms var(--easing-enter) var(--post-delay, 0ms) backwards;
 }
 
 /* A page comes in from the side it goes back to. On a phone it is a tab, and those just switch. */
 /* Shows only if it is still true in a moment, so opening the app doesn't flash it */
-@keyframes bodo-late {
+@keyframes board-late {
   from {
     opacity: 0;
   }
 }
 
-.bodo-late {
-  animation: bodo-late 200ms linear 500ms backwards;
+.board-late {
+  animation: board-late 200ms linear 500ms backwards;
 }
 
-@keyframes bodo-view-in {
+@keyframes board-view-in {
   from {
     opacity: 0;
     transform: translateX(24px);
@@ -600,8 +600,8 @@
 }
 
 @media (min-width: 640px) {
-  .bodo-view-in {
-    animation: bodo-view-in 280ms var(--easing-enter);
+  .board-view-in {
+    animation: board-view-in 280ms var(--easing-enter);
   }
 }
 
@@ -612,11 +612,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bodo-post {
+  .board-post {
     --post-from: 0px !important;
   }
-  .bodo-thread-line,
-  .bodo-view-in {
+  .board-thread-line,
+  .board-view-in {
     animation: none;
   }
 }

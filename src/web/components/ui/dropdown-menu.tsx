@@ -50,7 +50,7 @@ function OverTabs() {
     // Once the menu is where it will be
     const frame = requestAnimationFrame(() => {
       const menu = ref.current?.closest<HTMLElement>("[role=menu]")
-      const tabs = document.querySelector(".bodo-tabs")?.getBoundingClientRect()
+      const tabs = document.querySelector(".board-tabs")?.getBoundingClientRect()
       // It is still growing, so by the height it will have
       const bottom = menu ? menu.getBoundingClientRect().top + menu.offsetHeight : 0
       if (tabs && tabs.height > 0 && bottom > tabs.top) uncover = cover()

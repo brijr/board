@@ -128,7 +128,7 @@ test("an answer counts as undelivered until it is picked up, resent or a day old
   expect(isUndelivered({ ...said("2026-01-02T11:00:00Z"), pickup: "picked-up" }, now)).toBe(false);
 });
 
-test("an answer Bodo is still sending says so, and is no alarm while it goes as it should", () => {
+test("an answer Board is still sending says so, and is no alarm while it goes as it should", () => {
   const now = Date.parse("2026-01-02T12:00:00Z");
   const at = (ms: number) => new Date(now + ms).toISOString();
   const answered = (minutesAgo: number, extra: Partial<Post> = {}) =>
@@ -145,7 +145,7 @@ test("an answer Bodo is still sending says so, and is no alarm while it goes as 
   expect(says(refused(60 * 60_000))).toBe("Trying again in an hour.");
   expect(says(refused(-60_000))).toBe("Trying again once it is free.");
   expect(says(answered(5, { deliveryFailed: true, delivering: true }))).toBe("Sent again. Waiting for it to start on it.");
-  expect(says(answered(26 * 60, { deliveryFailed: true, gaveUp: true }))).toBe("Bodo has stopped trying. Send it again if it still matters.");
+  expect(says(answered(26 * 60, { deliveryFailed: true, gaveUp: true }))).toBe("Board has stopped trying. Send it again if it still matters.");
   // Nothing tries for a pane, a webhook, or an answer from before this
   expect(says(answered(20))).toBeNull();
   expect(says({ ...refused(60_000), pickup: "picked-up" })).toBe("not shown");

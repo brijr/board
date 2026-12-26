@@ -225,7 +225,7 @@ export interface T3Thread {
   lastRunOrdinal?: number | null;
   /** The last thing the human asked in the thread: what it is working on. */
   latestAsk?: string | null;
-  /** When the human last sent a direct message in this thread (excludes Bodo replies and agent/system relays). */
+  /** When the human last sent a direct message in this thread (excludes Board replies and agent/system relays). */
   lastHumanMessageAt?: string | null;
   updatedAt: string;
   pullRequests: T3PullRequest[];
@@ -265,7 +265,7 @@ export interface T3NodeSyncPayload {
   signIn?: T3SignInStatus;
 }
 
-/** Whether the human lets Bodo put what they write into running turns on a machine. An older Bodo there doesn't say. */
+/** Whether the human lets Board put what they write into running turns on a machine. An older version there doesn't say. */
 export interface T3SignInStatus {
   /** `partly` is approved for less than full access, so it only reaches some threads. */
   state: "off" | "on" | "partly" | "ended";
@@ -287,7 +287,7 @@ export interface T3NodeSummary {
 }
 
 /**
- * What you had in front of you when you answered. Bodo turns an answer down when that has changed
+ * What you had in front of you when you answered. Board turns an answer down when that has changed
  * since, so one that comes late can't go out over something newer. Only the board sends it.
  */
 export interface SeenPost {

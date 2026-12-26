@@ -104,7 +104,7 @@ const onScreen = (top: number, height: number) => top + height > -80 && top < in
 
 /** Where the page stops being readable: a phone's tab bar covers the end of it. */
 export const pageBottom = () =>
-  innerHeight - (document.querySelector(".bodo-tabs")?.getBoundingClientRect().height ?? 0);
+  innerHeight - (document.querySelector(".board-tabs")?.getBoundingClientRect().height ?? 0);
 
 /** The rows that kept their order. The rest would cross them, so they fade across instead. */
 function keptOrder(before: string[], after: string[]): Set<string> {

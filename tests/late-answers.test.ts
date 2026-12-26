@@ -86,7 +86,7 @@ test("a few quick replies on a post in the feed all arrive, before the feed has 
     expect(shown.replies.map((r) => r.id)).toEqual(keys.map((k) => `rep_${k}`));
   }
   expect(b.said(id)).toEqual(["Thanks", "And the videos?", "No rush"]);
-  // What Bodo gave back is enough by itself
+  // What Board gave back is enough by itself
   await replyToPost(shown, "Bye", false, newSendKey(), []);
   await expect(replyToPost(old, "Hello?", false, newSendKey(), [])).rejects.toThrow("You already wrote “Bye”.");
 
@@ -144,7 +144,7 @@ test("agents and scripts that don't say what they saw answer as before", async (
   }
 });
 
-test("Bodo's own yes counts as an answer", async () => {
+test("Board's own yes counts as an answer", async () => {
   const b = start();
   const id = b.make();
   b.hub.createReply({ postId: id, message: "Merge it", author: "always yes", source: "human", resolve: true });
@@ -230,14 +230,14 @@ test("a dismissed card takes no late answer, and one that failed can be tried ag
 });
 
 test("what went to T3 is remembered across a restart, for a day", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "bodo-"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-"));
   stops.push(() => rmSync(dir, { recursive: true, force: true }));
   const act = (b: ReturnType<typeof start>, n: number) =>
     b.send("/api/t3/action", { host: "studio", action: "send", threadId: "t1", message: "Yes", key: key(n) });
-  const one = start(path.join(dir, "bodo.sqlite"));
+  const one = start(path.join(dir, "board.sqlite"));
   expect((await act(one, 1)).ok).toBe(true);
   stops.pop()!();
-  const two = start(path.join(dir, "bodo.sqlite"));
+  const two = start(path.join(dir, "board.sqlite"));
   expect((await act(two, 1)).ok).toBe(true);
   expect(two.sent).toHaveLength(0);
   expect(await two.arrived(key(1))).toBe(true);
@@ -247,7 +247,7 @@ test("what went to T3 is remembered across a restart, for a day", async () => {
   expect(await two.arrived(key(2))).toBe(true);
 });
 
-test("Bodo says whether something you sent arrived", async () => {
+test("Board says whether something you sent arrived", async () => {
   const b = start();
   const id = b.make();
   expect(await b.arrived(key(1))).toBe(false);

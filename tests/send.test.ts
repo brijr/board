@@ -65,7 +65,7 @@ test("an answer that arrived is never called not sent, though every word back go
   // It didn't arrive, or there is still nobody to ask
   for (const last of [{ sent: false }, null]) {
     answers = [null, null, null, last];
-    await expect(sendAnswer(to, "Yes", newSendKey())).rejects.toThrow("Could not reach Bodo.");
+    await expect(sendAnswer(to, "Yes", newSendKey())).rejects.toThrow("Could not reach Board.");
   }
 });
 
@@ -91,7 +91,7 @@ test("the same words sent again are a new answer, also after one that may or may
   expect([...second]).not.toEqual([...first]);
 });
 
-test("words Bodo turned down stay in the message until you copy or close it", async () => {
+test("words Board turned down stay in the message until you copy or close it", async () => {
   const soon = setTimeout;
   spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
   const errors = spyOn(toast, "error").mockImplementation(() => "");
@@ -169,7 +169,7 @@ test("a tapped answer is kept too, so a page that closes early leaves it for the
   answers = [{}];
   sendNow();
   await Bun.sleep(5);
-  // The next page would send it under the same key, which Bodo keeps once
+  // The next page would send it under the same key, which Board keeps once
   expect(asked.map((a) => a.body.key)).toEqual([key]);
   expect(nextPage()).toEqual([]);
 
@@ -183,7 +183,7 @@ test("a tapped answer is kept too, so a page that closes early leaves it for the
   expect(kept.has(ANSWER_DRAFTS)).toBe(false);
 });
 
-test("an answer Bodo turned down is not tried again, and the reason is passed on", async () => {
+test("an answer Board turned down is not tried again, and the reason is passed on", async () => {
   const key = newSendKey();
   answers = [{ status: 409, error: "You already answered “No, keep it”." }];
   await expect(sendAnswer(to, "Yes", key)).rejects.toThrow("You already answered “No, keep it”.");

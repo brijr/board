@@ -7,7 +7,7 @@ import { startBoardServer } from "../src/server";
 import type { BoardState } from "../src/shared/types";
 import { getT3DbPath, T3LocalReader } from "../src/t3/reader";
 
-describe("bodo server, REST API, and Streamable HTTP MCP", () => {
+describe("board server, REST API, and Streamable HTTP MCP", () => {
   test("full lifecycle: post, presence, needs-you, choices, reply, MCP tools, and T3 sync", async () => {
     const running = startBoardServer({
       port: 0,
@@ -35,12 +35,12 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       const initJson = (await initRes.json()) as {
         result: { serverInfo: { name: string }; instructions: string };
       };
-      expect(initJson.result.serverInfo.name).toBe("bodo");
-      expect(initJson.result.instructions).toContain("bodo_read");
+      expect(initJson.result.serverInfo.name).toBe("board");
+      expect(initJson.result.instructions).toContain("board_read");
       const sessionId = initRes.headers.get("mcp-session-id")!;
       expect(sessionId).toBeTruthy();
 
-      // 2. MCP tools/list exposes all 5 tools including bodo_ask and bodo_t3
+      // 2. MCP tools/list exposes all 5 tools including board_ask and board_t3
       const listRes = await fetch(`${base}/mcp`, {
         method: "POST",
         headers: { "content-type": "application/json", "mcp-session-id": sessionId },
@@ -48,14 +48,14 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       });
       const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
       expect(listJson.result.tools.map((t) => t.name)).toEqual([
-        "bodo_read",
-        "bodo_ask",
-        "bodo_post",
-        "bodo_reply",
-        "bodo_t3",
+        "board_read",
+        "board_ask",
+        "board_post",
+        "board_reply",
+        "board_t3",
       ]);
 
-      // 3. MCP bodo_post (needs-you with choices + directed @to handoff)
+      // 3. MCP board_post (needs-you with choices + directed @to handoff)
       const postRes = await fetch(`${base}/mcp`, {
         method: "POST",
         headers: { "content-type": "application/json", "mcp-session-id": sessionId },
@@ -64,7 +64,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
           id: 3,
           method: "tools/call",
           params: {
-            name: "bodo_post",
+            name: "board_post",
             arguments: {
               agent: "claude",
               host: "mbp-16",
@@ -94,7 +94,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
           id: 4,
           method: "tools/call",
           params: {
-            name: "bodo_post",
+            name: "board_post",
             arguments: {
               agent: "codex",
               host: "mac-mini",
@@ -120,7 +120,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
           id: 5,
           method: "tools/call",
           params: {
-            name: "bodo_reply",
+            name: "board_reply",
             arguments: { post_id: postId, action: "read", wait_seconds: 5 },
           },
         }),
@@ -139,7 +139,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       };
       expect(waitJson.result.content[0]!.text).toContain("Approve & merge");
 
-      // 6. bodo_read with `for: "codex"` surfaces FOR YOU block and inlines reply text
+      // 6. board_read with `for: "codex"` surfaces FOR YOU block and inlines reply text
       const readRes = await fetch(`${base}/mcp`, {
         method: "POST",
         headers: { "content-type": "application/json", "mcp-session-id": sessionId },
@@ -147,7 +147,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
           jsonrpc: "2.0",
           id: 6,
           method: "tools/call",
-          params: { name: "bodo_read", arguments: { for: "codex" } },
+          params: { name: "board_read", arguments: { for: "codex" } },
         }),
       });
       const readJson = (await readRes.json()) as {
@@ -159,14 +159,14 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       expect(summary).toContain("↳ you");
       expect(summary).toContain("Approve & merge");
 
-      // 7. Agent-to-agent resolve via bodo_reply(resolve: true)
+      // 7. Agent-to-agent resolve via board_reply(resolve: true)
       const blockerRes = await fetch(`${base}/api/posts`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "claude",
           host: "mbp-16",
-          repo: "bodo",
+          repo: "board",
           branch: "feat/a",
           state: "blocked",
           message: "Need schema confirmation",
@@ -182,7 +182,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
           id: 7,
           method: "tools/call",
           params: {
-            name: "bodo_reply",
+            name: "board_reply",
             arguments: {
               post_id: blocker.id,
               author: "codex",
@@ -279,7 +279,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       });
     const me = { agent: "claude", host: "mbp", repo: "r", branch: "b" };
     const ask = async (message: string) =>
-      (await call("bodo_post", { ...me, state: "needs-you", message })).text.match(/post_\w+/)![0];
+      (await call("board_post", { ...me, state: "needs-you", message })).text.match(/post_\w+/)![0];
     const human = (id: string, message: string) =>
       http(`/api/posts/${id}/replies`, { author: "you", source: "human", message, resolve: true });
 
@@ -288,38 +288,38 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       const q1 = await ask("q1");
       const started = Date.now();
       setTimeout(() => void http(`/api/posts/${q1}/resolve`), 50);
-      const woke = await call("bodo_reply", { post_id: q1, wait_seconds: 5 });
+      const woke = await call("board_reply", { post_id: q1, wait_seconds: 5 });
       expect(Date.now() - started).toBeLessThan(2000);
       expect(woke.text).toContain("Closed without a reply");
 
       // A timeout says what to do next
       const q2 = await ask("q2");
-      const timedOut = await call("bodo_reply", { post_id: q2, wait_seconds: 1 });
+      const timedOut = await call("board_reply", { post_id: q2, wait_seconds: 1 });
       expect(timedOut.text).toContain("wait again");
-      expect(timedOut.text).toContain('bodo_read(for="claude")');
+      expect(timedOut.text).toContain('board_read(for="claude")');
 
       // An answer that arrives after the turn ended shows up, over MCP and HTTP, until acted on
       await human(q2, "pick b");
-      expect((await call("bodo_read", { for: "@Claude" })).text).toContain("ANSWERS TO YOUR POSTS (1");
+      expect((await call("board_read", { for: "@Claude" })).text).toContain("ANSWERS TO YOUR POSTS (1");
       const overHttp = await (await fetch(`${base}/api/read?for=claude`)).text();
       expect(overHttp).toContain("pick b");
       expect(overHttp).toContain("[needs-you, answered]");
-      expect((await call("bodo_read", { for: "codex" })).text).not.toContain("ANSWERS");
-      const next = await call("bodo_post", { ...me, state: "working", message: "on it" });
+      expect((await call("board_read", { for: "codex" })).text).not.toContain("ANSWERS");
+      const next = await call("board_post", { ...me, state: "working", message: "on it" });
       expect(next.text).toContain("pick b");
-      expect((await call("bodo_read", { for: "claude" })).text).not.toContain("ANSWERS");
+      expect((await call("board_read", { for: "claude" })).text).not.toContain("ANSWERS");
 
       // done without the branch clears the only row it can mean, and no more than that
       const working = () => running.hub.getState().now.agents.length;
       expect(working()).toBe(1);
-      await call("bodo_post", { agent: "claude", repo: "r", state: "done", message: "done" });
+      await call("board_post", { agent: "claude", repo: "r", state: "done", message: "done" });
       expect(working()).toBe(0);
-      await call("bodo_post", { ...me, branch: "x", state: "working", message: "1" });
-      await call("bodo_post", { ...me, branch: "y", state: "working", message: "2" });
-      const vague = await call("bodo_post", { agent: "claude", repo: "r", state: "done", message: "done" });
+      await call("board_post", { ...me, branch: "x", state: "working", message: "1" });
+      await call("board_post", { ...me, branch: "y", state: "working", message: "2" });
+      const vague = await call("board_post", { agent: "claude", repo: "r", state: "done", message: "done" });
       expect(working()).toBe(2);
       expect(vague.text).toContain("still shown as active on mbp (");
-      await call("bodo_post", { ...me, branch: "x", state: "done", message: "done" });
+      await call("board_post", { ...me, branch: "x", state: "done", message: "done" });
       expect(working()).toBe(1);
 
       // Bad input fails with the fix, and nothing is posted
@@ -333,7 +333,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
         [{ agent: "a", message: "m", choices: ["Yes", "No"], recommended: "Maybe" }, "`recommended` must be one of `choices`: Yes, No"],
         [{ agent: "a", message: "m", recommended: "Yes" }, "`recommended` needs `choices`"],
       ] as const) {
-        const res = await call("bodo_post", args);
+        const res = await call("board_post", args);
         expect(res.isError).toBe(true);
         expect(res.text).toContain(hint);
         const viaHttp = await http("/api/posts", args);
@@ -351,9 +351,9 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
       const recItem = running.hub.getState().needsYou.find((i) => i.actor === "recommender");
       expect(recItem?.kind === "post" && recItem.recommended).toBe("Yes");
       expect(recItem?.kind === "post" && recItem.replies.length).toBe(0);
-      await call("bodo_post", { ...rec, recommended: undefined, message: "No view" });
+      await call("board_post", { ...rec, recommended: undefined, message: "No view" });
       expect(running.db.listUnresolvedAttentionPosts()[0]!.recommended).toBeNull();
-      await call("bodo_post", { ...rec, state: "done", message: "done", choices: undefined });
+      await call("board_post", { ...rec, state: "done", message: "done", choices: undefined });
 
       // A curl reply without a source must not pass as the human
       const q3 = await ask("q3");
@@ -489,7 +489,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
   });
 
   test("settled T3 threads stay off the board unless they are running", async () => {
-    const t3Home = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-"));
+    const t3Home = mkdtempSync(path.join(os.tmpdir(), "board-t3-"));
     mkdirSync(path.join(t3Home, "userdata"));
     const db = new Database(getT3DbPath(t3Home), { create: true });
     db.exec(`
@@ -525,7 +525,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
     }
   });
 
-  test("bodo_ask makes asking simple: 2 required args, auto-splits long questions, enforces >=2 choices, supports urgent", async () => {
+  test("board_ask makes asking simple: 2 required args, auto-splits long questions, enforces >=2 choices, supports urgent", async () => {
     const running = startBoardServer({
       port: 0,
       hostname: "127.0.0.1",
@@ -549,7 +549,7 @@ describe("bodo server, REST API, and Streamable HTTP MCP", () => {
             jsonrpc: "2.0",
             id: 2,
             method: "tools/call",
-            params: { name: "bodo_ask", arguments: args },
+            params: { name: "board_ask", arguments: args },
           }),
         });
         const j = (await res.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };

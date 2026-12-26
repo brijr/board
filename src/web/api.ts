@@ -6,7 +6,7 @@ import { parseErrorResponse } from "./utils";
 
 export { answerTarget, postTarget, type AnswerTarget } from "../shared/answer";
 
-/** Bodo never answered, so what was sent may or may not have arrived. */
+/** Board never answered, so what was sent may or may not have arrived. */
 export class Unreachable extends Error {}
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -44,18 +44,18 @@ async function call(path: string, init: RequestInit, fallback: string, relays = 
   try {
     res = await fetch(path, { ...init, signal });
   } catch {
-    throw new Unreachable("Could not reach Bodo.");
+    throw new Unreachable("Could not reach Board.");
   }
   if (res.ok) return res;
-  // Bodo says 502 when the machine it passes something on to fails, with the reason in the body.
-  // From anything else it means Bodo itself is not there
+  // Board says 502 when the machine it passes something on to fails, with the reason in the body.
+  // From anything else it means Board itself is not there
   const json = res.headers.get("content-type")?.includes("application/json");
   if (relays && res.status === 502 && json) return res;
-  if (res.status >= 502 && res.status <= 504 && !json) throw new Unreachable("Could not reach Bodo.");
+  if (res.status >= 502 && res.status <= 504 && !json) throw new Unreachable("Could not reach Board.");
   throw new Error(await parseErrorResponse(res, fallback));
 }
 
-/** Names one tap on Send or on an answer, so Bodo keeps it once however often it is sent. Starts with when that was. */
+/** Names one tap on Send or on an answer, so Board keeps it once however often it is sent. Starts with when that was. */
 export function newSendKey(): string {
   const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0"));
   return Date.now().toString(36).padStart(9, "0") + random.join("");
@@ -65,7 +65,7 @@ const madeAt = (key: string) => parseInt(key.slice(0, 9), 36);
 /**
  * Sends again when the connection drops, as it does when a phone locks. That goes on for an hour,
  * also if the page slept through most of it. Later than that it only asks whether it arrived.
- * Gives back what Bodo said, unless all it knows is that it arrived.
+ * Gives back what Board said, unless all it knows is that it arrived.
  */
 async function untilHeard<T>(key: string, send: () => Promise<T>, { signal, limit }: Sending = {}): Promise<T | undefined> {
   for (const pause of [1000, 3000, 0]) {
@@ -92,7 +92,7 @@ export async function wasSent(key: string): Promise<boolean> {
   return ((await res.json()) as { sent: boolean }).sent;
 }
 
-/** It may have arrived without word of that getting back, and only Bodo can say. */
+/** It may have arrived without word of that getting back, and only Board can say. */
 async function untilKnown(key: string, limit = 3_600_000): Promise<void> {
   for (;;) {
     try {
@@ -123,7 +123,7 @@ export async function changeSettings(settings: Partial<BoardSettings>): Promise<
   await post("/api/settings", settings, "Could not change that");
 }
 
-/** Stops Bodo putting what you write into running turns on a machine, there and in its T3. */
+/** Stops Board putting what you write into running turns on a machine, there and in its T3. */
 export async function removeSignIn(host: string): Promise<void> {
   await post("/api/t3/signin/remove", { host }, "Could not remove that", true);
 }
@@ -167,7 +167,7 @@ async function writeOn(
   return (res.json() as Promise<Post>).catch(() => undefined);
 }
 
-/** Sends an answer to wherever the question came from. Bodo turns it down when it is no longer the question you saw. */
+/** Sends an answer to wherever the question came from. Board turns it down when it is no longer the question you saw. */
 export async function sendAnswer(to: AnswerTarget, text: string, key?: string, sending: Sending = {}): Promise<void> {
   const { signal } = sending;
   const send = (): Promise<unknown> => {

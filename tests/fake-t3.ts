@@ -9,11 +9,11 @@ const CAN = { supportsActiveSteering: true, activeSteeringInterruptsTools: false
 type Level = "read-only" | "auto" | "full-access";
 
 /**
- * T3 as far as Bodo talks to it: its records, its sign-in, the tool that moves a message, and its
+ * T3 as far as Board talks to it: its records, its sign-in, the tool that moves a message, and its
  * command, which puts `r2` in line behind `r1`. The shapes are those of 0.1.18-nightly.20261226.
  */
 export function fakeT3() {
-  const home = mkdtempSync(path.join(os.tmpdir(), "bodo-t3-"));
+  const home = mkdtempSync(path.join(os.tmpdir(), "board-t3-"));
   mkdirSync(path.join(home, "userdata"));
   const db = new Database(path.join(home, "userdata", "statev2.sqlite"));
   db.exec("PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY;");

@@ -1,5 +1,5 @@
 /**
- * Bodo has no login: reaching the port is the permission. Browsers break that
+ * Board has no login: reaching the port is the permission. Browsers break that
  * assumption, because any site you visit can make requests to your localhost
  * and tailnet. These checks keep other sites out. CLI, MCP, and relay clients
  * don't send an Origin header, so they are unaffected.

@@ -92,12 +92,12 @@ test("long words are cut between words, and answers only show whole", () => {
 test("an approval says what kind of thing it is, never the command", () => {
   const secret = "curl -H 'Authorization: Bearer abc' https://example.com";
   for (const [kind, body] of [
-    ["command", "Asks to run a command. Open Bodo to review it."],
-    ["exec_command_approval", "Asks to run a command. Open Bodo to review it."],
-    ["file_read_approval", "Asks to read files. Open Bodo to review it."],
-    ["file-change", "Asks to change files. Open Bodo to review it."],
-    ["something-new", "Asks for your approval. Open Bodo to review it."],
-    ["user_input", "Has a question for you. Open Bodo to answer it."],
+    ["command", "Asks to run a command. Open Board to review it."],
+    ["exec_command_approval", "Asks to run a command. Open Board to review it."],
+    ["file_read_approval", "Asks to read files. Open Board to review it."],
+    ["file-change", "Asks to change files. Open Board to review it."],
+    ["something-new", "Asks for your approval. Open Board to review it."],
+    ["user_input", "Has a question for you. Open Board to answer it."],
   ]) {
     expect(thread(kind!, secret)).toEqual({ title: "shop: Fix the checkout race", body: body! });
   }
@@ -106,10 +106,10 @@ test("an approval says what kind of thing it is, never the command", () => {
 test("with the question switched off it only says where", () => {
   const item = { kind: "post", repo: "shop", actor: "claude", title: "Release", message: "A secret plan" };
   const off = (over: object) => alertText({ ...item, ...over } as NeedsYouItem, false);
-  expect(off({ state: "needs-you" })).toEqual({ title: "Bodo · Needs you", body: "shop · Release" });
-  expect(off({ state: "blocked", title: "shop" })).toEqual({ title: "Bodo · Blocked", body: "shop · claude" });
+  expect(off({ state: "needs-you" })).toEqual({ title: "Board · Needs you", body: "shop · Release" });
+  expect(off({ state: "blocked", title: "shop" })).toEqual({ title: "Board · Blocked", body: "shop · claude" });
   expect(thread("command", "rm -rf /", false)).toEqual({
-    title: "Bodo · Approval",
+    title: "Board · Approval",
     body: "shop · Fix the checkout race",
   });
 });

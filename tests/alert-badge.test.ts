@@ -22,8 +22,8 @@ test("an alert shows itself and puts the number that wait on the icon", async ()
   expect(shown[0]).toMatchObject(["shop: claude", { body: "Ship it?\nYes / No", tag: "post:1", data: { item: "post:1" } }]);
   expect(badge).toEqual([3]);
 
-  // From a Bodo that doesn't count yet, and the test alert
-  await push({ title: "Bodo", body: "Alerts work on this device." });
+  // From a version that doesn't count yet, and the test alert
+  await push({ title: "Board", body: "Alerts work on this device." });
   expect(badge).toEqual([3]);
   await push({ title: "shop: claude", body: "x", item: "post:2", count: 0 });
   expect(badge).toEqual([3, null]);

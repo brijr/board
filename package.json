@@ -1,18 +1,19 @@
 {
-  "name": "@brijr/bodo",
+  "name": "@brijr/board",
   "version": "0.1.0",
-  "description": "Minimal tailnet work & message board for AI agents and T3 Code",
+  "description": "The agent server for your own network",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/brijr/bodo"
+    "url": "https://github.com/brijr/board"
   },
   "bin": {
+    "board": "./bin/board.ts",
     "bodo": "./bin/bodo.ts"
   },
   "scripts": {
-    "dev": "bun run build:web && bun run bin/bodo.ts up --no-tailscale",
+    "dev": "bun run build:web && bun run bin/board.ts up --no-tailscale",
     "demo": "bun run scripts/demo.ts",
     "build:web": "bun run scripts/build-web.ts",
     "typecheck": "tsc --noEmit",

@@ -21,7 +21,7 @@ async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
     return await fetch(url, init);
   } catch (err) {
     console.error(
-      `Could not reach Bodo at ${url}: ${err instanceof Error ? err.message : String(err)}`
+      `Could not reach Board at ${url}: ${err instanceof Error ? err.message : String(err)}`
     );
     process.exit(1);
   }
@@ -69,7 +69,7 @@ export async function runPost(opts: {
     message: opts.message,
     details: opts.details,
     state: opts.state,
-    agent: opts.agent || process.env.BODO_AGENT || process.env.USER || "cli",
+    agent: opts.agent || process.env.BOARD_AGENT || process.env.USER || "cli",
     source: "cli" as const,
     host: opts.host || ts.hostName || getLocalHostname(),
     repo: opts.repo ?? git.repo,
@@ -215,7 +215,7 @@ export async function runWatch(opts: {
   console.log("");
   console.log(
     renderHeaderBox({
-      title: "BODO WATCH",
+      title: "BOARD WATCH",
       subtitle: "live stream",
       right: hubUrl.replace(/^https?:\/\//, ""),
     })
@@ -334,7 +334,7 @@ async function runAgentWatch(opts: {
     console.log("");
     console.log(
       renderHeaderBox({
-        title: "BODO WATCH",
+        title: "BOARD WATCH",
         subtitle: `@${opts.agent}`,
         right: opts.hubUrl.replace(/^https?:\/\//, ""),
       })
@@ -412,10 +412,10 @@ async function runAgentWatch(opts: {
           stderr: "inherit",
           env: {
             ...process.env,
-            BODO_EVENT: ev.event,
-            BODO_AGENT: ev.agent,
-            BODO_POST_ID: ev.post.id,
-            BODO_TEXT: ev.text,
+            BOARD_EVENT: ev.event,
+            BOARD_AGENT: ev.agent,
+            BOARD_POST_ID: ev.post.id,
+            BOARD_TEXT: ev.text,
           },
         });
         const code = await proc.exited;
@@ -547,5 +547,5 @@ export async function runResolve(opts: { postId: string; author?: string; url?: 
 export function runSetUrl(url: string): void {
   const clean = url.replace(/\/$/, "");
   saveConfig({ ...loadConfig(), url: clean });
-  console.log(`${ansi.green("✓")} Default Bodo URL set to ${ansi.bold(clean)}`);
+  console.log(`${ansi.green("✓")} Default hub URL set to ${ansi.bold(clean)}`);
 }

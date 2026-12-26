@@ -566,7 +566,7 @@ function hasColumn(db: Database, table: string, column: string): boolean {
 }
 
 /**
- * Whether a user message is something the human asked for. Leaves out Bodo answers and tool relays
+ * Whether a user message is something the human asked for. Leaves out Board answers and tool relays
  * ("[..."), slash commands, T3's own notices, and replies too short to name a task ("do it").
  */
 export function isAsk(text: string): boolean {
@@ -586,7 +586,7 @@ export interface T3UserMessageMeta {
 
 /**
  * Whether a T3 `role = 'user'` message came directly from the human chatting in T3
- * (e.g. web/mobile UI or interactive server prompt), rather than from Bodo replies,
+ * (e.g. web/mobile UI or interactive server prompt), rather than from Board replies,
  * agent-to-agent messages, PR watches, delegated task completions, scheduled triggers,
  * or tool/provider relays. Short human replies ("yes", "do it") still count.
  */
@@ -596,7 +596,7 @@ export function isDirectHumanMessage(msg: T3UserMessageMeta): boolean {
   if (msg.senderThreadId || msg.hasNotification || msg.hasDelegated || msg.hasScheduled) return false;
   const text = typeof msg.text === "string" ? msg.text.trim() : "";
   if (
-    /^(\[Bodo\b|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
+    /^(\[Board\b|\[T3 Code:|Delegated task\b|Background command\b|Task notification\b|Update on pull request\b)/i.test(
       text
     )
   ) {
