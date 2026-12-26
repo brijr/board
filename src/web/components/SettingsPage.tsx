@@ -373,7 +373,7 @@ export function SettingsPage({
           </ul>
         )}
         {!needsKey && (
-          <SettingFold title="Add a machine" hint="Shows its T3 threads here, and lets you answer them.">
+          <SettingFold title="Add a machine" hint="For a computer on your tailnet. Shows its T3 threads here, and lets you answer them.">
             <CodeSnippet title="Run this on that machine" code={`board join ${boardUrl}`} />
           </SettingFold>
         )}
