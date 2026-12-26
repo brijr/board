@@ -139,6 +139,8 @@ targets:
     sources:
       - Tests
       - Shared
+      - path: Widget
+        excludes: [BodoWidget.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).tests
       GENERATE_INFOPLIST_FILE: YES

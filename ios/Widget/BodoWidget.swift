@@ -60,9 +60,14 @@ struct Questions: TimelineProvider {
 extension Face {
     static let example: Face = {
         var waiting = Waiting(count: 3)
-        var message = Message(tag: "example", title: "shop: claude", body: "Keep 14 or 30 days of backups?")
-        message.answers = .init(to: Target(kind: .post), choices: ["14 days", "30 days"], unlock: false)
+        var message = Message(tag: "example", title: "shop: claude", body: "The faster checkout is ready and all checks pass. Send it out today, or wait for the new icons?")
+        message.answers = .init(to: Target(kind: .post), choices: ["Send it out today", "Wait for the icons", "Show me first"], unlock: false)
         waiting.questions = [message]
         return Face(waiting)
     }()
 }
+
+// MARK: Previews
+
+#Preview(as: .systemMedium) { QuestionWidget() } timeline: { Moment(date: .now, face: .example) }
+#Preview(as: .systemLarge) { QuestionWidget() } timeline: { Moment(date: .now, face: .example) }
