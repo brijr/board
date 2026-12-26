@@ -241,7 +241,9 @@ test("only the app can register as one, and only where there is a key", async ()
 
 test("the restricted listener can neither register an app nor see what waits", async () => {
   const b = await board();
-  const before = await b.ask({ repo: "private" });
+  const before = await b.ask({ repo: "private", message: "Ship the secret plan?" });
+  // Not even for a repo it is allowed to see
+  await b.ask({ message: "Ship the secret plan?" });
   for (const [method, path, body] of [
     ["GET", "/api/push"],
     ["GET", "/api/push/waiting"],
@@ -252,6 +254,7 @@ test("the restricted listener can neither register an app nor see what waits", a
     const { status, body: said } = await b.scoped(method, path, body, "100.64.0.1");
     expect(status).toBe(403);
     expect(JSON.stringify(said)).not.toContain(before);
+    expect(JSON.stringify(said)).not.toContain("secret");
   }
   expect(b.running.db.listPushSubscriptions()).toHaveLength(0);
 
@@ -411,7 +414,52 @@ test("a question closed elsewhere takes its notification away, quietly and once"
   expect(quiet.payload.aps).toEqual({ "content-available": 1 });
   expect(quiet.headers).toMatchObject({ "apns-push-type": "background", "apns-priority": "5" });
   expect(await read(quiet)).toEqual({ count: 1, open: [tag] });
-  expect((await b.call("GET", "/api/push/waiting")).body).toEqual({ count: 1, open: [tag] });
+  expect((await b.call("GET", "/api/push/waiting")).body).toMatchObject({ count: 1, open: [tag] });
+});
+
+test("the widget gets the same questions as notifications do, the longest waiting first", async () => {
+  const b = await board();
+  await b.register();
+  const first = await b.ask({ topic: "One", message: "Ship it?" });
+  await b.ask({ topic: "Two", message: "Which ones?", choices: ["A", "B"], multiSelect: true });
+  await until(() => b.sent.length === 2);
+  const sent = await Promise.all(b.sent.map(read));
+  const { body } = await b.call("GET", "/api/push/waiting");
+  expect(body).toEqual({
+    count: 2,
+    open: sent.map((m) => m.tag),
+    questions: sent.map(({ count, open, ...question }) => question),
+  });
+  expect(body.questions[0]).toMatchObject({ item: `post:${first}`, answers: { choices: ["Yes", "No"] } });
+
+  // On the phone they are hidden from the lock screen, not from its owner
+  await b.register({ showQuestion: false });
+  expect((await b.call("GET", "/api/push/waiting")).body.questions[0].body).toContain("Ship it?");
+});
+
+test("an answer from a widget that is behind is turned down", async () => {
+  const b = await board();
+  const id = await b.ask();
+  const [{ answers }] = (await b.call("GET", "/api/push/waiting")).body.questions;
+  const { postId, resolve, seen } = answers.to;
+  const origin = `http://127.0.0.1:${b.running.server.port}`;
+  const answer = async (message: string, key: string) => {
+    const res = await fetch(`${origin}/api/posts/${postId}/replies`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ key, message, author: "you", source: "human", resolve, seen }),
+    });
+    return { status: res.status, body: (await res.json()) as { error?: string } };
+  };
+  const newKey = (n: number) => Date.now().toString(36).padStart(9, "0") + `${n}`.repeat(16);
+
+  // The same tap, sent again because no word came back
+  const key = newKey(1);
+  for (let i = 0; i < 2; i++) expect((await answer("Yes", key)).status).toBeLessThan(300);
+  const late = await answer("No", newKey(2));
+  expect(late.status).toBe(409);
+  expect(late.body.error).toContain("Yes");
+  expect(b.running.db.getPost(id)!.replies.map((r) => r.message)).toEqual(["Yes"]);
 });
 
 test("a long question still fits in what Apple carries", async () => {

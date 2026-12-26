@@ -23,7 +23,7 @@ import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, sniffImage } from "./images";
 import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import type { Peer } from "./peers";
-import { waitingNow } from "./push";
+import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
 import {
@@ -752,7 +752,9 @@ export async function handleApiRequest(
         return json({ publicKey: await hub.push.publicKey(), app: hub.push.reachesApp });
       }
       if (pathname === "/api/push/waiting" && req.method === "GET") {
-        return json(waitingNow(hub.getState().needsYou));
+        const { needsYou } = hub.getState();
+        // For the widget, which shows them with their answers
+        return json({ ...waitingNow(needsYou), questions: needsYou.map((item) => appQuestion(item)) });
       }
       const body = await readJson<Record<string, unknown>>(req);
       const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";

@@ -517,6 +517,7 @@ export function App() {
   }, [state?.todos, orderedNeedsYou, hidden]);
 
   const needsYouCount = openNeedsYou.length;
+  const needsYouIds = openNeedsYou.map((i) => i.id).join("\n");
   useEffect(() => {
     document.title = needsYouCount > 0 ? `(${needsYouCount}) Bodo` : "Bodo";
     // A saved board can be older than the last alert, which brought a number of its own
@@ -526,7 +527,7 @@ export function App() {
       clearAppBadge?: () => Promise<void>;
     };
     const setBadge = () => {
-      if (inApp()) return tellApp("badge", { count: needsYouCount });
+      if (inApp()) return tellApp("badge", { count: needsYouCount, items: needsYouIds.split("\n") });
       void (needsYouCount > 0 ? nav.setAppBadge?.(needsYouCount) : nav.clearAppBadge?.())?.catch(() => {});
     };
     setBadge();
@@ -536,7 +537,7 @@ export function App() {
     };
     document.addEventListener("visibilitychange", onHide);
     return () => document.removeEventListener("visibilitychange", onHide);
-  }, [needsYouCount, heard, connected]);
+  }, [needsYouCount, needsYouIds, heard, connected]);
 
   const repoNames = useMemo(() => {
     if (!state) return [];

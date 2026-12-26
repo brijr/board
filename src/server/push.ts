@@ -37,11 +37,14 @@ export interface Waiting {
   open: string[];
 }
 
-/** What the iPhone app gets. Without words it only brings the number and the notifications up to date. */
-interface AppMessage extends Partial<PushMessage>, Partial<Waiting> {
-  tag?: string;
-  answers?: AlertAnswers | null;
+/** One question as the iPhone app shows it, in a notification and on its widget. */
+interface AppQuestion extends Omit<PushMessage, "count"> {
+  tag: string;
+  answers: AlertAnswers | null;
 }
+
+/** What the iPhone app gets. Without words it only brings the number and the notifications up to date. */
+type AppMessage = Partial<AppQuestion> & Partial<Waiting>;
 
 interface Heard {
   status: number;
@@ -83,6 +86,13 @@ const tagOf = (id: string) => new Bun.CryptoHasher("sha256").update(id).digest("
 export const waitingNow = (items: NeedsYouItem[]): Waiting => ({
   count: items.length,
   open: items.map((i) => tagOf(i.id)),
+});
+
+export const appQuestion = (item: NeedsYouItem, showQuestion = true): AppQuestion => ({
+  ...alertText(item, showQuestion),
+  item: item.id,
+  tag: tagOf(item.id),
+  answers: alertAnswers(item, showQuestion),
 });
 
 async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bytes: number): Promise<Uint8Array> {
@@ -225,8 +235,8 @@ export class PushSender {
 
     const inApp = new Map<string | null | undefined, Promise<string | null>>();
     for (const sub of subs.filter(isApp)) {
-      const answers = alertAnswers(item, sub.showQuestion);
-      inApp.set(sub.device ?? sub.endpoint, this.send(sub, { ...words(sub), tag: tagOf(item.id), open, answers }, item.id));
+      const message = { ...appQuestion(item, sub.showQuestion), count, open };
+      inApp.set(sub.device ?? sub.endpoint, this.send(sub, message, item.id));
     }
     const inBrowsers = subs.map(async (sub) => {
       // A phone with the app has the web app too, maybe, and must not buzz twice
