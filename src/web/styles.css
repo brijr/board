@@ -6,6 +6,8 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* A phone on its side, or any with so little left over its keyboard */
+@custom-variant short (@media (max-height: 500px));
 
 @theme inline {
   --font-heading: var(--font-sans);
@@ -477,6 +479,36 @@
 :root:has(textarea:focus) .bodo-tabs {
   visibility: hidden;
   transition-delay: 0s;
+}
+
+/*
+ * A message at the bottom goes above the box you write in. Once that leaves it is where it always is,
+ * and the keyboard uncovers it. The kit has put it over the keyboard and the safe area already.
+ */
+:root:has([data-reply-sheet]) [data-slot="toast-region"][data-side="bottom"] {
+  margin-bottom: calc(1rem + env(safe-area-inset-bottom, 0px) + var(--bodo-tab-bar) - var(--keyboard-inset, 0px));
+}
+
+:root:has([data-reply-sheet][data-open]) [data-slot="toast-region"][data-side="bottom"] {
+  margin-bottom: calc(0.75rem + var(--bodo-composer, 0px) - env(safe-area-inset-bottom, 0px));
+}
+
+/* Its safe area is under the keyboard, once there is one */
+[data-reply-sheet] > div {
+  padding-bottom: calc(0.5rem + max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)));
+}
+
+[data-reply-sheet]:not([data-settled]) textarea {
+  overflow: hidden;
+}
+
+/* As much as you write of it can be seen over the keyboard, and the question too */
+.reply-text {
+  max-height: min(9.25rem, calc(var(--visual-viewport-height, 100dvh) - 11rem));
+
+  @variant short {
+    max-height: min(9.25rem, calc(var(--visual-viewport-height, 100dvh) - 5rem));
+  }
 }
 
 .bodo-new-pill {

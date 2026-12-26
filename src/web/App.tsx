@@ -909,6 +909,7 @@ export function App() {
 
   const openBanner = (id: string) => {
     if (closePost(() => openBannerRef.current(id))) return;
+    cardsRef.current?.putAway();
     if (page) flushSync(closePage);
     const find = () => rowFor(id);
     const bringUp = () => isCard(id) && cardsRef.current?.open(id.slice(2));

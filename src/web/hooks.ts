@@ -612,18 +612,26 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
 }
 
 const PHONE = "(max-width: 639px)";
+/** On its side a phone is wider than that. iOS then still gives its size as it is upright. */
+const SIDEWAYS = "(pointer: coarse) and (max-device-width: 500px), (pointer: coarse) and (max-device-height: 500px)";
 
-/** Whether the board is in its phone layout, where a post opens as its own page. */
-export function useIsPhone(): boolean {
-  const [phone, setPhone] = useState(() => matchMedia(PHONE).matches);
+function useMedia(media: string): boolean {
+  const [matches, setMatches] = useState(() => matchMedia(media).matches);
   useEffect(() => {
-    const query = matchMedia(PHONE);
-    const update = () => setPhone(query.matches);
+    const query = matchMedia(media);
+    const update = () => setMatches(query.matches);
+    update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
-  }, []);
-  return phone;
+  }, [media]);
+  return matches;
 }
+
+/** Whether the board is in its phone layout, where a post opens as its own page. */
+export const useIsPhone = () => useMedia(PHONE);
+
+/** Whether an answer is written over the keyboard, for want of room in its card. */
+export const useReplySheet = () => useMedia(`${PHONE}, ${SIDEWAYS}`);
 
 const PTR_THRESHOLD = 54;
 const PTR_MAX = 78;

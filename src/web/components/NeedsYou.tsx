@@ -1,6 +1,6 @@
 import React, { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AlignLeft, ArrowUpRight, ChevronLeft, ChevronRight, Clock, Ellipsis, MessageCircle } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Clock, Ellipsis } from "lucide-react";
 import { cn } from "cn";
 import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
@@ -10,7 +10,8 @@ import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, r
 import type { Card, Task } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
-import { useDrafts, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
+import { useDrafts, useReplySheet, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
+import { writes } from "../replying";
 import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../stack";
 import {
   aboutWhat,
@@ -32,8 +33,10 @@ import { AnswerBox, TaskAnswers, usePicked } from "./AnswerBox";
 import { CopyTextButton, Markdown, plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { useAnimateLayout, useFollowStack } from "./BoardMotion";
+import { CardActions, ReplyField, quietAction } from "./CardActions";
 import { CardStack, type Move } from "./CardStack";
 import { ReplyForm } from "./ReplyForm";
+import { ReplySheet } from "./ReplySheet";
 import { SwipeCard } from "./SwipeCard";
 import { ProjectAvatar } from "./Icons";
 import { PostHeader, avatarColumn, cardGalleryBleed, galleryBleed, postGrid, postText } from "./Post";
@@ -73,6 +76,8 @@ export interface CardsHandle {
   open(id: string): void;
   /** The same for one that is on its way back. */
   undone(id: string, byKey: boolean): void;
+  /** Puts away what you are writing in, to show something else. The draft stays. */
+  putAway(): void;
 }
 
 /** Whether you had the cards spread out, on this device. */
@@ -83,9 +88,6 @@ interface ThreadPeek {
   message: ThreadMessage | null;
   error?: string;
 }
-
-const quietAction =
-  "relative inline-flex items-center gap-1 self-start rounded-sm text-[13px] leading-5 text-foreground/75 transition-[color,scale] duration-(--duration-state) ease-(--easing-state) outline-none hover:text-foreground active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3";
 
 async function copy(text: string, done: string) {
   toast((await copyToClipboard(text)) ? done : "Could not copy");
@@ -118,6 +120,10 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   const [drafts, setDraft] = useDrafts(ANSWER_DRAFTS);
   /** What a T3 item said when you wrote back. It stays on the board until T3 has caught up. */
   const [sentTo, setSentTo] = useState<Record<string, string>>({});
+  /** The card you tapped Reply on. */
+  const [replying, setReplying] = useState<string | null>(null);
+  const opener = useRef<HTMLElement>(null);
+  const sheet = useReplySheet();
   const [openThreads, setOpenThreads] = useState<Record<string, boolean>>({});
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [threadPeeks, setThreadPeeks] = useState<Record<string, ThreadPeek>>({});
@@ -135,6 +141,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
       animateLayout(() => change((s) => show(s, id)));
     },
     undone(id, byKey) {
+      setReplying(null);
       guard.expect();
       followStack(byKey);
       move.current = byKey ? "still" : "show";
@@ -143,6 +150,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
       if (!at || root.current?.contains(at)) landing.current = byKey ? "key" : "tap";
       change((s) => show(s, id));
     },
+    putAway: () => flushSync(() => setReplying(null)),
   }));
 
   /** After an answer of yours, the card that comes up is the one you are at. */
@@ -154,7 +162,47 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
     root.current?.querySelector<HTMLElement>("[data-stack] > [data-nav-item]")?.focus(options);
   });
 
-  if (cards.length === 0) return null;
+  const answering = cards.find((i) => i.id === replying);
+  // Answered somewhere else meanwhile
+  if (replying && !answering) setReplying(null);
+  /** What the sheet shows, which is still there to see as it goes. */
+  const last = useRef<{ to?: Card; text: string }>({ text: "" });
+  if (answering) last.current = { to: answering, text: drafts[answering.id] ?? "" };
+  const { to, text: written } = last.current;
+  const replySheet = (
+    <ReplySheet
+      open={sheet && Boolean(answering)}
+      onClose={(byKey) => {
+        flushSync(() => setReplying(null));
+        const options = { preventScroll: true, focusVisible: byKey };
+        opener.current?.focus(options);
+      }}
+      name={to?.repo ?? to?.actor ?? ""}
+      question={plainText(to?.message ?? "")}
+      label={`Reply to ${to?.actor}`}
+      value={written}
+      onChange={(v) => answering && setDraft(answering.id, v)}
+      onSend={(enter) => {
+        if (!answering) return;
+        // First, since nothing behind it can have focus before
+        flushSync(() => setReplying(null));
+        sendDraft(answering, enter);
+      }}
+    />
+  );
+  // Also once the last card has gone, or it couldn't be seen to leave
+  if (cards.length === 0) return replySheet;
+
+  /** Opens a box to write in, and nothing else. */
+  function reply(e: React.MouseEvent<HTMLElement>, item: Card) {
+    opener.current = e.currentTarget;
+    const post = e.currentTarget.closest("[data-nav-item]");
+    flushSync(() => setReplying(item.id));
+    // In the same tap, or a phone won't bring up its keyboard
+    const box = (sheet ? document : post)?.querySelector<HTMLTextAreaElement>(sheet ? "[data-reply-sheet] [data-reply]" : "[data-reply]");
+    box?.focus({ preventScroll: sheet });
+    box?.setSelectionRange(box.value.length, box.value.length);
+  }
 
   /** Call as a card goes because of you, before it does. Nothing moves for a key. */
   function leaving(byKey: boolean) {
@@ -238,6 +286,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   function sendDraft(item: Card, enter: boolean) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
+    setReplying(null);
     // The keys on a touch screen are tapped
     leaving(enter && !matchMedia("(pointer: coarse)").matches);
     send({
@@ -342,9 +391,13 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
           : null;
     const threaded = detailsOpen || threadOpen || replies.length > 0;
     const canAnswer = choices.length > 0 || !isT3Approval;
-    // With answers to tap, writing one is a tap away
-    const canReply = !isT3Approval && !own && ((choices.length === 0 && !task) || open || Boolean(drafts[item.id]));
+    const draft = drafts[item.id] || "";
+    const writing =
+      isT3Approval || own
+        ? null
+        : writes({ taps: choices.length > 0 || Boolean(task), sheet, replying: replying === item.id, details: open, draft });
     const setOpen = (next: boolean) => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: next })));
+    const synced = sentTo[item.id] === item.message ? "Sent. Waiting for T3 to sync…" : undefined;
     const answerBox = canAnswer && (
       <AnswerBox
         choices={choices}
@@ -363,48 +416,48 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
             onAsk={() => ask(task)}
           />
         )}
-        {canReply && (
-          <ReplyForm
+        {writing === "box" && (
+          <div
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || draft || replying !== item.id) return;
+              e.preventDefault();
+              e.currentTarget.closest<HTMLElement>("[data-nav-item]")?.focus({ preventScroll: true });
+              setReplying(null);
+            }}
+          >
+            <ReplyForm
+              label={`Reply to ${item.actor}`}
+              placeholder="Reply…"
+              quiet={choices.length > 0 || Boolean(task)}
+              // Its words line up with the answers above
+              className="max-w-md pl-4"
+              value={draft}
+              onChange={(v) => {
+                setDraft(item.id, v);
+                // Or it would go as you clear it
+                setReplying(item.id);
+              }}
+              onSend={(enter) => sendDraft(item, enter)}
+              notice={synced}
+            />
+          </div>
+        )}
+        {writing === "field" && (
+          <ReplyField
             label={`Reply to ${item.actor}`}
-            placeholder="Reply…"
-            quiet={choices.length > 0 || Boolean(task)}
-            // Its words line up with the answers above
-            className="max-w-md pl-4"
-            value={drafts[item.id] || ""}
-            onChange={(v) => setDraft(item.id, v)}
-            onSend={(enter) => sendDraft(item, enter)}
-            notice={sentTo[item.id] === item.message ? "Sent. Waiting for T3 to sync…" : undefined}
+            draft={draft}
+            onReply={(e) => reply(e, item)}
+            onSend={() => sendDraft(item, false)}
+            notice={synced}
           />
         )}
       </AnswerBox>
     );
-    const actions = !detailsOpen && !isT3Approval && (!canReply || details || source) && (
-          <div className="flex items-center gap-4">
-            {!canReply && !own && (
-              <button
-                type="button"
-                data-open-reply=""
-                onClick={(e) => {
-                  const post = e.currentTarget.closest("[data-nav-item]");
-                  flushSync(() => setOpen(true));
-                  post?.querySelector<HTMLElement>("[data-reply]")?.focus();
-                }}
-                className={quietAction}
-              >
-                <MessageCircle aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
-                Reply
-                <span className="sr-only">{` to ${item.actor}`}</span>
-              </button>
-            )}
-            {(details || source) && (
-              <button type="button" data-toggle="" aria-expanded={false} onClick={() => setOpen(true)} className={quietAction}>
-                <AlignLeft aria-hidden="true" className="size-[18px]" strokeWidth={1.75} />
-                Details
-                <span className="sr-only">{` from ${item.actor}`}</span>
-              </button>
-            )}
-          </div>
-        );
+    const onReply = writing === "button" ? (e: React.MouseEvent<HTMLElement>) => reply(e, item) : undefined;
+    const onDetails = !isT3Approval && !detailsOpen && (details || source) ? () => setOpen(true) : undefined;
+    const actions = (onReply || onDetails) && (
+      <CardActions actor={item.actor} draft={draft} onReply={onReply} onDetails={onDetails} className={cn(threaded && "mt-2.5")} />
+    );
     return (
       <>
         <div className={postGrid}>
@@ -619,7 +672,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
             {canAnswer && (
               <ThreadPost key="answer" you>
                 {answerBox}
-                {actions && <div className="mt-2.5">{actions}</div>}
+                {actions}
               </ThreadPost>
             )}
           </Thread>
@@ -674,42 +727,45 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   );
 
   return (
-    <section ref={root} className={cn(listed && "feed-part")} aria-label="Waiting on you" onPointerDownCapture={hold} onFocusCapture={hold}>
-      {cards.length > 1 && !searching && (
-        // Over the card, which starts within reach of a finger on these
-        <div data-motion="stack-bar" className="relative z-10 -mt-1 mb-1 flex h-8 items-center text-[13px] leading-5 text-muted-foreground tabular-nums select-none">
-          <p role="status" className="mr-1.5">
-            {listed ? `All ${cards.length}` : `${stack.passed.length + 1} of ${cards.length}`}
-          </p>
-          {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
-          {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
-          <button type="button" data-spread="" onClick={(e) => setListed(!listed, e.detail === 0)} className={cn(quietAction, "ml-auto self-center")}>
-            {listed ? "Stack" : "Show all"}
-          </button>
-        </div>
-      )}
-      {listed ? (
-        <div className={listClass}>
-          {cards.map((item, i) => (
-            <React.Fragment key={item.id}>
-              {i > 0 && <RowDivider />}
-              {row(item)}
-            </React.Fragment>
-          ))}
-        </div>
-      ) : (
-        <CardStack
-          key={scope}
-          top={byId.get(stack.top!)!}
-          under={pick(next)}
-          passed={pick(stack.passed)}
-          move={move}
-          onTurn={look}
-          onSpread={() => setListed(true)}
-        >
-          {card}
-        </CardStack>
-      )}
-    </section>
+    <>
+      {replySheet}
+      <section ref={root} className={cn(listed && "feed-part")} aria-label="Waiting on you" onPointerDownCapture={hold} onFocusCapture={hold}>
+        {cards.length > 1 && !searching && (
+          // Over the card, which starts within reach of a finger on these
+          <div data-motion="stack-bar" className="relative z-10 -mt-1 mb-1 flex h-8 items-center text-[13px] leading-5 text-muted-foreground tabular-nums select-none">
+            <p role="status" className="mr-1.5">
+              {listed ? `All ${cards.length}` : `${stack.passed.length + 1} of ${cards.length}`}
+            </p>
+            {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
+            {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
+            <button type="button" data-spread="" onClick={(e) => setListed(!listed, e.detail === 0)} className={cn(quietAction, "ml-auto self-center")}>
+              {listed ? "Stack" : "Show all"}
+            </button>
+          </div>
+        )}
+        {listed ? (
+          <div className={listClass}>
+            {cards.map((item, i) => (
+              <React.Fragment key={item.id}>
+                {i > 0 && <RowDivider />}
+                {row(item)}
+              </React.Fragment>
+            ))}
+          </div>
+        ) : (
+          <CardStack
+            key={scope}
+            top={byId.get(stack.top!)!}
+            under={pick(next)}
+            passed={pick(stack.passed)}
+            move={move}
+            onTurn={look}
+            onSpread={() => setListed(true)}
+          >
+            {card}
+          </CardStack>
+        )}
+      </section>
+    </>
   );
 }

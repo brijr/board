@@ -14,6 +14,8 @@ interface ReplyFormProps {
   className?: string;
   /** Plain text until you write in it, for where one-tap answers come first. */
   quiet?: boolean;
+  /** With more room to tap, for when it is all there is. */
+  large?: boolean;
 }
 
 /** Auto-growing composer: starts at one line, expands as you type, Enter sends and Shift+Enter adds a newline. */
@@ -28,6 +30,7 @@ export function ReplyForm({
   notice,
   className,
   quiet = false,
+  large = false,
 }: ReplyFormProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canSend = value.trim().length > 0;
@@ -91,6 +94,7 @@ export function ReplyForm({
               !canSend &&
               "border-transparent bg-transparent shadow-none hover:border-transparent dark:border-transparent dark:hover:border-transparent",
             busy && "opacity-75",
+            large && "rounded-3xl pl-4",
             className
           )}
         >
@@ -112,7 +116,10 @@ export function ReplyForm({
               e.preventDefault();
               submit(true);
             }}
-            className="subtle-scroll max-h-36 min-h-7 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[3px] text-base leading-[22px] text-foreground caret-foreground outline-none placeholder:text-muted-foreground/75 pointer-fine:text-[15px]"
+            className={cn(
+              "subtle-scroll max-h-36 min-h-7 w-full min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-[3px] text-base leading-[22px] text-foreground caret-foreground outline-none placeholder:text-muted-foreground/75 pointer-fine:text-[15px]",
+              large && "reply-text min-h-9 py-[7px]"
+            )}
           />
           <button
             type="submit"
@@ -126,7 +133,8 @@ export function ReplyForm({
                 ? "cursor-default bg-foreground/75 text-background"
                 : canSend
                   ? "cursor-pointer bg-foreground text-background hover:bg-foreground/85 active:scale-[0.93] motion-reduce:active:scale-100"
-                  : "cursor-default bg-foreground/[0.07] text-muted-foreground/50 dark:bg-white/[0.08] dark:text-muted-foreground/45"
+                  : "cursor-default bg-foreground/[0.07] text-muted-foreground/50 dark:bg-white/[0.08] dark:text-muted-foreground/45",
+              large && "size-9 pointer-coarse:after:-inset-1 [&>svg]:size-[18px]"
             )}
           >
             {busy ? (
