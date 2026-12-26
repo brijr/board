@@ -179,6 +179,8 @@ It reads what the agent wrote, so it is a filter, not a guarantee. It still asks
 
 Bodo works on an iPhone without this: add it to your Home Screen and turn on alerts. The app in `ios/` is the same board with better notifications. A question's choices are buttons on the notification, next to **Reply…** for typing or dictating, so you can answer from the lock screen without opening anything. An answer that can't be sent says **Not sent yet**, waits on the phone for up to 12 hours and goes out by itself. When you answer somewhere else, the notification goes away as soon as Apple passes that on.
 
+It has a widget too. On the Home Screen, the medium and large sizes show the question that has waited longest, with its answers as buttons, and a tap sends that answer without opening Bodo. The large one shows two questions if both fit. The small one and those for the Lock Screen show how many wait and open the card. A question that takes more than one tap opens in Bodo as well. The widget follows notifications, so turn those on to keep it current. Without them iOS lets it look about twice an hour, and it says how old it is when it can't reach your computer.
+
 There is no App Store version. You build it yourself, which takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
 
 1. Give the app a name of its own, and your team:
@@ -203,7 +205,7 @@ Your computer sends notifications straight to Apple, with no other service in be
 
 If alerts were on in the Home Screen version, the app takes over from it, so a question doesn't buzz twice. Open that version once after updating Bodo, or remove it, so Bodo knows both are on the same phone.
 
-T3 approvals have no buttons, because they are only answered in T3. A reply that goes into a T3 thread asks for Face ID or your passcode first. Any other question on the lock screen can be answered by whoever holds the phone. If you don't want that, turn off **Show the question in notifications**, which takes the buttons away too.
+T3 approvals have no buttons, because they are only answered in T3. A reply that goes into a T3 thread asks for Face ID or your passcode first. Any other question on the lock screen can be answered by whoever holds the phone. If you don't want that, turn off **Show the question in notifications**, which takes the buttons away too, and the words from the widget on the Lock Screen. A tap on an answer in the widget always needs the phone unlocked.
 
 The Simulator needs no membership.
 

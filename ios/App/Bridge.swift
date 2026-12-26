@@ -33,7 +33,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "tabs":
             app.page?.tabs = Tabs(body)
         case "badge":
-            await app.alerts.use(count: body["count"] as? Int ?? 0)
+            await app.alerts.use(count: body["count"] as? Int ?? 0, items: body["items"] as? [String])
         case "alerts":
             let showQuestion = body["showQuestion"] as? Bool ?? true
             switch body["on"] as? Bool {

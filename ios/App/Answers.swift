@@ -1,7 +1,8 @@
 import UIKit
 import UserNotifications
+import WidgetKit
 
-/// Sends what you answer from a notification, without the app open.
+/// Sends what you answer from a notification or the widget, without the app open.
 @MainActor
 final class Answers: NSObject {
     let queue: AnswerQueue
@@ -10,6 +11,8 @@ final class Answers: NSObject {
 
     /// Bodo often answers within a second, so a hiccup isn't worth a word.
     private static let tellAfter: Duration = .seconds(4)
+    /// Until then a tap on the widget changes nothing there, and after that it says "Sending…".
+    private static let showsSending: Duration = .seconds(1.5)
     /// iOS stops the app about half a minute after a tap on a notification, and one try can take 12 seconds.
     private static let lastTry: Duration = .seconds(10)
     private static let folder = URL.applicationSupportDirectory.appending(path: "answers")
@@ -22,10 +25,18 @@ final class Answers: NSObject {
     }()
     private var received: [Int: Data] = [:]
     private var settling: [Task<Void, Never>] = []
+    /// Questions that were answered on the widget, until it has been told how that went.
+    private var onWidget: Set<String> = []
+    /// What was answered there, and not turned down.
+    private var given: [Target] = []
+    /// iOS draws the widget again once these taps are over.
+    private var taps: [String: CheckedContinuation<Void, Never>] = [:]
 
     override init() {
+        // Where they were before there was a widget
+        try? FileManager.default.moveItem(at: Self.folder.appending(path: "waiting.json"), to: Kept.answers.file)
         queue = AnswerQueue(
-            file: Self.folder.appending(path: "waiting.json"),
+            file: Kept.answers.file,
             send: { answer in
                 guard let board = Store.board else { return .unreachable }
                 return await Bodo(url: board).send(answer)
@@ -38,12 +49,50 @@ final class Answers: NSObject {
         super.init()
         // Picks up what was sent while the app wasn't running
         _ = later
+        AnswerIntent.give = { [weak self] in await self?.tapped($0) }
     }
 
-    /// Takes an answer from a notification, and stays awake until Bodo has it or it has to wait.
+    /// Takes a tap on the widget, and comes back once there is something to say about it.
+    private func tapped(_ answer: Answer) async {
+        // It may be tapped again before the widget has changed
+        guard let tag = answer.tag, !given.contains(answer.to) else { return }
+        onWidget.insert(tag)
+        given.append(answer.to)
+        Task {
+            await give(answer)
+            // The page has taken it over
+            onWidget.remove(tag)
+            endTap(tag)
+        }
+        await withCheckedContinuation {
+            taps[tag] = $0
+            Task {
+                try? await Task.sleep(for: Self.showsSending)
+                endTap(tag)
+            }
+        }
+    }
+
+    @discardableResult
+    private func endTap(_ tag: String) -> Bool {
+        guard let tap = taps.removeValue(forKey: tag) else { return false }
+        tap.resume()
+        return true
+    }
+
+    /// False when it wasn't answered on the widget, or the widget has had its say.
+    private func tellWidget(_ answer: Answer, _ outcome: Waiting.Last.Outcome) -> Bool {
+        guard let tag = answer.tag, onWidget.remove(tag) != nil else { return false }
+        Waiting.change { $0.last = .init(text: answer.text, outcome: outcome) }
+        if !endTap(tag) { WidgetCenter.shared.reloadAllTimelines() }
+        return true
+    }
+
+    /// Takes an answer, and stays awake until Bodo has it or it has to wait.
     func give(_ answer: Answer) async {
+        let tapped = answer.tag.map(onWidget.contains) ?? false
         await queue.add(answer)
-        await Alerts.mark(answer.tag, answered: true)
+        await Alerts.mark(answer.tag, answered: true, last: tapped ? .init(text: answer.text, outcome: .sending) : nil)
         let task = UIApplication.shared.beginBackgroundTask()
         defer { UIApplication.shared.endBackgroundTask(task) }
 
@@ -75,6 +124,7 @@ final class Answers: NSObject {
     func handedOver(_ keys: Set<String>) async {
         await queue.remove(keys)
         for key in keys { await clear(key) }
+        if !keys.isEmpty { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     /// What iOS still has goes to the old address.
@@ -94,12 +144,20 @@ final class Answers: NSObject {
         case .unreachable:
             return false
         case .sent:
+            _ = tellWidget(answer, .sent)
             await clear(answer.key)
+            await Alerts.refresh()
         case .refused(let why):
+            given.removeAll { $0 == answer.to }
+            let told = tellWidget(answer, .refused(why))
             await clear(answer.key)
+            // It may have closed, and then it must not come back
+            await Alerts.refresh()
             await Alerts.mark(answer.tag, answered: false)
-            await say("Not sent", "You answered “\(answer.text)”. \(why)", answer)
+            if !told { await say("Not sent", "You answered “\(answer.text)”. \(why)", answer) }
         }
+        // The widget said that it was waiting
+        if answer.age > Self.tellAfter { WidgetCenter.shared.reloadAllTimelines() }
         return true
     }
 
@@ -111,6 +169,8 @@ final class Answers: NSObject {
 
     private func sayWaits(_ answer: Answer) async {
         guard await waits(answer) else { return }
+        if tellWidget(answer, .waits) { return }
+        WidgetCenter.shared.reloadAllTimelines()
         await say("Not sent yet", "“\(answer.text)” goes out by itself once Bodo can be reached. Open Bodo to send it sooner.", answer)
     }
 
@@ -133,6 +193,7 @@ final class Answers: NSObject {
         guard await !later.allTasks.contains(where: { $0.taskDescription == answer.key && $0.state == .running }) else { return }
         let file = Self.body(answer.key)
         do {
+            try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             try request.httpBody?.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         } catch { return }
         var plain = request
@@ -149,7 +210,7 @@ final class Answers: NSObject {
             await queue.remove([key])
             await finish(answer, heard)
         } else {
-            let age = Date.now.timeIntervalSince1970 - answer.at / 1000
+            let age = answer.age / .seconds(1)
             // Too old to go out: this only asks whether it had arrived
             if age > AnswerQueue.keep, await finish(answer, await queue.deliver(key)) { return }
             await sendLater(answer, after: min(max(age / 2, 30), 900))
@@ -188,4 +249,8 @@ extension Answers: URLSessionDataDelegate {
             }
         }
     }
+}
+
+extension Answer {
+    fileprivate var age: Duration { .milliseconds(Date.now.timeIntervalSince1970 * 1000 - at) }
 }

@@ -117,10 +117,12 @@ struct Bodo: Sendable {
     struct Open: Decodable {
         var count: Int
         var open: [String]
+        /// Left out by a Bodo from before the widget.
+        var questions: [Message]?
     }
 
-    func waiting() async throws -> Open {
-        try JSONDecoder().decode(Open.self, from: await data(for: request("api/push/waiting")))
+    func waiting(patience: TimeInterval = 12) async throws -> Open {
+        try JSONDecoder().decode(Open.self, from: await data(for: request("api/push/waiting", wait: patience)))
     }
 
     struct Phone: Encodable {

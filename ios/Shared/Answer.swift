@@ -22,7 +22,7 @@ struct Answer: Codable, Equatable, Identifiable, Sendable {
         key = Self.newKey(now)
         id = message.item ?? ""
         self.text = text
-        about = message.body?.components(separatedBy: "\n").first ?? ""
+        about = message.question
         self.to = to
         at = (now.timeIntervalSince1970 * 1000).rounded(.down)
         tag = message.tag
@@ -36,6 +36,10 @@ struct Answer: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+extension Kept<[Answer]> {
+    static var answers: Self { Kept(file: Store.folder.appending(path: "answers.json"), empty: []) }
+}
+
 /// What became of one try.
 enum Heard: Equatable, Sendable {
     case sent
@@ -46,16 +50,18 @@ enum Heard: Equatable, Sendable {
 }
 
 /// Keeps answers on this phone until Bodo has them, by the rules of src/web/queue.ts: each goes out under
-/// the key it got at the tap, oldest first, by itself for 12 hours and no longer.
+/// the key it got at the tap, oldest first, by itself for 12 hours and no longer. Two of these can share a
+/// file, also from two processes. Both may then send the same answer, which its key makes one.
 actor AnswerQueue {
     static let keep: TimeInterval = 12 * 3600
 
-    private let file: URL
+    private let kept: Kept<[Answer]>
+    /// Those that wouldn't go into the file, on a full phone.
+    private var unkept: [Answer] = []
     private let send: @Sendable (Answer) async -> Heard
     /// Whether Bodo has one, or nil when it can't be asked.
     private let wasSent: @Sendable (Answer) async -> Bool?
     private let now: @Sendable () -> Date
-    private var answers: [Answer]
     private var going: Set<String> = []
 
     init(
@@ -64,24 +70,22 @@ actor AnswerQueue {
         wasSent: @escaping @Sendable (Answer) async -> Bool?,
         now: @escaping @Sendable () -> Date = { .now }
     ) {
-        self.file = file
+        kept = Kept(file: file, empty: [])
         self.send = send
         self.wasSent = wasSent
         self.now = now
-        answers = (try? JSONDecoder().decode([Answer].self, from: Data(contentsOf: file))) ?? []
     }
 
-    var waiting: [Answer] { answers }
+    var waiting: [Answer] { kept.read() + unkept }
 
     /// Keeps one. Call before it is first sent.
     func add(_ answer: Answer) {
-        answers.append(answer)
-        save()
+        do { try kept.change { $0.append(answer) } } catch { unkept.append(answer) }
     }
 
     /// Tries one, and lets go of it unless Bodo can't be reached.
     func deliver(_ key: String) async -> Heard {
-        guard let answer = answers.first(where: { $0.key == key }), !going.contains(key) else { return .unreachable }
+        guard let answer = waiting.first(where: { $0.key == key }), !going.contains(key) else { return .unreachable }
         going.insert(key)
         defer { going.remove(key) }
         let heard = abs(now().timeIntervalSince1970 - answer.at / 1000) > Self.keep ? await lookUp(answer) : await send(answer)
@@ -92,7 +96,9 @@ actor AnswerQueue {
     /// Tries all that wait, until one can't be sent.
     func flush() async -> [(Answer, Heard)] {
         var done: [(Answer, Heard)] = []
-        for answer in answers.sorted(by: { $0.at < $1.at }) where !going.contains(answer.key) {
+        for answer in waiting.sorted(by: { $0.at < $1.at }) where !going.contains(answer.key) {
+            // Another one got it there meanwhile
+            guard waiting.contains(where: { $0.key == answer.key }) else { continue }
             let heard = await deliver(answer.key)
             // The rest would wait as well
             if heard == .unreachable { break }
@@ -102,8 +108,8 @@ actor AnswerQueue {
     }
 
     func remove(_ keys: Set<String>) {
-        answers.removeAll { keys.contains($0.key) }
-        save()
+        unkept.removeAll { keys.contains($0.key) }
+        try? kept.change { $0.removeAll { keys.contains($0.key) } }
     }
 
     /// Too old to go out by itself, but it may have arrived without word of that getting back.
@@ -113,12 +119,5 @@ actor AnswerQueue {
         case false?: .refused("That was over 12 hours ago, so it didn’t go out by itself.")
         case nil: .unreachable
         }
-    }
-
-    private func save() {
-        let folder = file.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // Written to while the phone is locked
-        try? JSONEncoder().encode(answers).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

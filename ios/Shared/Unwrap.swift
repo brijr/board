@@ -13,11 +13,7 @@ extension Message {
 
     /// The same, with its buttons made known and the notifications of closed questions gone.
     func unwrapped(from plain: UNNotificationContent, keys: PushKeys?) async -> UNNotificationContent {
-        var waiting = Waiting.saved
-        if let count {
-            waiting.heard(count: count, open: open)
-            Waiting.saved = waiting
-        }
+        let waiting = Waiting.change { $0.heard(self) }
         await Waiting.tidy(open: open, keys: keys)
         await answers?.register()
         return content(from: plain, number: waiting.number)

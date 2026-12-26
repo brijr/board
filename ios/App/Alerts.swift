@@ -16,10 +16,6 @@ final class Alerts {
         get { Store.defaults.object(forKey: "alerts") as? Bool }
         set { Store.defaults.set(newValue, forKey: "alerts") }
     }
-    private var showQuestion: Bool {
-        get { Store.defaults.object(forKey: "showQuestion") as? Bool ?? true }
-        set { Store.defaults.set(newValue, forKey: "showQuestion") }
-    }
     /// What Apple calls this phone, and Bodo too.
     private var endpoint: String? {
         get { Store.defaults.string(forKey: "endpoint") }
@@ -42,7 +38,7 @@ final class Alerts {
 
     func turnOn(showQuestion: Bool) async throws {
         guard let bodo else { return }
-        self.showQuestion = showQuestion
+        Store.showsQuestion = showQuestion
         guard try await bodo.reachesApp() else {
             throw Failure(errorDescription: "This Bodo has no key from Apple yet. Its README says how to give it one.")
         }
@@ -109,40 +105,39 @@ final class Alerts {
     /// Something came through Apple, with what waits now.
     func heard(_ info: [AnyHashable: Any]) async {
         let keys = PushKeys.saved()
-        guard let message = Message(userInfo: info, keys: keys), let count = message.count else { return }
-        await update(count: count, open: message.open)
+        guard let message = Message(userInfo: info, keys: keys), message.count != nil else { return }
+        Waiting.change { $0.heard(message) }
+        await Self.show()
+        await Waiting.tidy(open: message.open, keys: keys)
     }
 
     /// Asks Bodo what waits, which may have changed without word of it.
-    func refresh() async {
-        guard wanted == true, let now = try? await bodo?.waiting() else { return }
-        await update(count: now.count, open: now.open)
+    func refresh() async { await Self.refresh() }
+
+    static func refresh() async {
+        guard await Waiting.refresh() else { return }
+        await show()
+        await Waiting.tidy(open: Waiting.saved.open, keys: PushKeys.saved())
     }
 
     /// The board on the screen knows best.
-    func use(count: Int) async {
-        await update(count: count, open: nil)
-    }
-
-    private func update(count: Int, open: [String]?) async {
-        var waiting = Waiting.saved
-        waiting.heard(count: count, open: open)
-        await show(waiting)
-        await Waiting.tidy(open: open, keys: PushKeys.saved())
+    func use(count: Int, items: [String]?) async {
+        let onItsWay = Set(Kept.answers.read().compactMap(\.tag))
+        Waiting.change { $0.shows(count, items: items, onItsWay: onItsWay) }
+        await Self.show()
     }
 
     /// Counts a question as answered from the tap on, or again when Bodo turned the answer down.
-    static func mark(_ tag: String?, answered: Bool) async {
-        guard let tag else { return }
-        var waiting = Waiting.saved
-        if answered { waiting.answered.insert(tag) } else { waiting.answered.remove(tag) }
-        Waiting.saved = waiting
-        try? await UNUserNotificationCenter.current().setBadgeCount(waiting.number)
+    static func mark(_ tag: String?, answered: Bool, last: Waiting.Last? = nil) async {
+        Waiting.change {
+            if let tag, answered { $0.answered.insert(tag) } else if let tag { $0.answered.remove(tag) }
+            if let last { $0.last = last }
+        }
+        await show()
     }
 
-    private func show(_ waiting: Waiting) async {
-        Waiting.saved = waiting
-        try? await UNUserNotificationCenter.current().setBadgeCount(waiting.number)
+    private static func show() async {
+        try? await UNUserNotificationCenter.current().setBadgeCount(Waiting.saved.number)
     }
 }
 

@@ -1,5 +1,6 @@
 import UIKit
 import UserNotifications
+import WidgetKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     let app = AppModel()
@@ -9,7 +10,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        keepWidgetCurrent()
         return true
+    }
+
+    /// The board on the screen says what it shows. The widget is on the screen once that is gone.
+    private func keepWidgetCurrent() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            guard Waiting.saved.last != nil else { return }
+            Waiting.change { $0.last = nil }
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let task = UIApplication.shared.beginBackgroundTask()
+                Task {
+                    // The board sends what could still be undone as it goes
+                    try? await Task.sleep(for: .seconds(1))
+                    await Alerts.refresh()
+                    UIApplication.shared.endBackgroundTask(task)
+                }
+            }
+        }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {

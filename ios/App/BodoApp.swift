@@ -66,9 +66,10 @@ final class AppModel {
         answers.boardChanged()
     }
 
-    /// `bodo://connect?url=…`, which a board's Settings can show.
+    /// `bodo://connect?url=…`, which a board's Settings can show, or `bodo://card?item=…` from the widget.
     func open(_ link: URL) {
         let query = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
+        if link.host() == "card" { return show(item: query?.first { $0.name == "item" }?.value) }
         guard link.host() == "connect", let url = query?.first(where: { $0.name == "url" })?.value,
             let board = Bodo.addresses(from: url).first, board != page?.board
         else { return }

@@ -1,0 +1,68 @@
+import SwiftUI
+import WidgetKit
+
+@main
+struct BodoWidgets: WidgetBundle {
+    var body: some Widget { QuestionWidget() }
+}
+
+struct QuestionWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "questions", provider: Questions()) { moment in
+            FaceView(face: moment.face, isSetUp: moment.isSetUp, showsQuestion: moment.showsQuestion)
+                .containerBackground(Color.board, for: .widget)
+        }
+        .configurationDisplayName("Needs you")
+        .description("Shows the question that has waited longest. The larger ones let you answer it.")
+        .supportedFamilies([
+            .systemMedium, .systemLarge, .systemSmall, .accessoryRectangular, .accessoryCircular, .accessoryInline,
+        ])
+    }
+}
+
+struct Moment: TimelineEntry {
+    var date: Date
+    var face: Face
+    var isSetUp = true
+    var showsQuestion = Store.showsQuestion
+}
+
+/// Asks Bodo what waits, and falls back on what the phone knows already.
+struct Questions: TimelineProvider {
+    /// iOS redraws a widget 40 to 70 times a day of its own accord. Notifications say when something
+    /// changes, so with those on this only has to catch what they missed.
+    private var next: TimeInterval { Store.defaults.bool(forKey: "alerts") ? 3600 : 1800 }
+
+    func placeholder(in context: Context) -> Moment { Moment(date: .now, face: .example) }
+
+    func getSnapshot(in context: Context, completion: @escaping @Sendable (Moment) -> Void) {
+        let waiting = Waiting.saved
+        let face = context.isPreview && waiting.asking.isEmpty ? .example : Face(waiting)
+        completion(Moment(date: .now, face: face, isSetUp: context.isPreview || Store.board != nil))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<Moment>) -> Void) {
+        guard Store.board != nil else {
+            return completion(Timeline(entries: [Moment(date: .now, face: Face(Waiting()), isSetUp: false)], policy: .never))
+        }
+        Task {
+            // Right after a tap there is something to say at once, and the app asks Bodo itself
+            let told = Waiting.saved.last.map { Date.now < $0.at + $0.outcome.stays } ?? false
+            let reached = if told { true } else { await Waiting.refresh(redraw: false, patience: 8) }
+            let now = Date.now
+            let unsent = Kept.answers.read().map(\.text)
+            let entries = Face.timeline(.saved, unsent: unsent, reached: reached, now: now).map { Moment(date: $0.at, face: $0.face) }
+            completion(Timeline(entries: entries, policy: .after(now + next)))
+        }
+    }
+}
+
+extension Face {
+    static let example: Face = {
+        var waiting = Waiting(count: 3)
+        var message = Message(tag: "example", title: "shop: claude", body: "Keep 14 or 30 days of backups?")
+        message.answers = .init(to: Target(kind: .post), choices: ["14 days", "30 days"], unlock: false)
+        waiting.questions = [message]
+        return Face(waiting)
+    }()
+}

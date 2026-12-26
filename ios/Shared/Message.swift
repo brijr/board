@@ -23,6 +23,10 @@ struct Message: Codable, Equatable, Sendable {
         var unlock: Bool
     }
 
+    init(tag: String, title: String, body: String) {
+        (self.tag, self.title, self.body) = (tag, title, body)
+    }
+
     /// Nil when it is something else, or can't be read on this phone.
     init?(userInfo: [AnyHashable: Any], keys: PushKeys?) {
         guard let keys, let text = userInfo["sealed"] as? String, let sealed = Data(base64Encoded: text),

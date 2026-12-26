@@ -120,6 +120,35 @@ struct QueueTests {
         await bodo.set(.sent)
         #expect(await queue.flush().map(\.0.text) == ["A", "B"])
     }
+
+    /// As the app and its widget would, each with a queue of its own on the same file.
+    @Test func `two at once lose nothing and send nothing twice`() async {
+        let queues = [queue(), queue()]
+        let answers = (0..<60).map { answer("\($0)") }
+        await withTaskGroup { group in
+            for (n, answer) in answers.enumerated() {
+                group.addTask { await queues[n % 2].add(answer) }
+                if n % 5 == 0 { group.addTask { _ = await queues[(n + 1) % 2].flush() } }
+            }
+        }
+        await withTaskGroup { group in
+            for queue in queues { group.addTask { _ = await queue.flush() } }
+        }
+        #expect(await bodo.arrived.sorted() == answers.map(\.key).sorted())
+        #expect(await queues[0].waiting.isEmpty)
+        #expect(await queues[1].waiting.isEmpty)
+    }
+
+    @Test func `one sees what the other added, and what it got rid of`() async {
+        let (app, widget) = (queue(), queue())
+        let answer = answer()
+        await widget.add(answer)
+        #expect(await app.waiting == [answer])
+        #expect(await app.deliver(answer.key) == .sent)
+        #expect(await widget.waiting.isEmpty)
+        #expect(await widget.flush().isEmpty)
+        #expect(await bodo.tries == [answer.key])
+    }
 }
 
 struct SendingTests {

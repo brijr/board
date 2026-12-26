@@ -17,9 +17,10 @@ targets:
   Bodo:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources: [App, Shared, Widget/AnswerIntent.swift]
     dependencies:
       - target: Notifications
+      - target: BodoWidget
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID)
       TARGETED_DEVICE_FAMILY: "1"
@@ -45,7 +46,7 @@ targets:
             CFBundleURLSchemes: [bodo]
         NSPhotoLibraryAddUsageDescription: Saves a picture from the board when you ask it to.
         NSLocalNetworkUsageDescription: Finds your Bodo when it is on this network.
-        NSAppTransportSecurity:
+        NSAppTransportSecurity: &transport
           NSAllowsLocalNetworking: true
           # Tailscale scrambles these itself, and a board without a certificate only has http
           NSExceptionDomains:
@@ -76,6 +77,29 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
     entitlements:
       path: Generated/Notifications.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
+
+  # The question that waits, on the Home Screen and the Lock Screen
+  BodoWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).widget
+      TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Generated/Widget.plist
+      properties:
+        CFBundleDisplayName: Bodo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BodoGroup: group.$(BODO_BUNDLE_ID)
+        NSAppTransportSecurity: *transport
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Generated/Widget.entitlements
       properties:
         com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
 
