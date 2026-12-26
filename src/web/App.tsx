@@ -12,6 +12,7 @@ import { alertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
+import { askToSignIn, checkSignedIn } from "./access";
 import { answerTarget, errorText } from "./api";
 import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
@@ -182,6 +183,11 @@ export function App() {
   const fetchState = useCallback(async () => {
     try {
       const res = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
+      if (res.status === 401 && !inApp()) {
+        // Or it would be saved again on the way out
+        stateCacheRef.current = null;
+        askToSignIn();
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       takeState((await res.json()) as BoardState);
       return true;
@@ -255,7 +261,10 @@ export function App() {
         setLive(true);
         setLoadFailed(false);
       };
-      next.onerror = () => setLive(false);
+      next.onerror = () => {
+        setLive(false);
+        void checkSignedIn();
+      };
 
       next.addEventListener("state", (ev) => {
         try {

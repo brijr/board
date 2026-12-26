@@ -3,10 +3,13 @@
  * save. Never touches dist/web, ~/.board or T3, so it is safe next to a live hub.
  */
 import { watch } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { startBoardServer } from "../src/server/index";
+import { whereToListen } from "../src/server/network";
+import { getTailscaleInfo } from "../src/shared/tailscale";
 import type { CreatePostInput, T3SignInStatus, T3Thread, T3WorkflowQuestion } from "../src/shared/types";
 import { buildWeb } from "./build-web";
 import { desktopShot, phoneShot } from "./demo-shots";
@@ -307,15 +310,33 @@ const scenarios: Scenario[] = [
 
 // ---------------------------------------------------------------- boards
 
+// As `board up` does it: nobody gets in from another network without a key, to a demo either
+const listening = whereToListen({
+  bind: flags.host,
+  usual: "127.0.0.1",
+  tailscaleIps: [(await getTailscaleInfo()).ipv4 ?? ""],
+  own: Object.values(networkInterfaces()).flatMap((all) => (all ?? []).map(({ address }) => address)),
+});
+if (listening.refused) {
+  console.error(listening.refused);
+  process.exit(1);
+}
+
 function startScenario(s: Scenario, port: number): string {
-  const { hub } = startBoardServer({
+  const { hub, access, network } = startBoardServer({
     port,
-    hostname: flags.host,
+    hostname: listening.hostname,
+    network: listening.network && { ...listening.network, unnamed: true },
     dbPath: ":memory:",
     hubHost: "studio",
     webDir,
   });
   const sql = hub.db.db;
+  // The sign-in is by port, and here each one is a board of its own
+  void network?.ready.then(() => {
+    for (const url of network.addresses()) console.log(`${s.name}: ${url}/signin#code=${access.invite().code}`);
+  });
+  const url = `http://${listening.hostname}:${port}`;
 
   const activeAges = new Map<string, number>();
 
@@ -355,7 +376,7 @@ function startScenario(s: Scenario, port: number): string {
     sql.query("UPDATE posts SET created_at = ?1 WHERE id = ?2").run(ago(age), id);
     sql.query("UPDATE presence SET updated_at = ?1 WHERE post_id = ?2").run(ago(age), id);
   }
-  if (s.posts.length === 0) return `http://${flags.host}:${port}`;
+  if (s.posts.length === 0) return url;
 
   let threads: T3Thread[] = s.threads.map(({ age, ...t }, i) => ({
     id: `t${i}`,
@@ -464,7 +485,7 @@ function startScenario(s: Scenario, port: number): string {
       }
     }, 5000);
   }
-  return `http://${flags.host}:${port}`;
+  return url;
 }
 
 // ---------------------------------------------------------------- build

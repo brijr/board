@@ -125,7 +125,7 @@ const unreachable = () =>
 <p>Check that the computer it runs on is awake and that this device is on your tailnet. It opens by itself when it can.</p>
 <button onclick="location.reload()">Try again</button>
 <script>
-  setInterval(() => fetch("/version.json", { cache: "no-store" }).then((r) => r.ok && location.reload(), () => {}), 5000);
+  setInterval(() => fetch("/version.json", { cache: "no-store" }).then((r) => (r.ok || r.status === 401) && location.reload(), () => {}), 5000);
 </script>
 </html>`,
     { status: 503, headers: { "content-type": "text/html; charset=utf-8" } }
@@ -141,6 +141,8 @@ async function openApp(event, url) {
     const signal = AbortSignal.timeout(PAGE_WAIT_MS);
     const res = await fetch(url.pathname, { cache: "no-cache", signal });
     if (res.status >= 500) return unreachable();
+    // From another network, without a key: the page that asks for a code, in answer to what the browser itself sent
+    if (res.status === 401) return fetch(event.request);
     // All of it, or it could stop halfway
     const headers = { "content-type": res.headers.get("content-type") ?? "" };
     return new Response(await res.blob(), { status: res.status, headers });

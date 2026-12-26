@@ -3,12 +3,15 @@ import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
 import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
+import { useAccess } from "../access";
 import { changeSettings, errorText, removeSignIn } from "../api";
 import { haptic } from "../haptics";
 import { inApp, tellApp } from "../native";
 import { readTheme, setTheme, type Theme } from "../theme";
 import { ago } from "../utils";
 import { AlwaysYes } from "./AlwaysYes";
+import { CodeSnippet } from "./CodeSnippet";
+import { OtherNetworks } from "./OtherNetworks";
 import { PageTitle } from "./PageTitle";
 import { SettingChoice, SettingFold, SettingGroup, SettingRow, SettingSwitch } from "./SettingRow";
 import { Button } from "./ui/button";
@@ -30,22 +33,6 @@ interface SettingsPageProps {
   onTestAlert: () => void;
   showsQuestion: boolean;
   onToggleQuestion: (on: boolean) => void;
-}
-
-function CodeSnippet({ title, code }: { title: string; code: string }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] text-muted-foreground">{title}</span>
-        <CopyButton value={code} size="xs" aria-label={`Copy ${title}`}>
-          Copy
-        </CopyButton>
-      </div>
-      <div className="rounded-lg bg-muted/60 px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground">
-        {code}
-      </div>
-    </div>
-  );
 }
 
 const THEMES: Array<{ id: Theme; label: string }> = [
@@ -207,6 +194,9 @@ export function SettingsPage({
     }
   }
   const offersApp = useOffersApp();
+  const { access, refresh: refreshAccess } = useAccess();
+  // From another network the lines without a key don't work
+  const needsKey = Boolean(access?.you);
   const { agentsWake, whenBusy }: Partial<BoardSettings> = { ...state.settings, ...picked };
   const canAllow = machines.some((n) => n.signIn);
   const anyAllowed = machines.some((n) => n.signIn?.state === "on" || n.signIn?.state === "partly");
@@ -296,15 +286,17 @@ export function SettingsPage({
       </SettingGroup>
 
       <SettingGroup title="Agents">
-        <SettingRow
-          title="Connect an agent"
-          hint="Copies one line to paste into any agent, or into your global CLAUDE.md or AGENTS.md."
-          control={
-            <CopyButton value={prompt} variant="default" size="sm" aria-label="Copy the setup line">
-              Copy
-            </CopyButton>
-          }
-        />
+        {!needsKey && (
+          <SettingRow
+            title="Connect an agent"
+            hint="Copies one line to paste into any agent, or into your global CLAUDE.md or AGENTS.md."
+            control={
+              <CopyButton value={prompt} variant="default" size="sm" aria-label="Copy the setup line">
+                Copy
+              </CopyButton>
+            }
+          />
+        )}
         {agentsWake !== undefined && (
           <SettingSwitch
             title="Agents can wake each other"
@@ -360,14 +352,16 @@ export function SettingsPage({
         >
           <Webhooks hooks={hooks} onRefresh={() => void onRefresh()} />
         </SettingFold>
-        <SettingFold title="MCP and commands" hint="For setting up an agent by hand.">
-          <div className="flex flex-col gap-3.5">
-            <CodeSnippet title="The line for any agent" code={prompt} />
-            <CodeSnippet title="MCP URL" code={`${boardUrl}/mcp`} />
-            <CodeSnippet title="Claude Code" code={`claude mcp add --transport http board ${boardUrl}/mcp`} />
-            <CodeSnippet title="Wake a terminal agent" code={`board watch --for ops-agent --exec 'your-handler'`} />
-          </div>
-        </SettingFold>
+        {!needsKey && (
+          <SettingFold title="MCP and commands" hint="For setting up an agent by hand.">
+            <div className="flex flex-col gap-3.5">
+              <CodeSnippet title="The line for any agent" code={prompt} />
+              <CodeSnippet title="MCP URL" code={`${boardUrl}/mcp`} />
+              <CodeSnippet title="Claude Code" code={`claude mcp add --transport http board ${boardUrl}/mcp`} />
+              <CodeSnippet title="Wake a terminal agent" code={`board watch --for ops-agent --exec 'your-handler'`} />
+            </div>
+          </SettingFold>
+        )}
       </SettingGroup>
 
       <SettingGroup title="Machines">
@@ -378,10 +372,14 @@ export function SettingsPage({
             ))}
           </ul>
         )}
-        <SettingFold title="Add a machine" hint="Shows its T3 threads here, and lets you answer them.">
-          <CodeSnippet title="Run this on that machine" code={`board join ${boardUrl}`} />
-        </SettingFold>
+        {!needsKey && (
+          <SettingFold title="Add a machine" hint="Shows its T3 threads here, and lets you answer them.">
+            <CodeSnippet title="Run this on that machine" code={`board join ${boardUrl}`} />
+          </SettingFold>
+        )}
       </SettingGroup>
+
+      {access && <OtherNetworks access={access} onRefresh={refreshAccess} />}
 
       <p className="mt-6 text-[13px] text-muted-foreground">Version {version}</p>
     </div>

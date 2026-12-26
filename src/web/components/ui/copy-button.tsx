@@ -4,6 +4,7 @@ import * as React from "react"
 import { announce } from "@ui-sdk/core"
 import { CheckIcon, CopyIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { copyToClipboard } from "../../utils"
 
 type CopyStatus = "idle" | "copied" | "failed"
 
@@ -52,7 +53,8 @@ function CopyButton({
   async function copy() {
     const text = typeof value === "function" ? value() : value
     try {
-      await navigator.clipboard.writeText(text)
+      // Browsers have no clipboard on plain http
+      if (!(await copyToClipboard(text))) throw new Error(failedLabel)
       setStatus("copied")
       announce(copiedLabel)
       onCopied?.(text)

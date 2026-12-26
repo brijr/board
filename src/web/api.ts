@@ -23,7 +23,7 @@ export interface Sending {
 }
 
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
-const post = (path: string, body: unknown, fallback: string, relays = false, signal?: AbortSignal): Promise<Response> =>
+export const post = (path: string, body: unknown, fallback: string, relays = false, signal?: AbortSignal): Promise<Response> =>
   call(
     path,
     {
