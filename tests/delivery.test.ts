@@ -1037,7 +1037,7 @@ test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without
     expect(withAction).not.toContain("Hint:");
 
     const rawTid = await b.mcp("board_post", {
-      agent: "mos-captain",
+      agent: "release-captain",
       host: "mbp",
       repo: "os",
       state: "needs-you",
@@ -1049,7 +1049,7 @@ test("hygiene hints coach generic agent names, raw thread IDs, bare URLs without
     expect(rawTid).toContain("Avoid raw thread IDs in the headline");
 
     const longDone = await b.mcp("board_post", {
-      agent: "mos-captain",
+      agent: "release-captain",
       host: "mbp",
       repo: "os",
       state: "done",

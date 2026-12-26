@@ -273,7 +273,7 @@ const scenarios: Scenario[] = [
         age: 22,
         threadId: "t2",
         message: "Which of these should the getting-started page lead with? I have drafts of all three and the rest of the navigation depends on this one.",
-        choices: ["The CLI install", "The hosted dashboard", "A short video"],
+        choices: ["The CLI install", "A sample project", "A short video"],
         recommended: "The CLI install",
         replies: [{ author: "claude", message: "The install page gets 4x the traffic, if that helps." }],
       },

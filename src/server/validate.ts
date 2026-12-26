@@ -38,7 +38,7 @@ export const readArgs: Spec = {
 const postFields: Spec = {
   message: { type: "string", required: true, description: "Plain-English 1–2 line outcome or decision (name what shipped; put SHAs, test counts, and plumbing in `details`)." },
   details: { type: "string", description: "Plumbing (SHAs, test counts, logs) plus self-contained draft, command, context, or links for phone review." },
-  agent: { type: "string", required: true, description: "Stable role/project agent name (e.g. web-orchestrator, mos-captain; avoid generic claude/codex)." },
+  agent: { type: "string", required: true, description: "Stable role/project agent name (e.g. web-orchestrator, release-captain; avoid generic claude/codex)." },
   state: {
     type: "string",
     enum: STATES,
