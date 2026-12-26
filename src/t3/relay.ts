@@ -129,9 +129,10 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
         return Response.json({ ok: false, error: "Browser requests are not allowed." }, { status: 403 });
       }
       const url = new URL(req.url);
-      // From another network being able to call isn't enough, so the hub has to say that it did
+      // From another network being able to call isn't enough, so the hub has to say that it did. Others
+      // use Tailscale's addresses too, so where a key is needed they mean nothing
       const caller = bareIp(server.requestIP(req)?.address);
-      const known = isLoopback(caller) || isTailnet(caller);
+      const known = isLoopback(caller) || (!opts.key && isTailnet(caller));
       if (url.pathname === "/health" && req.method === "GET" && known) {
         return Response.json({ ok: true, host: opts.host });
       }

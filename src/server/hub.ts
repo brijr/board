@@ -1,4 +1,3 @@
-import { bareIp, isLoopback, isTailnet } from "../shared/addresses";
 import { ALWAYS_AUTHOR, alwaysKind, mustAsk, type AlwaysKind } from "../shared/always";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
@@ -161,12 +160,6 @@ export interface PostContext {
   scope?: ScopeContext;
   /** Written on the primary board itself, so it is the human's word. */
   byHuman?: boolean;
-}
-
-/** On this computer or the tailnet, where a machine takes the hub at its word. */
-function isAtHome(relayUrl: string): boolean {
-  const host = URL.canParse(relayUrl) ? bareIp(new URL(relayUrl).hostname) : "";
-  return host === "localhost" || host.endsWith(".ts.net") || isLoopback(host) || isTailnet(host);
 }
 
 export class BoardHub {
@@ -1848,7 +1841,8 @@ export class BoardHub {
         // From here it would be taken along to places that trust this computer
         redirect: "error",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(req.mode || !isAtHome(node.relayUrl) ? { ...req, ticket: this.signIns.ticket(targetHost, req) } : req),
+        // Always with a ticket: whether the machine wants one depends on how it joined, which only it knows
+        body: JSON.stringify({ ...req, ticket: this.signIns.ticket(targetHost, req) }),
         // Longer than the other side gives it, so a slow send isn't taken for a failed one
         signal: AbortSignal.timeout(req.mode ? 95_000 : req.action === "send" ? 75_000 : 30_000),
       });
