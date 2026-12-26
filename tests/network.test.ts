@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import os from "node:os";
+import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import os, { type NetworkInterfaceInfo } from "node:os";
 import path from "node:path";
 import "./loopback";
 import { boardFetch, keyFor } from "../src/cli/board-fetch";
@@ -91,6 +91,39 @@ test("opens and closes as networks come and go", async () => {
   expect(net.addresses()).toHaveLength(1);
 });
 
+test("it opens on every private address, and not on public ones or Tailscale's", async () => {
+  const at = (address: string, internal = false) => ({ address, internal, family: address.includes(":") ? "IPv6" : "IPv4" }) as NetworkInterfaceInfo;
+  const all = { lo0: [at("127.0.0.1", true)], en0: [at("192.168.1.5"), at("fe80::1"), at("fd00::5")], ppp0: [at("203.0.113.4")], utun4: [at("100.64.0.5"), at("fd7a:115c:a1e0::5")], wg0: [at("10.8.0.2")], bridge100: [at("192.168.64.1")] };
+  expect((await privateAddresses(all)).sort()).toEqual(["10.8.0.2", "192.168.1.5", "192.168.64.1"]);
+});
+
+test("it has the name board.local, unless another machine on that network has it", async () => {
+  let leads: string | null = null;
+  const named: string[][] = [];
+  const naming = {
+    command: (...it: [string, string, number]) => (named.push(it.map(String)), ["sleep", "30"]),
+    leadsTo: async () => leads,
+  };
+  const listen = async () => {
+    const net = new NetworkListeners({ port: 0, find: async () => ["127.0.0.1"], naming, fetch: () => new Response() });
+    cleanups.push(() => net.stop());
+    await net.ready;
+    return { net, port: net.servers.get("127.0.0.1")!.port };
+  };
+  const { net, port } = await listen();
+  // Not before it leads here
+  expect(net.addresses()).toEqual([`http://127.0.0.1:${port}`]);
+  leads = "127.0.0.1";
+  await Bun.sleep(1100);
+  expect(named).toEqual([["board.local", "127.0.0.1", String(port)]]);
+  expect(net.addresses()).toEqual([`http://board.local:${port}`, `http://127.0.0.1:${port}`]);
+  net.stop();
+  leads = "192.168.1.77";
+  const other = await listen();
+  await Bun.sleep(1100);
+  expect(other.net.addresses()).toEqual([`http://127.0.0.1:${other.port}`]);
+});
+
 test("https with a certificate, under the names that are on it", async () => {
   const dir = tempDir();
   const [cert, certKey] = [path.join(dir, "c.pem"), path.join(dir, "k.pem")];
@@ -179,6 +212,47 @@ test("the lines to give out have the address and the key in them", () => {
   expect(joinLine("http://192.168.1.5:3333/", "board_k")).toBe("BOARD_KEY=board_k board join http://192.168.1.5:3333");
   expect(plainest(["http://board.local:3333", "http://192.168.1.5:3333"])).toBe("http://192.168.1.5:3333");
 });
+
+test("the commands open the board, give out keys that work and take them back", async () => {
+  const dir = tempDir();
+  // Only this one is on its path, so it can't get to a Board that runs here as a service
+  await Bun.write(path.join(dir, "bin", "launchctl"), "#!/bin/sh\nexit 1\n");
+  chmodSync(path.join(dir, "bin", "launchctl"), 0o755);
+  const board = startBoardServer({ port: 0, dbPath: path.join(dir, "board.sqlite"), hubHost: "studio", maintenance: false, network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true } });
+  cleanups.push(board.stop);
+  await board.network!.ready;
+  const lan = board.network!.addresses()[0]!;
+  const run = async (line: string, port = board.server.port) => {
+    const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "../bin/board.ts"), ...line.split(" "), "--port", String(port)], {
+      env: { PATH: path.join(dir, "bin"), HOME: dir, BOARD_HOME: dir, T3CODE_HOME: path.join(dir, "t3") },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const said = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
+    const { network } = await Bun.file(path.join(dir, "config.json")).json().catch(() => ({}));
+    return { code: await proc.exited, said, network };
+  };
+  // Off until somebody turns it on, and never on the internet. Nothing answers on port 1
+  expect(await run("network", 1)).toMatchObject({ code: 0, said: expect.stringContaining("closed to other networks"), network: undefined });
+  expect(await run("access add ci", 1)).toMatchObject({ code: 1, said: expect.stringContaining("board network on") });
+  expect(await run("network on 203.0.113.4", 1)).toMatchObject({ code: 1, said: expect.stringContaining("not a private address"), network: undefined });
+  expect(await run("network on --cert nothing.pem --cert-key nothing.pem", 1)).toMatchObject({ code: 1, said: expect.stringContaining("no file"), network: undefined });
+  expect(await run("network on", 1)).toMatchObject({ code: 0, network: {} });
+  expect(await run("network off", 1)).toMatchObject({ code: 0, network: undefined });
+
+  const agent = (await run("access add ci")).said;
+  const key = /Bearer (board_\w+)/.exec(agent)![1]!;
+  expect(agent).toContain(`${lan}/llms.txt`);
+  const read = async () => (await fetch(`${lan}/api/state`, { headers: { authorization: `Bearer ${key}` } })).status;
+  expect(await read()).toBe(200);
+  const code = new URL((await run("access invite")).said.trim()).hash.replace("#code=", "");
+  expect((await fetch(`${lan}/api/access/signin`, { method: "POST", body: JSON.stringify({ code }) })).status).toBe(200);
+  expect((await run("access add-machine laptop")).said).toMatch(new RegExp(`^BOARD_KEY=board_\\w+ board join ${lan}\n$`));
+  expect((await run("access add-machine LapTop")).code).toBe(1);
+  expect((await run("access")).said).toMatch(/laptop.*machine[^]*ci.*agent/);
+  expect((await run("access remove ci")).code).toBe(0);
+  expect(await read()).toBe(401);
+}, 20_000);
 
 test("joining goes by what the key is for", async () => {
   const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true } });

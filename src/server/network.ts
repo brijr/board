@@ -15,8 +15,8 @@ export interface NetworkOptions {
 }
 
 /** IPv4 addresses on private networks, the one that leads out of the house first. Tailscale has its own way in. */
-export async function privateAddresses(): Promise<string[]> {
-  const all = Object.values(networkInterfaces())
+export async function privateAddresses(interfaces = networkInterfaces()): Promise<string[]> {
+  const all = Object.values(interfaces)
     .flatMap((list) => list ?? [])
     .filter(({ family, internal, address }) => family === "IPv4" && !internal && isPrivate(address) && !isTailnet(address))
     .map(({ address }) => address);
@@ -145,6 +145,8 @@ export interface NetworkSetup extends NetworkOptions {
   find?: () => Promise<string[]>;
   /** Leaves out `board.local`. */
   unnamed?: boolean;
+  /** What gives it that name and where it then leads. The system's own, unless a test says otherwise. */
+  naming?: Naming;
   every?: number;
 }
 
@@ -204,7 +206,7 @@ export class NetworkListeners {
     const [first] = wanted.filter((ip) => this.servers.has(ip));
     if (this.setup.unnamed || tls || this.name?.ip === first) return;
     this.name?.stop();
-    this.name = first ? new PublishedName("board.local", first, this.servers.get(first)!.port!) : null;
+    this.name = first ? new PublishedName("board.local", first, this.servers.get(first)!.port!, this.setup.naming) : null;
   }
 
   /** Where the board can be opened, the easiest one first. */
@@ -226,6 +228,18 @@ export class NetworkListeners {
   }
 }
 
+interface Naming {
+  command: (name: string, ip: string, port: number) => string[];
+  leadsTo: (name: string) => Promise<string | null>;
+}
+const systemNaming: Naming = {
+  command: (name, ip, port) =>
+    process.platform === "darwin"
+      ? ["/usr/bin/dns-sd", "-P", "Board", "_http._tcp", "local", String(port), name, ip]
+      : ["avahi-publish", "-a", "-R", name, ip],
+  leadsTo: (name) => lookup(name, 4).then(({ address }) => address, () => null),
+};
+
 /** A name for an address on the local network, by the program the system has for that. */
 class PublishedName {
   /** Once it leads here. It doesn't when another machine has it, or without such a program. */
@@ -236,29 +250,23 @@ class PublishedName {
   constructor(
     readonly name: string,
     readonly ip: string,
-    port: number
+    port: number,
+    private naming = systemNaming
   ) {
-    const command =
-      process.platform === "darwin"
-        ? ["/usr/bin/dns-sd", "-P", "Board", "_http._tcp", "local", String(port), name, ip]
-        : ["avahi-publish", "-a", "-R", name, ip];
+    const command = naming.command(name, ip, port);
     if (!Bun.which(command[0]!)) return;
     void this.publish(command).catch(() => {});
   }
 
   private async publish(command: string[]): Promise<void> {
     // Two computers can't share it. Whoever was first keeps it
-    const taken = await this.leadsTo();
+    const taken = await this.naming.leadsTo(this.name);
     if (this.stopped || (taken && taken !== this.ip)) return;
     this.child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     for (let tries = 0; tries < 5 && !this.works && !this.stopped; tries++) {
       await Bun.sleep(1000);
-      this.works = (await this.leadsTo()) === this.ip;
+      this.works = (await this.naming.leadsTo(this.name)) === this.ip;
     }
-  }
-
-  private leadsTo(): Promise<string | null> {
-    return lookup(this.name, 4).then(({ address }) => address, () => null);
   }
 
   stop(): void {

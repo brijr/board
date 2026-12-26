@@ -10,6 +10,7 @@ import { ACCESS_FILE, startBoardServer } from "../src/server";
 import { Access, Guesses } from "../src/server/access";
 import { callerAddresses, Guard, type GuardOptions, keyMay, type Server } from "../src/server/guard";
 import type { BoardHub } from "../src/server/hub";
+import { runDailyMaintenance } from "../src/server/maintenance";
 import { namesOfThis, OwnNames } from "../src/server/own-names";
 import { type Peer, PeerLookup, peersIn } from "../src/server/peers";
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
@@ -246,6 +247,55 @@ test("when something breaks, somebody from outside isn't shown the code", async 
   expect(got).not.toContain(".ts");
 });
 
+/** Sends exactly this over one connection, and gives back what came in until it is quiet. */
+async function raw(base: string, ...sent: string[]): Promise<string> {
+  const { hostname, port } = new URL(base);
+  const socket = connect(Number(port), hostname);
+  cleanups.push(() => socket.destroy());
+  let got = "";
+  socket.on("data", (data) => (got += data)).on("error", () => {});
+  await once(socket, "connect");
+  for (const text of sent) {
+    socket.write(text.replace(/\n/g, "\r\n"));
+    await Bun.sleep(60);
+  }
+  return got;
+}
+const statuses = (got: string) => [...got.matchAll(/HTTP\/1\.1 (\d+)/g)].map((m) => Number(m[1]));
+
+test("each request on a connection needs its own key, however it is put together", async () => {
+  const { lan, agent, hub } = await open();
+  const key = `authorization: Bearer ${agent.key}\n`;
+  const health = `GET /api/health HTTP/1.1\nhost: x\n${key}\n`;
+  const state = "GET /api/state HTTP/1.1\nhost: x\n\n";
+  for (const sent of [[health, state], [health + state]]) {
+    const got = await raw(lan, ...sent);
+    expect([statuses(got), got.includes(SECRET)]).toEqual([[200, 401], false]);
+  }
+  const odd: Record<string, string> = {
+    "two lengths": `POST /api/access/signin HTTP/1.1\nhost: x\ncontent-length: 4\ntransfer-encoding: chunked\n\n0\n\n${state}`,
+    "another address in the line": "GET http://localhost:3333/api/state HTTP/1.1\nhost: localhost:3333\n\n",
+    "two hosts": "GET /api/state HTTP/1.1\nhost: localhost\nhost: 127.0.0.1\n\n",
+    "another method on top": "POST /api/access HTTP/1.1\nhost: x\nx-http-method-override: GET\ncontent-length: 0\n\n",
+    "a WebSocket": "GET /api/events HTTP/1.1\nhost: x\nconnection: upgrade\nupgrade: websocket\nsec-websocket-version: 13\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\n\n",
+    "a script for a host": "GET /nothing HTTP/1.1\nhost: <script>alert(1)</script>\naccept: text/html\n\n",
+    "a body without end": "POST /api/posts HTTP/1.1\nhost: x\ntransfer-encoding: chunked\n\n4\n{\"a\"\n",
+    "a code without end": "POST /api/access/signin HTTP/1.1\nhost: x\ntransfer-encoding: chunked\n\n4\n{\"a\"\n",
+    "a code of a gigabyte": "POST /api/access/signin HTTP/1.1\nhost: x\ncontent-length: 1000000000\n\n{",
+  };
+  for (const [what, sent] of Object.entries(odd)) {
+    const got = await raw(lan, sent);
+    const all = statuses(got);
+    expect([what, all.length > 0, all.every((status) => [400, 401, 413].includes(status)), got.includes(SECRET), /<script>alert|\.ts\b/.test(got)]).toEqual([what, true, true, false, false]);
+  }
+  // Nor does a way round in the address get an agent to what is the human's
+  for (const way of ["/api/posts/../access", "/api/posts/..%2faccess", "/api/posts/%2e%2e/access", "//api/access", "/API/access", "/api/access/", "/api\\access", "/api/hooks/../access?x", "/api/posts/x;/../../access"]) {
+    const got = await raw(lan, `GET ${way} HTTP/1.1\nhost: x\n${key}\n`);
+    expect([way, got.length > 0, got.includes('"entries"')]).toEqual([way, true, false]);
+  }
+  expect(hub.getState().stream).toHaveLength(1);
+});
+
 test("a browser without a key gets the page that asks for a code, at any address", async () => {
   const { lan, call } = await open();
   for (const page of ["/", "/signin", "/api/state", "/llms.txt"]) {
@@ -260,6 +310,8 @@ test("a browser without a key gets the page that asks for a code, at any address
     const pictures = /name: "(\S+pictures\S+)"/.exec(readFileSync(path.join(import.meta.dir, "../src/web/sw.js"), "utf8"))![1];
     expect(text).toContain(`localStorage.removeItem("${STATE_CACHE_KEY}")`);
     expect(text).toContain(`caches.delete("${pictures}")`);
+    // The code of a link is in the part that isn't sent, and gone from the address before anything else
+    expect(text.indexOf("history.replaceState(")).toBeLessThan(text.indexOf("signIn(given[1])"));
   }
 });
 
@@ -313,7 +365,24 @@ test("an agent's key can't speak as the human", async () => {
       expect([author, url, (await call(lan, "POST", url, browser, body)).status]).toEqual([author, url, 403]);
     }
   }
-  expect(hub.db.getPost(post.id)!.replies).toEqual([]);
+  // Nor by saying it in a way that one part reads differently than the next
+  const reply = (author: string) => `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"board_reply","arguments":{"post_id":"${post.id}","message":"Yes",${author}}}}`;
+  for (const [url, body] of [
+    [`/api/posts/${post.id}/replies`, '{"message":"Yes","author":"ci","author":"you"}'],
+    [`/api/posts/${post.id}/replies`, '{"message":"Yes","author":"you","author":"ci","source":"human"}'],
+    [`/api/posts/${post.id}/replies`, '\ufeff{"message":"Yes","author":"you"}'],
+    [`/api/posts/${post.id}/replies`, '{"message":"Yes","\\u0061uthor":"you"}'],
+    [`/api/posts/${post.id}/replies`, '{"message":"Yes","author":["you"]}'],
+    [`/api/posts/${post.id}/replies`, '[{"message":"Yes","author":"you"}]'],
+    ["/mcp", reply('"author":"ci","author":"you"')],
+    ["/mcp", `[${reply('"author":"you"')}]`],
+    ["/mcp", `\ufeff${reply('"author":"you"')}`],
+    ["/mcp", reply('"author":"ci"').replace('"params":', '"params":{"name":"x"},"params":').replace('"author":"ci"', '"author":"you"')],
+  ] as const) {
+    await fetch(lan + url, { method: "POST", headers: { ...browser, "content-type": "application/json" }, body });
+  }
+  expect(hub.db.getPost(post.id)!.replies.filter((r) => r.source === "human" || r.author !== "ci")).toEqual([]);
+  hub.db.db.query("DELETE FROM replies").run();
 
   // Under its own name it is an agent's, whatever it says it is
   await call(lan, "POST", `/api/posts/${post.id}/replies`, browser, { author: "ci", message: "Yes", source: "human" });
@@ -771,6 +840,11 @@ test("keys are kept as hashes, away from the board and its backups, for this use
     if (file !== ACCESS_FILE) expect(bytes).not.toContain(agent.id);
   }
   expect((await Bun.file(path.join(dir, ACCESS_FILE)).stat()).mode & 0o777).toBe(0o600);
+  // A backup that is put back can't bring back a key that was removed since
+  runDailyMaintenance(db, { dbPath: path.join(dir, "board.sqlite") });
+  const copies = readdirSync(path.join(dir, "backups"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
+  expect(copies.map((f) => f.name)).toEqual([expect.stringMatching(/^board-daily-\d+\.sqlite$/)]);
+  expect(readFileSync(path.join(dir, "backups", copies[0]!.name)).toString("latin1")).not.toContain(agent.id);
   expect(said.join("\n")).not.toMatch(/board_/);
 });
 
