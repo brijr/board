@@ -1,0 +1,592 @@
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import "./loopback";
+import { ACCESS_FILE, startBoardServer } from "../src/server";
+import { Access, Guesses } from "../src/server/access";
+import { agentMay, callerAddress, Guard, type Server } from "../src/server/guard";
+import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
+import type { AccessState } from "../src/shared/access";
+import type { BoardState, Post } from "../src/shared/types";
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  setSystemTime();
+  while (cleanups.length > 0) cleanups.pop()!();
+});
+
+const SECRET = "nobody-else-may-read-this";
+const root = path.join(import.meta.dir, "..");
+
+/** A board on this computer that is also open to another network. Here that is a second port, where nobody is at home. */
+async function open(file = false) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-access-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const webDir = path.join(dir, "web");
+  await Bun.write(path.join(webDir, "index.html"), `<!doctype html><title>Board</title>${SECRET}`);
+  const running = startBoardServer({
+    port: 0,
+    dbPath: file ? path.join(dir, "bodo.sqlite") : ":memory:",
+    hubHost: "studio",
+    maintenance: false,
+    webDir,
+    network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true },
+  });
+  cleanups.push(running.stop);
+  await running.network!.ready;
+  const home = `http://127.0.0.1:${running.server.port}`;
+  running.hub.setBoardUrl(home);
+  const lan = running.network!.addresses()[0]!;
+  const { hub, access } = running;
+  const post = hub.createPost({ agent: "builder", message: SECRET, state: "needs-you", choices: ["Yes", "No"] });
+  const cookie = `board-${new URL(lan).port}`;
+  const agent = access.add("agent", "ci");
+  const person = access.add("person", "phone");
+  const as = {
+    agent: { authorization: `Bearer ${agent.key}` } as Record<string, string>,
+    person: { cookie: `${cookie}=${person.key}` } as Record<string, string>,
+  };
+  const call = (base: string, method: string, url: string, headers: Record<string, string> = {}, body?: unknown) =>
+    fetch(`${base}${url}`, {
+      method,
+      redirect: "manual",
+      headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  return { ...running, dir, home, lan, post, cookie, agent, person, as, call };
+}
+
+/** Every route there is, and who from another network may use it. A new one has to be put here first. */
+const ROUTES: Record<string, { agent: string[]; person: string[] }> = {
+  "/api/access": { agent: [], person: ["GET"] },
+  "/api/access/agent": { agent: [], person: ["POST"] },
+  "/api/access/invite": { agent: [], person: ["POST"] },
+  "/api/access/remove": { agent: [], person: ["POST"] },
+  "/api/always-yes": { agent: [], person: ["POST"] },
+  "/api/decisions": { agent: ["GET"], person: [] },
+  "/api/events": { agent: ["GET"], person: [] },
+  "/api/events/agent": { agent: ["GET"], person: [] },
+  "/api/health": { agent: ["GET"], person: [] },
+  "/api/hooks": { agent: ["GET", "POST"], person: [] },
+  "/api/hooks/x": { agent: ["DELETE"], person: [] },
+  "/api/hooks/x/test": { agent: ["POST"], person: [] },
+  "/api/icons/x.svg": { agent: ["GET"], person: [] },
+  "/api/images": { agent: ["POST"], person: [] },
+  "/api/images/img_aaaaaaaaaaaaaaaaaaaa": { agent: ["GET"], person: [] },
+  "/api/inbox": { agent: ["GET"], person: [] },
+  "/api/items/x/dismiss": { agent: [], person: ["POST"] },
+  "/api/nodes/sync": { agent: ["POST"], person: [] },
+  "/api/posts": { agent: ["GET", "POST"], person: [] },
+  "/api/posts/x": { agent: ["GET"], person: [] },
+  "/api/posts/x/delivery-ack": { agent: ["POST"], person: [] },
+  "/api/posts/x/nudge": { agent: [], person: ["POST"] },
+  "/api/posts/x/replies": { agent: ["POST"], person: [] },
+  "/api/posts/x/resolve": { agent: ["POST"], person: [] },
+  "/api/posts/x/take": { agent: ["POST"], person: [] },
+  "/api/posts/x/todo": { agent: [], person: ["POST"] },
+  "/api/push": { agent: [], person: ["GET"] },
+  "/api/push/subscription": { agent: [], person: ["POST", "DELETE"] },
+  "/api/push/test": { agent: [], person: ["POST"] },
+  "/api/push/waiting": { agent: [], person: ["GET"] },
+  "/api/read": { agent: ["GET"], person: [] },
+  "/api/search": { agent: ["GET"], person: [] },
+  "/api/sent/x": { agent: [], person: ["GET"] },
+  "/api/settings": { agent: [], person: ["POST"] },
+  "/api/state": { agent: ["GET"], person: [] },
+  "/api/t3/action": { agent: ["POST"], person: [] },
+  "/api/t3/confirm": { agent: ["POST"], person: [] },
+  "/api/t3/signin": { agent: [], person: ["GET"] },
+  "/api/t3/signin/back": { agent: [], person: ["GET"] },
+  "/api/t3/signin/remove": { agent: [], person: ["POST"] },
+  "/api/t3/threads": { agent: ["GET"], person: [] },
+  "/install": { agent: ["GET"], person: [] },
+  "/install.sh": { agent: ["GET"], person: [] },
+  "/mcp": { agent: ["GET", "POST", "DELETE"], person: [] },
+  "/signin": { agent: [], person: ["GET"] },
+};
+/** Answers without a key, and only with how to get one. */
+const SIGN_IN = "/api/access/signin";
+const PAGES = ["/", "/index.html", "/app.html", "/main.js", "/version.json", "/manifest.json", "/sw.js", "/nothing-here", "/api", "/api/", "/api/nothing", "//api/state", "/API/state", "/api/state/", "/api/%73tate"];
+const INSTRUCTIONS = ["/llms.txt", "/llm.txt", "/llms-full.txt", "/.well-known/llms.txt", "/agents.md", "/AGENTS.md", "/claude.md", "/instructions"];
+
+// ---- One check in front of everything
+
+test("every route in the source says here who it is for", () => {
+  const found = new Set<string>();
+  for (const file of readdirSync(path.join(root, "src/server"))) {
+    const source = readFileSync(path.join(root, "src/server", file), "utf8");
+    for (const [, exact] of source.matchAll(/pathname\s*===\s*"([^"]+)"/g)) found.add(exact!);
+    for (const [, exact] of source.matchAll(/_PATH = "(\/api[^"]+)"/g)) found.add(exact!);
+    for (const [, pattern] of source.matchAll(/pathname\.match\(\/(.+)\/\)/g)) {
+      found.add(
+        pattern!
+          .replace(/\\\//g, "/")
+          .replace(/^\^|\$$/g, "")
+          .replace("(img_[a-f0-9]{20})(?:\\.(?:png|jpg|gif|webp))?", "img_aaaaaaaaaaaaaaaaaaaa")
+          .replace(/\((\[\^\/\]\+|\[a-z0-9\]\+|\[a-z0-9-\]\{1,64\})\)/g, "x")
+          .replace("\\.svg", ".svg")
+      );
+    }
+  }
+  for (const page of ["/", SIGN_IN]) found.delete(page);
+  expect([...found].filter((p) => !p.startsWith("/_") && p !== "/oauth/mcp/authorize").sort()).toEqual(Object.keys(ROUTES).sort());
+});
+
+test("whatever listens in the server has the guard in front of it", () => {
+  let listeners = 0;
+  for (const file of new Bun.Glob("**/*.ts").scanSync(path.join(root, "src/server"))) {
+    const source = readFileSync(path.join(root, "src/server", file), "utf8");
+    for (const { index } of source.matchAll(/\bBun\.serve\(\{/g)) {
+      listeners++;
+      const options = source.slice(index, source.indexOf("}));", index) + 1 || undefined).slice(0, 300);
+      // The network's own takes what it is given, which is wrapped where it is made
+      expect(options, `${file} listens without the guard`).toMatch(file === "network.ts" ? /tls: this\.tls, fetch \}/ : /fetch: guard\.wrap\(/);
+    }
+  }
+  expect(listeners).toBe(3);
+  const index = readFileSync(path.join(root, "src/server/index.ts"), "utf8");
+  expect(index.match(/new NetworkListeners\(\{[^]*?\n    \}\);/)?.[0]).toContain("fetch: guard.wrap(handler, { network: true");
+});
+
+test("without a key nothing behind the guard is even asked, whatever is called and however", async () => {
+  const { hub, access } = await open();
+  let asked = 0;
+  const guard = new Guard({ hub, access, isInstructions: () => false, addresses: () => [] });
+  cleanups.push(() => guard.stop());
+  const answer = guard.wrap(async () => (asked++, new Response(SECRET)), { network: true });
+  const server = { port: 3333, requestIP: () => ({ address: "192.168.1.50" }) } as unknown as Server;
+  for (const url of [...Object.keys(ROUTES), ...PAGES, "/a-route-from-next-year"]) {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const res = await answer(new Request(`http://192.168.1.2:3333${url}`, { method }), server);
+      expect([url, method, res.status]).toEqual([url, method, 401]);
+    }
+  }
+  expect(asked).toBe(0);
+});
+
+test("no route gives anything away without a key that works", async () => {
+  const { lan, call, access, agent, person, cookie } = await open();
+  const removed = access.add("agent", "old");
+  access.remove(removed.id);
+  const [, id] = agent.key.split("_");
+  const nobody: Record<string, Record<string, string>> = {
+    "no key": {},
+    "a wrong key": { authorization: `Bearer board_${id}_${"0".repeat(32)}` },
+    "nonsense": { authorization: "Bearer undefined" },
+    "a removed key": { authorization: `Bearer ${removed.key}` },
+    "a person's key as an agent's": { authorization: `Bearer ${person.key}` },
+    "an agent's key as a person's": { cookie: `${cookie}=${agent.key}` },
+    "both the wrong way round": { authorization: `Bearer ${person.key}`, cookie: `${cookie}=${agent.key}` },
+    "a wrong key beside a right cookie": { authorization: "Bearer x", cookie: `${cookie}=${person.key}` },
+    "the key in the address only": {},
+  };
+  for (const [who, headers] of Object.entries(nobody)) {
+    const query = who.endsWith("address only") ? `?key=${agent.key}&authorization=${agent.key}` : "";
+    for (const [url, { agent: a, person: p }] of Object.entries(ROUTES)) {
+      for (const method of [...a, ...p]) {
+        const res = await call(lan, method, url + query, headers, method === "POST" ? { agent: "x", message: "x" } : undefined);
+        const text = await res.text();
+        expect([who, method, url, [401, 429].includes(res.status), text.includes(SECRET)]).toEqual([who, method, url, true, false]);
+      }
+    }
+    for (const page of PAGES) expect([401, 429]).toContain((await call(lan, "GET", page, headers)).status);
+    for (const page of INSTRUCTIONS) {
+      const text = await (await call(lan, "GET", page, { ...headers })).text();
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain("/api/");
+    }
+  }
+}, 20_000);
+
+test("a browser without a key gets the page that asks for a code, at any address", async () => {
+  const { lan, call } = await open();
+  for (const page of ["/", "/signin", "/api/state", "/llms.txt"]) {
+    const res = await call(lan, "GET", page, { accept: "text/html,*/*" });
+    const text = await res.text();
+    expect(res.status).toBe(401);
+    expect(text).toContain("Sign in to Board");
+    expect(text).not.toContain(SECRET);
+    expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  }
+});
+
+// ---- Agents and people
+
+test("an agent's key opens what agents need, and nothing that is the human's", async () => {
+  const { lan, call, as } = await open();
+  for (const [url, { agent, person }] of Object.entries(ROUTES)) {
+    for (const method of agent) {
+      expect([url, method, agentMay(method, url)]).toEqual([url, method, true]);
+      const ctrl = new AbortController();
+      const res = await fetch(lan + url, { method, headers: as.agent, body: method === "POST" ? "{}" : undefined, signal: ctrl.signal });
+      expect([url, method, [401, 403].includes(res.status)]).toEqual([url, method, false]);
+      ctrl.abort();
+    }
+    for (const method of person) {
+      expect([url, method, agentMay(method, url)]).toEqual([url, method, false]);
+      // Also when it says it is a browser
+      for (const extra of [{}, { origin: lan, "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" }]) {
+        const res = await call(lan, method, url, { ...as.agent, ...extra } as Record<string, string>, method === "GET" ? undefined : {});
+        expect([url, method, res.status]).toEqual([url, method, 403]);
+      }
+    }
+  }
+  expect((await call(lan, "GET", "/", as.agent)).status).toBe(403);
+});
+
+test("an agent's key can't speak as the human", async () => {
+  const { lan, call, as, post, hub } = await open();
+  const browser = { ...as.agent, origin: lan, "sec-fetch-site": "same-origin" };
+  for (const author of ["you", "You", " YOU ", "@you", "y\u200bou", "ｙｏｕ", "you\u00a0"]) {
+    for (const [url, body] of [
+      [`/api/posts/${post.id}/replies`, { author, message: "Yes" }],
+      [`/api/posts/${post.id}/resolve`, { author }],
+      ["/api/posts", { agent: author, message: "hi" }],
+      ["/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "bodo_reply", arguments: { post_id: post.id, author, message: "Yes" } } }],
+    ] as const) {
+      expect([author, url, (await call(lan, "POST", url, browser, body)).status]).toEqual([author, url, 403]);
+    }
+  }
+  expect(hub.db.getPost(post.id)!.replies).toEqual([]);
+
+  // Under its own name it is an agent's, whatever it says it is
+  await call(lan, "POST", `/api/posts/${post.id}/replies`, browser, { author: "ci", message: "Yes", source: "human" });
+  await call(lan, "POST", "/api/posts", browser, { agent: "ci", message: "hello", source: "cli" });
+  expect(hub.db.getPost(post.id)!.replies.map((r) => [r.author, r.source])).toEqual([["ci", "http"]]);
+  expect(hub.getState().stream.find((p) => p.agent === "ci")!.source).toBe("http");
+});
+
+test("a person signs in with a code once, and can then do what they can at home", async () => {
+  const { lan, call, access, cookie, post, hub } = await open();
+  const { code } = access.invite();
+  const res = await call(lan, "POST", "/api/access/signin", { origin: lan, "user-agent": "Mozilla/5.0 (iPhone) Version/26.0 Safari/604.1" }, { code: code.toLowerCase().replace("-", " ") });
+  expect(res.status).toBe(200);
+  const set = res.headers.get("set-cookie")!;
+  expect(set).toMatch(new RegExp(`^${cookie}=board_\\w{8}_\\w{32}; Path=/; Max-Age=\\d+; HttpOnly; SameSite=Lax$`));
+  expect(await res.text()).not.toContain("board_");
+  // Only once
+  expect((await call(lan, "POST", "/api/access/signin", {}, { code })).status).toBe(401);
+
+  const me = { cookie: set.split(";")[0]! };
+  const page = await call(lan, "GET", "/", { ...me, accept: "text/html" });
+  expect([page.status, page.headers.get("x-frame-options")]).toEqual([200, "DENY"]);
+  expect(await page.text()).toContain(SECRET);
+  expect((await call(lan, "GET", "/signin", { ...me, accept: "text/html" })).headers.get("location")).toBe("/");
+  // Browsers say nothing about themselves on plain http, except where a post comes from
+  await call(lan, "POST", `/api/posts/${post.id}/replies`, { ...me, origin: lan }, { author: "you", message: "Yes" });
+  expect(hub.db.getPost(post.id)!.replies.map((r) => [r.author, r.message])).toEqual([["you", "Yes"]]);
+  expect((await call(lan, "POST", "/api/settings", { ...me, origin: lan }, { agentsWake: false })).status).toBe(200);
+
+  const state = (await (await call(lan, "GET", "/api/access", me)).json()) as AccessState;
+  expect(state.entries.find((e) => e.id === state.you)).toMatchObject({ name: "iPhone, Safari", kind: "person", usedFrom: "127.0.0.1" });
+  expect(JSON.stringify(state)).not.toMatch(/board_|hash/);
+});
+
+test("another website can't use the cookie of somebody who is signed in", async () => {
+  const { lan, call, as, hub } = await open();
+  const evil = { ...as.person, origin: "https://evil.example" };
+  for (const url of ["/api/posts", "/api/settings", "/api/access/invite", "/api/access/agent", "/mcp"]) {
+    expect((await call(lan, "POST", url, evil, { agent: "x", message: "x", name: "x" })).status).toBe(403);
+  }
+  expect((await call(lan, "GET", "/api/state", { ...as.person, "sec-fetch-site": "cross-site" })).status).toBe(403);
+  // A name that was pointed at this address
+  expect((await call(lan, "GET", "/api/state", { ...as.person, host: "evil.example" })).status).toBe(200);
+  expect((await call(lan, "GET", "/api/state", { host: "evil.example" })).status).toBe(401);
+  expect(hub.getState().stream).toHaveLength(1);
+});
+
+// ---- Pretending to be at home
+
+const FORGED: Record<string, string>[] = [
+  { "x-forwarded-for": "127.0.0.1" },
+  { "x-forwarded-for": "100.64.0.1" },
+  { "x-forwarded-for": "::1, fd7a:115c:a1e0::1" },
+  { "x-real-ip": "127.0.0.1" },
+  { forwarded: "for=127.0.0.1;host=localhost" },
+  { "tailscale-user-login": "me@example.com", "tailscale-user-name": "Me" },
+  { host: "localhost" },
+  { host: "127.0.0.1:3333" },
+  { host: "studio.example.ts.net", "x-forwarded-for": "100.64.0.1", "x-forwarded-proto": "https" },
+  { origin: "http://127.0.0.1:3333", host: "127.0.0.1:3333", "sec-fetch-site": "same-origin" },
+];
+
+test("no header makes a caller from another network look like one at home", async () => {
+  const { lan, call } = await open();
+  for (const forged of FORGED) expect([forged, (await call(lan, "GET", "/api/state", forged)).status]).toEqual([forged, 401]);
+});
+
+test("at home no key is needed, unless a program there passed on somebody from outside", async () => {
+  const { home, call, as, access } = await open();
+  const status = async (headers: Record<string, string>) => (await call(home, "GET", "/api/state", headers)).status;
+  for (const ok of [{}, { "x-forwarded-for": "100.64.0.1" }, { "x-forwarded-for": "fd7a:115c:a1e0::5", "x-forwarded-proto": "https", "x-forwarded-host": "studio.example.ts.net" }, { "x-forwarded-for": "8.8.8.8, 100.64.0.1" }, { "x-forwarded-for": "127.0.0.1" }]) {
+    expect([ok, await status(ok as Record<string, string>)]).toEqual([ok, 200]);
+  }
+  const outside: Record<string, string>[] = [
+    { "x-forwarded-for": "192.168.1.50" },
+    { "x-forwarded-for": "127.0.0.1, 192.168.1.50" },
+    { "x-forwarded-for": "100.64.0.1, 203.0.113.9" },
+    { "x-forwarded-for": "100.64.0.1", "x-real-ip": "192.168.1.50" },
+    { "x-real-ip": "10.0.0.8" },
+    { forwarded: "for=192.168.1.50" },
+    { "x-forwarded-for": "100.64.0.1", forwarded: "for=192.168.1.50" },
+    { "x-forwarded-proto": "https" },
+    { via: "1.1 proxy" },
+    { "x-forwarded-for": "" },
+    { "x-forwarded-for": "unknown" },
+  ];
+  for (const headers of outside) expect([headers, await status(headers)]).toEqual([headers, 401]);
+  // With one it works, and signing in sends the cookie over https only when that is what they use
+  expect(await status({ "x-forwarded-for": "192.168.1.50", ...as.agent })).toBe(200);
+  const res = await call(home, "POST", "/api/access/signin", { "x-forwarded-for": "192.168.1.50", "x-forwarded-proto": "https" }, { code: access.invite().code });
+  expect(res.headers.get("set-cookie")).toContain("; Secure");
+});
+
+test("a port that somebody opened to the internet answers nobody", async () => {
+  const { hub, access, as } = await open();
+  const guard = new Guard({ hub, access, isInstructions: () => false, addresses: () => [] });
+  cleanups.push(() => guard.stop());
+  const answer = guard.wrap(async () => new Response(SECRET), { network: true });
+  const from = async (address: string, headers = {}) =>
+    (await answer(new Request("http://192.168.1.2:3333/api/state", { headers }), { port: 3333, requestIP: () => ({ address }) } as unknown as Server)).status;
+  expect(await from("203.0.113.9", as.agent)).toBe(403);
+  expect(await from("2001:db8::9", as.agent)).toBe(403);
+  expect(await from("::ffff:203.0.113.9", as.agent)).toBe(403);
+  expect(await from("::ffff:192.168.1.50", as.agent)).toBe(200);
+  expect(await from("fe80::1%en0", as.agent)).toBe(200);
+  // Nobody is at home on the network's listener, not even this computer
+  expect(await from("127.0.0.1")).toBe(401);
+  expect(await from("100.64.0.1")).toBe(401);
+});
+
+test("the caller is who the nearest program says it is", () => {
+  const caller = (headers: Record<string, string>, ip: string) => callerAddress(new Request("http://x", { headers }), ip);
+  expect(caller({ "x-forwarded-for": "10.0.0.1" }, "192.168.1.50")).toBe("192.168.1.50");
+  expect(caller({ "x-forwarded-for": "1.1.1.1, 10.0.0.1" }, "127.0.0.1")).toBe("10.0.0.1");
+  expect(caller({}, "::ffff:127.0.0.1")).toBe("127.0.0.1");
+  expect(caller({ via: "x" }, "127.0.0.1")).toBe("");
+});
+
+test("only the human gives access, and an agent at home is told so", async () => {
+  const { home, call, agent } = await open();
+  for (const [url, body] of [["/api/access/invite", {}], ["/api/access/agent", { name: "x" }], ["/api/access/remove", { id: agent.id }]] as const) {
+    expect((await call(home, "POST", url, {}, body)).status).toBe(403);
+    expect((await call(home, "POST", url, { origin: "https://evil.example" }, body)).status).toBe(403);
+  }
+  expect((await call(home, "POST", "/api/access/invite", { origin: home }, {})).status).toBe(201);
+  expect((await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id })).status).toBe(200);
+});
+
+// ---- Taking access away
+
+async function reads(res: Response) {
+  const reader = res.body!.getReader();
+  await reader.read();
+  return async () => {
+    while (!(await reader.read()).done);
+    return true;
+  };
+}
+
+test("removing a key ends what is open with it, from Settings or from the command line", async () => {
+  const { lan, home, call, as, agent, person, dir } = await open(true);
+  const streams = await Promise.all([
+    call(lan, "GET", "/api/events", as.agent).then(reads),
+    call(lan, "GET", "/api/events/agent?for=ci", as.agent).then(reads),
+    call(lan, "GET", "/mcp", { ...as.agent, accept: "text/event-stream" }).then(reads),
+  ]);
+  const others = await call(lan, "GET", "/api/events", as.person).then(reads);
+
+  await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id });
+  expect(await Promise.all(streams.map((end) => end()))).toEqual([true, true, true]);
+  expect((await call(lan, "GET", "/api/state", as.agent)).status).toBe(401);
+  expect((await call(lan, "GET", "/api/state", as.person)).status).toBe(200);
+
+  // Another program writes to the same file
+  const commandLine = new Access(path.join(dir, ACCESS_FILE));
+  commandLine.remove(person.id);
+  commandLine.close();
+  expect(await others()).toBe(true);
+}, 8000);
+
+test("a call that was waiting when its key went gets no answer", async () => {
+  const { lan, call, as, agent, post, access, hub } = await open();
+  const waiting = call(lan, "GET", `/api/posts/${post.id}?wait=5`, as.agent);
+  await Bun.sleep(100);
+  access.remove(agent.id);
+  hub.createReply({ postId: post.id, author: "you", message: SECRET, source: "human" }, true);
+  const res = await waiting;
+  expect([res.status, (await res.text()).includes(SECRET)]).toEqual([401, false]);
+});
+
+// ---- Guessing
+
+test("guessing a code gets slower and slower, and a code can't be tried forever", async () => {
+  const { lan, call, access } = await open();
+  const guess = (code: string, headers = {}) => call(lan, "POST", "/api/access/signin", headers, { code });
+  for (let i = 0; i < 6; i++) expect((await guess(`AAAA-000${i}`)).status).toBe(401);
+  const slowed = await guess("AAAA-0009");
+  expect([slowed.status, Number(slowed.headers.get("retry-after")) > 0]).toEqual([429, true]);
+  expect((await guess(access.invite().code)).status).toBe(429);
+  // A program on this computer that passes others on can say that each is somebody else, but not for long
+  const claimed: number[] = [];
+  for (let i = 0; i < 110; i++) claimed.push((await guess("AAAA-0000", { "x-forwarded-for": `192.168.1.${i}` })).status);
+  expect([claimed[0], claimed.at(-1)]).toEqual([401, 429]);
+
+  const { code } = access.invite();
+  setSystemTime(Date.now() + 11 * 60_000);
+  expect(access.redeem(code, "late")).toBeNull();
+  for (const bad of [undefined, 5, {}, "", "x".repeat(5000)]) expect([400, 401, 413, 429]).toContain((await call(lan, "POST", "/api/access/signin", {}, { code: bad })).status);
+});
+
+test("somebody guessing keys doesn't lock out one that is right", async () => {
+  const { lan, call, as } = await open();
+  const statuses = new Set<number>();
+  for (let i = 0; i < 12; i++) statuses.add((await call(lan, "GET", "/api/state", { authorization: `Bearer guess${i}` })).status);
+  expect([...statuses]).toEqual([401, 429]);
+  expect((await call(lan, "GET", "/api/state", as.agent)).status).toBe(200);
+});
+
+test("waits double up to a quarter of an hour, for each address apart", () => {
+  let now = 1_000_000;
+  const guesses = new Guesses(5, 3, () => now);
+  const waits: number[] = [];
+  for (let i = 0; i < 16; i++) {
+    guesses.missed("10.0.0.1");
+    waits.push(guesses.wait("10.0.0.1"));
+  }
+  expect(waits).toEqual([0, 0, 0, 0, 0, 5, 10, 20, 40, 80, 160, 320, 640, 900, 900, 900]);
+  expect(guesses.wait("10.0.0.2")).toBe(0);
+  // One computer has a whole range of these
+  for (let i = 0; i < 6; i++) guesses.missed(`fd00:1:2:3::${i}`);
+  expect(guesses.wait("fd00:1:2:3:ffff::1")).toBe(5);
+  expect(guesses.wait("fd00:1:2:4::1")).toBe(0);
+  now += 61 * 60_000;
+  guesses.missed("10.0.0.1");
+  expect(guesses.wait("10.0.0.1")).toBe(0);
+});
+
+// ---- Keys
+
+test("keys are kept as hashes, away from the board and its backups, for this user only", async () => {
+  const { dir, agent, person, access, lan, call, as, db } = await open(true);
+  const said: string[] = [];
+  const spies = (["log", "error", "warn"] as const).map((k) => spyOn(console, k).mockImplementation((...args) => void said.push(args.join(" "))));
+  const { code } = access.invite();
+  await call(lan, "GET", "/api/state", as.agent);
+  await call(lan, "POST", "/api/access/signin", {}, { code });
+  spies.forEach((s) => s.mockRestore());
+  db.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  const files = readdirSync(dir).filter((f) => f.includes("sqlite"));
+  expect(files).toContain(ACCESS_FILE);
+  for (const file of files) {
+    const bytes = readFileSync(path.join(dir, file)).toString("latin1");
+    for (const { key } of [agent, person]) expect(bytes).not.toContain(key.split("_")[2]!);
+    expect(bytes.toLowerCase()).not.toContain(code.replace("-", "").toLowerCase());
+    if (file !== ACCESS_FILE) expect(bytes).not.toContain(agent.id);
+  }
+  expect((await Bun.file(path.join(dir, ACCESS_FILE)).stat()).mode & 0o777).toBe(0o600);
+  expect(said.join("\n")).not.toMatch(/board_/);
+});
+
+test("keys and codes are random and only ever work whole", () => {
+  const access = new Access(":memory:");
+  cleanups.push(() => access.close());
+  const keys = Array.from({ length: 200 }, () => access.add("agent", "x").key);
+  expect(new Set(keys).size).toBe(200);
+  const [key] = keys as [string];
+  expect(key).toMatch(/^board_[0-9a-hjkmnp-tv-z]{8}_[0-9a-hjkmnp-tv-z]{32}$/);
+  expect(access.check(key)).toMatchObject({ kind: "agent", name: "x" });
+  for (const wrong of [key.slice(0, -1), `${key}0`, key.toUpperCase(), ` ${key}`, "", null, undefined, "board__", key.replace(/_.{8}_/, "_%_")]) {
+    expect(access.check(wrong)).toBeNull();
+  }
+  // Only the newest few codes count, so making more doesn't make guessing easier
+  const codes = Array.from({ length: 8 }, () => access.invite().code);
+  expect(codes.map((c) => access.redeem(c, "p") !== null).filter(Boolean).length).toBeLessThanOrEqual(5);
+});
+
+// ---- What an agent is told
+
+test("an agent with a key is told where the board is for it, with the key in every command", async () => {
+  const { lan, home, call, as, agent } = await open();
+  const text = await (await call(lan, "GET", "/llms.txt", as.agent)).text();
+  expect(text).not.toContain(home);
+  const commands = text.match(/curl -s.*/g)!;
+  expect(commands.length).toBeGreaterThan(15);
+  for (const line of commands) expect(line).toContain(`-H "Authorization: Bearer ${agent.key}"`);
+  expect(text).toContain(`${lan}/mcp --header "Authorization: Bearer ${agent.key}"`);
+  expect(((await (await call(lan, "GET", "/api/health", as.agent)).json()) as { mcpUrl: string }).mcpUrl).toBe(`${lan}/mcp`);
+  expect(((await (await call(lan, "GET", "/api/state", as.agent)).json()) as BoardState).boardUrl).toBe(lan);
+  expect(await (await call(lan, "GET", "/api/read", as.agent)).text()).toContain(lan);
+  // At home it is as it was
+  const plain = await (await call(home, "GET", "/llms.txt")).text();
+  expect(plain).toContain(`curl -s "${home}/api/read`);
+  expect(plain).not.toMatch(/Authorization|board_/);
+});
+
+test("the first line alone gets an agent to post, ask and hear back", async () => {
+  const { access, lan, hub } = await open();
+  const { keyLines } = await import("../src/shared/key-lines");
+  const { any } = keyLines(lan, access.add("agent", "new").key);
+  const sh = async (command: string) => new Response(Bun.spawn(["sh", "-c", command]).stdout).text();
+  const instructions = await sh(any.match(/`(.+)`/)![1]!);
+  // Exactly the ones it finds there
+  const blocks = instructions.split("\n\n").map((b) => b.trim()).filter((b) => b.startsWith("curl"));
+  expect(await sh(blocks[0]!)).toContain(`(${lan})`);
+  const working = JSON.parse(await sh(blocks[1]!)) as Post;
+  const asked = JSON.parse(await sh(blocks.find((b) => b.includes('"needs-you"') && b.includes("choices"))!)) as Post;
+  expect([working.state, asked.state, asked.choices?.length]).toEqual(["working", "needs-you", 2]);
+  hub.createReply({ postId: asked.id, author: "you", message: "Keep 14 days", source: "human" }, true);
+  const answer = JSON.parse(await sh(blocks.find((b) => b.includes("POST_ID?wait"))!.replace("POST_ID", asked.id))) as Post;
+  expect(answer.replies[0]!.message).toBe("Keep 14 days");
+});
+
+// ---- Other machines
+
+test("a machine that joins with a key can only be reached where it called from, and goes with its key", async () => {
+  const { lan, home, call, as, hub, access, agent } = await open();
+  const sync = (body: object, headers = as.agent) => call(lan, "POST", "/api/nodes/sync", headers, { projects: [], threads: [], workflowQuestions: [], ...body });
+  expect((await sync({ host: "laptop", relayUrl: "http://10.9.9.9:4000/x" })).status).toBe(200);
+  expect(hub.db.getT3Node("laptop")!.relayUrl).toBe("http://127.0.0.1:4000");
+  // Not as the board itself, one on the tailnet, or one with another key
+  expect((await sync({ host: "Studio", relayUrl: null })).status).toBe(409);
+  await call(home, "POST", "/api/nodes/sync", {}, { host: "mini", relayUrl: "http://mini.example.ts.net:3334", projects: [], threads: [], workflowQuestions: [] });
+  expect((await sync({ host: "mini", relayUrl: "http://x:1" })).status).toBe(409);
+  const other = { authorization: `Bearer ${access.add("agent", "other").key}` };
+  expect((await sync({ host: "LAPTOP" }, other)).status).toBe(409);
+  await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id });
+  expect(hub.db.getT3Node("laptop")).toBeNull();
+  expect(hub.db.getT3Node("mini")).not.toBeNull();
+});
+
+test("an agent can't have the board call its own computer or tailnet", async () => {
+  const { lan, call, as } = await open();
+  for (const url of ["http://127.0.0.1:3333/x", "http://localhost:1/", "http://[::1]:1/", "http://0.0.0.0:1/", "http://a.localhost/", lan, "http://2130706433/", "http://0x7f.1/", "http://100.64.0.7:3334/action", "https://studio.example.ts.net:8443/x", "http://[fd7a:115c:a1e0::7]/"]) {
+    expect([url, (await call(lan, "POST", "/api/hooks", as.agent, { agent: "ci", url })).status]).toEqual([url, 400]);
+    expect([url, (await call(lan, "POST", "/api/posts", as.agent, { agent: "ci", message: "x", callbackUrl: url })).status]).toEqual([url, 400]);
+  }
+  expect((await call(lan, "POST", "/api/hooks", as.agent, { agent: "ci", url: "https://hooks.example.com/x" })).status).toBe(201);
+});
+
+test("a web hook outside can't send the board on to its own computer", async () => {
+  let reached = 0;
+  const inside = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => (reached++, new Response("ok")) });
+  cleanups.push(() => inside.stop(true));
+  const real = globalThis.fetch;
+  const outside = spyOn(globalThis, "fetch").mockImplementation((async (url: string, init: RequestInit) => {
+    const { hostname, pathname } = new URL(url);
+    if (hostname !== "hooks.example.com") return real(url, init);
+    if (pathname === "/moved") return new Response(null, { status: 308, headers: { location: "/here" } });
+    if (pathname === "/here") return new Response(`${init.method} ${String(init.body).length > 2}`, { status: 418 });
+    return new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${inside.port}/api/posts` } });
+  }) as typeof fetch);
+  cleanups.push(() => outside.mockRestore());
+  const send = (url: string) => sendWebhook({ url, payload: {} as WebhookPayload });
+  expect(await send("https://hooks.example.com/in")).toMatchObject({ ok: false, status: null });
+  expect(reached).toBe(0);
+  // One that only moved still works
+  const moved = await sendWebhook({ url: "https://hooks.example.com/moved", payload: { type: "test" } as unknown as WebhookPayload });
+  expect(moved.error).toBe("HTTP 418: POST true");
+  expect(await send(`http://127.0.0.1:${inside.port}/`)).toEqual({ ok: true, status: 200 });
+});

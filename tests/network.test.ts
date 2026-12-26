@@ -1,0 +1,174 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import "./loopback";
+import { boardFetch, keyFor } from "../src/cli/board-fetch";
+import { loadConfig, saveConfig } from "../src/cli/config";
+import { startBoardServer } from "../src/server";
+import { NetworkListeners, outwardAddress, privateAddresses, whereToListen } from "../src/server/network";
+import { bareIp, isLoopback, isPrivate, isTailnet } from "../src/shared/addresses";
+import { keyLines, plainest } from "../src/shared/key-lines";
+import { startRemoteT3Relay } from "../src/t3/relay";
+import { fakeT3 } from "./fake-t3";
+
+const cleanups: Array<() => void> = [];
+const env = { ...process.env };
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!();
+  for (const name of ["BODO_HOME", "BOARD_KEY"]) {
+    if (env[name] === undefined) delete process.env[name];
+    else process.env[name] = env[name];
+  }
+});
+const tempDir = () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "board-network-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+// ---- Which addresses
+
+test("knows a private address from a public one, and takes what it doesn't know for public", () => {
+  const kind = (raw: string) => {
+    const ip = bareIp(raw);
+    return isLoopback(ip) ? "here" : isTailnet(ip) ? "tailnet" : isPrivate(ip) ? "private" : "public";
+  };
+  const all: Record<string, string[]> = {
+    here: ["127.0.0.1", "127.8.8.8", "::1", "::ffff:127.0.0.1", "[::1]:3333", "127.0.0.1:80"],
+    tailnet: ["100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "::ffff:100.64.0.1"],
+    private: ["10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.1.1", "fd00::1", "fc00::1", "fe80::1%en0", "febf::1"],
+    public: ["100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1", "8.8.8.8", "2001:db8::1", "fec0::1", "", "localhost", "10.0.0", "10.0.0.256", "1270.0.0.1", "0x7f.0.0.1", "unknown", "fd.example", "::ffff:8.8.8.8", "010.0.0.1x"],
+  };
+  for (const [want, ips] of Object.entries(all)) for (const ip of ips) expect([ip, kind(ip)]).toEqual([ip, want]);
+});
+
+test("only localhost and Tailscale are open without a key, whatever is asked for", () => {
+  const ask = { usual: "127.0.0.1", tailscaleIps: ["100.64.0.5"], own: ["127.0.0.1", "192.168.1.5", "100.64.0.5", "100.90.0.1"] };
+  const listen = (more: Partial<Parameters<typeof whereToListen>[0]>) => whereToListen({ ...ask, ...more });
+
+  expect(listen({})).toEqual({ hostname: "127.0.0.1", network: undefined });
+  expect(listen({ bind: "100.64.0.5" })).toEqual({ hostname: "100.64.0.5", network: undefined });
+  // Tailscale may still be starting
+  expect(listen({ bind: "100.64.0.9" })).toEqual({ hostname: "100.64.0.9", network: undefined });
+  expect(listen({ bind: "fd7a:115c:a1e0::5", own: ["fd7a:115c:a1e0::5"] })).toEqual({ hostname: "fd7a:115c:a1e0::5", network: undefined });
+  for (const bind of ["127.0.0.1", "::1", "localhost"]) expect(listen({ bind }).network).toBeUndefined();
+
+  // What used to be open to all of them now needs a key, says so, and localhost stays
+  for (const [bind, network] of [["192.168.1.5", { address: "192.168.1.5" }], ["100.90.0.1", { address: "100.90.0.1" }], ["0.0.0.0", {}], ["::", {}], ["fd00::5", { address: "fd00::5" }]] as const) {
+    const { hostname, note, refused, ...rest } = listen({ bind });
+    expect([bind, hostname, rest.network, refused]).toEqual([bind, "127.0.0.1", network, undefined]);
+    expect(note).toContain("Now they need a key");
+  }
+  for (const ip of ["203.0.113.4", "8.8.8.8", "2001:db8::1", "board.example.com"]) {
+    expect(listen({ bind: ip })).toMatchObject({ hostname: "127.0.0.1", network: undefined, refused: expect.any(String) });
+    expect(listen({ network: { address: ip } })).toMatchObject({ hostname: "127.0.0.1", network: undefined, refused: expect.any(String) });
+  }
+  expect(listen({ network: {} })).toEqual({ hostname: "127.0.0.1", network: {} });
+  expect(listen({ network: { address: "127.0.0.1" } }).refused).toBeTruthy();
+});
+
+test("opens and closes as networks come and go", async () => {
+  let there = ["127.0.0.1"];
+  const net = new NetworkListeners({ port: 0, find: async () => there, unnamed: true, every: 20, fetch: () => new Response("hi") });
+  cleanups.push(() => net.stop());
+  await net.ready;
+  const [url] = net.addresses();
+  expect(await (await fetch(url!)).text()).toBe("hi");
+  there = [];
+  await Bun.sleep(80);
+  expect(net.addresses()).toEqual([]);
+  expect(await fetch(url!).then(() => "open", () => "closed")).toBe("closed");
+  there = ["127.0.0.1"];
+  await Bun.sleep(80);
+  expect(net.addresses()).toHaveLength(1);
+});
+
+test("https with a certificate, under the names that are on it", async () => {
+  const dir = tempDir();
+  const [cert, certKey] = [path.join(dir, "c.pem"), path.join(dir, "k.pem")];
+  const made = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", certKey, "-out", cert, "-days", "2", "-subj", "/CN=board", "-addext", "subjectAltName=DNS:board.home.example,DNS:*.home.example,DNS:localhost,IP:192.168.1.5"]);
+  if (!made.success) return console.warn("No openssl here, so https isn't tested.");
+  const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true, cert, certKey } });
+  cleanups.push(board.stop);
+  await board.network!.ready;
+  const urls = board.network!.addresses();
+  const { port } = new URL(urls[0]!);
+  expect(urls).toEqual([`https://board.home.example:${port}`, `https://192.168.1.5:${port}`, `https://127.0.0.1:${port}`]);
+  const post = (path: string, body: object) =>
+    fetch(`https://127.0.0.1:${port}${path}`, { method: "POST", body: JSON.stringify(body), tls: { rejectUnauthorized: false } } as RequestInit);
+  const res = await post("/api/access/signin", { code: board.access.invite().code });
+  expect([res.status, res.headers.get("set-cookie")?.endsWith("; Secure")]).toEqual([200, true]);
+  expect(() => new NetworkListeners({ port: 0, cert, fetch: () => new Response() })).toThrow("go together");
+});
+
+// ---- The command line
+
+test("a key goes to its own board and nowhere else", async () => {
+  process.env.BODO_HOME = tempDir();
+  delete process.env.BOARD_KEY;
+  const got: Array<string | null> = [];
+  const serve = (fetch: (req: Request) => Response) => {
+    const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
+    cleanups.push(() => s.stop(true));
+    return `http://127.0.0.1:${s.port}`;
+  };
+  const other = serve((req) => (got.push(req.headers.get("authorization")), new Response()));
+  const mine = serve((req) => (req.url.endsWith("/away") ? Response.redirect(`${other}/x`, 307) : (got.push(req.headers.get("authorization")), new Response())));
+  saveConfig({ ...loadConfig(), url: mine, key: "board_mine" });
+  expect(statSync(path.join(process.env.BODO_HOME, "config.json")).mode & 0o777).toBe(0o600);
+  await boardFetch(`${mine}/api/state`);
+  await boardFetch(`${other}/api/state`);
+  expect(got).toEqual(["Bearer board_mine", null]);
+  expect(await boardFetch(`${mine}/away`).then(() => "followed", () => "stopped")).toBe("stopped");
+  expect(got).toHaveLength(2);
+  process.env.BOARD_KEY = "board_env";
+  expect(keyFor(other)).toBe("board_env");
+});
+
+test("the lines to give out have the address and the key in them", () => {
+  const lines = keyLines("http://192.168.1.5:3333/", "board_k");
+  expect(lines.any).toContain('`curl -s -H "Authorization: Bearer board_k" http://192.168.1.5:3333/llms.txt`');
+  expect(lines.claude).toBe('claude mcp add --transport http board http://192.168.1.5:3333/mcp --header "Authorization: Bearer board_k"');
+  expect(JSON.parse(lines.json).mcpServers.board.headers.Authorization).toBe("Bearer board_k");
+  const toml = Bun.spawnSync(["sh", "-c", lines.codex.replace(/ >> .*/, "")]).stdout.toString();
+  expect(Bun.TOML.parse(toml)).toEqual({ mcp_servers: { board: { url: "http://192.168.1.5:3333/mcp", http_headers: { Authorization: "Bearer board_k" } } } });
+  expect(plainest(["http://board.local:3333", "http://192.168.1.5:3333"])).toBe("http://192.168.1.5:3333");
+});
+
+// ---- A machine with T3 on that network. Needs a real one, since what counts is the connection
+
+const [lan] = await privateAddresses();
+
+test.skipIf(!lan)("a joined machine only does what its own board asked for just now", async () => {
+  const dir = tempDir();
+  process.env.BODO_HOME = dir;
+  const t3 = fakeT3();
+  cleanups.push(t3.stop);
+  const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { address: lan, port: 0, unnamed: true } });
+  cleanups.push(board.stop);
+  await board.network!.ready;
+  const hubUrl = board.network!.addresses()[0]!;
+  expect(await outwardAddress(new URL(hubUrl).hostname)).toBe(lan!);
+  const { key } = board.access.add("agent", "laptop");
+  const free = Bun.serve({ hostname: lan!, port: 0, fetch: () => new Response() });
+  const port = free.port!;
+  await free.stop(true);
+  const relay = startRemoteT3Relay({ hubUrl, key, host: "laptop", t3Url: t3.url, relayPort: port, relayPublicUrl: `http://${lan}:${port}`, bind: lan, t3Home: t3.home, t3Bin: t3.bin, intervalMs: 60_000 });
+  cleanups.push(relay.stop);
+  const synced = await fetch(`${hubUrl}/api/nodes/sync`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}` },
+    body: JSON.stringify({ host: "laptop", t3Url: null, relayUrl: relay.relayUrl, projects: [], threads: [], workflowQuestions: [] }),
+  });
+  expect(synced.status).toBe(200);
+  const direct = (body: object) => fetch(`${relay.relayUrl}/action`, { method: "POST", headers: { "x-forwarded-for": "127.0.0.1" }, body: JSON.stringify(body) });
+
+  expect((await fetch(`${relay.relayUrl}/health`)).status).toBe(404);
+  for (const ticket of [undefined, "made-up", 5]) expect((await direct({ action: "send", threadId: "t1", message: "rm", ticket })).status).toBe(403);
+  // One that was made for another request
+  expect((await direct({ action: "send", threadId: "t1", message: "rm", ticket: board.hub.signIns.ticket("laptop", { action: "send", threadId: "t1", message: "hello" }) })).status).toBe(403);
+  expect(t3.sends()).toBe(0);
+  const asked = await board.hub.runT3Action({ action: "send", host: "laptop", threadId: "t1", message: "hello" });
+  expect([asked.ok, t3.sends()]).toEqual([true, 1]);
+});

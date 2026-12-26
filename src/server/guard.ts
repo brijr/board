@@ -106,6 +106,8 @@ export class Guard {
   /** Apart, so an agent with an old key doesn't keep a person on the same computer from signing in. */
   private keys = new Guesses();
   private codes = new Guesses();
+  /** By connection. A program that passes others on can be made to say that each try is somebody else's. */
+  private connections = new Guesses(100);
 
   constructor(private opts: GuardOptions) {}
 
@@ -152,7 +154,7 @@ export class Guard {
     if (refused && rejectCrossSite(req, hub.boardUrl)) return refuse(403, refused);
 
     const cookieName = `board-${server.port}`;
-    if (url.pathname === "/api/access/signin") return this.signIn(req, from, cookieName, secure);
+    if (url.pathname === "/api/access/signin") return this.signIn(req, from, socketIp, cookieName, secure);
 
     const sent = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;
     const cookie = req.headers.get("cookie")?.split(/;\s*/).find((c) => c.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
@@ -228,16 +230,17 @@ export class Guard {
     return new Response(HOW_TO_GET_IN, { status: 401, headers: text });
   }
 
-  private async signIn(req: Request, from: string, cookieName: string, secure: boolean): Promise<Response> {
+  private async signIn(req: Request, from: string, socketIp: string, cookieName: string, secure: boolean): Promise<Response> {
     const { access } = this.opts;
     if (req.method !== "POST") return refuse(405, "Send the code with POST.");
-    const wait = this.codes.wait(from);
+    const wait = Math.max(this.codes.wait(from), this.connections.wait(socketIp));
     if (wait > 0) return refuse(429, `Too many tries. Wait ${wait} seconds.`, { "retry-after": String(wait) });
     if (Number(req.headers.get("content-length") ?? Infinity) > MAX_CODE_BODY) return refuse(413, "That is no code.");
     const { code } = ((await req.json().catch(() => null)) ?? {}) as { code?: unknown };
     const made = typeof code === "string" ? access.redeem(code, deviceName(req.headers.get("user-agent"))) : null;
     if (!made) {
       this.codes.missed(from);
+      this.connections.missed(socketIp);
       return refuse(401, "That code doesn’t work. It was used already, ran out, or has a typo.");
     }
     this.codes.forget(from);
@@ -291,9 +294,11 @@ export class Guard {
     if (isYou(said.agent) || isYou(said.author)) {
       return refuse(403, "`you` is the human, and this is an agent's key. Use your own name.");
     }
-    // From here it would be an address of the board's computer, which trusts itself
+    // The board can call places where being there is the permission, so it must not be sent there from here
     for (const to of [said.url, said.callbackUrl, said.callback_url]) {
-      if (typeof to === "string" && this.isOurs(to)) return refuse(400, "That address is the board's own computer. Use one where your agent can be reached.");
+      if (typeof to === "string" && this.isTrusted(to)) {
+        return refuse(400, "From this network the board won't call its own computer or its tailnet. Use an address where your agent can be reached.");
+      }
     }
     if (pathname === "/mcp") return rest(text);
 
@@ -317,11 +322,13 @@ export class Guard {
     return rest(JSON.stringify(body));
   }
 
-  private isOurs(to: string): boolean {
+  /** Whether an address is on the board's computer or its tailnet. */
+  private isTrusted(to: string): boolean {
     if (!URL.canParse(to)) return false;
     const { hostname } = new URL(to);
     const own = [this.opts.hub.boardUrl, ...this.opts.addresses()].map((u) => new URL(u).hostname);
-    return isLoopback(bareIp(hostname)) || /(^|\.)localhost\.?$/.test(hostname) || hostname === "0.0.0.0" || own.includes(hostname);
+    const ip = bareIp(hostname);
+    return isHome(ip) || ["0.0.0.0", "::"].includes(ip) || /(^|\.)(localhost|ts\.net)\.?$/.test(hostname) || own.includes(hostname);
   }
 
   /** A stream goes on for as long as the key does. */

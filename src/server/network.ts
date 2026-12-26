@@ -79,8 +79,9 @@ export function whereToListen(ask: {
   const refused = everywhere ? null : check("--bind", bind);
   if (refused) return { hostname: usual, network, refused };
   if (bind === "localhost" || isLoopback(bind)) return { hostname: bind, network };
-  // Not there yet when Tailscale is still starting. Listening fails then, and the next try finds it
-  if (isTailnet(bind) && (ask.tailscaleIps.includes(bind) || !ask.own.includes(bind))) return { hostname: bind, network };
+  // Only Tailscale has the IPv6 range, but others use its IPv4 one as well. An address that isn't there
+  // yet is Tailscale still starting: listening fails then, and the next try finds it
+  if (isTailnet(bind) && (bind.includes(":") || ask.tailscaleIps.includes(bind) || !ask.own.includes(bind))) return { hostname: bind, network };
   return {
     hostname: usual,
     network: network ?? (everywhere ? {} : { address: bind }),

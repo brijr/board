@@ -1,3 +1,4 @@
+import { bareIp, isLoopback, isPrivate } from "../shared/addresses";
 import { createHmac, randomUUID } from "node:crypto";
 import type { Post, PostSource, Reply, WorkState } from "../shared/types";
 
@@ -145,6 +146,25 @@ export function summarizeReply(reply: Reply): NonNullable<WebhookPayload["reply"
   };
 }
 
+/** On this computer or a private network, where being there may be all the permission that is asked. */
+function isInside(url: string): boolean {
+  const { hostname } = new URL(url);
+  const ip = bareIp(hostname);
+  return isTailnetOrLoopback(hostname) || isLoopback(ip) || isPrivate(ip) || ip === "0.0.0.0" || ip === "::" || hostname.endsWith(".localhost");
+}
+
+/** `fetch`, except that nobody outside can send it on to something inside. */
+async function follow(url: string, init: RequestInit): Promise<Response> {
+  for (let to = url, hops = 0; ; hops++) {
+    const res = await fetch(to, { ...init, redirect: "manual" });
+    const next = res.headers.get("location");
+    if (![301, 302, 303, 307, 308].includes(res.status) || !next) return res;
+    to = new URL(next, to).href;
+    if (hops === 5 || (isInside(to) && !isInside(url))) throw new Error(`It was redirected to ${new URL(to).origin}, where the board doesn't follow.`);
+    if (res.status < 307) init = { ...init, method: "GET", body: undefined };
+  }
+}
+
 export async function sendWebhook(opts: {
   url: string;
   secret?: string | null;
@@ -169,7 +189,7 @@ export async function sendWebhook(opts: {
   }
 
   try {
-    const res = await fetch(checked.url, {
+    const res = await follow(checked.url, {
       method: "POST",
       headers,
       body: rawBody,
