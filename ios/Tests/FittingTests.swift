@@ -70,10 +70,10 @@ import WidgetKit
         #expect(offered(ask(choices), on: phone) == choices)
         #expect(offered(ask(choices), on: phone, .systemLarge) == choices)
         // Also when there is something to say about how old it is
-        #expect(offered(ask(choices), on: phone, note: "Last heard from Bodo 3 hours ago.") == choices)
+        #expect(offered(ask(choices), on: phone, note: "Last heard from Board 3 hours ago.") == choices)
     }
 
-    @Test(arguments: phones, tooLong) func `it opens Bodo rather than cut an answer, break a word or leave one out`(phone: Phone, choices: [String]) {
+    @Test(arguments: phones, tooLong) func `it opens Board rather than cut an answer, break a word or leave one out`(phone: Phone, choices: [String]) {
         #expect(offered(ask(choices), on: phone) == [])
         // Under each other they have the whole width
         #expect(offered(ask(choices), on: phone, .systemLarge) == choices)

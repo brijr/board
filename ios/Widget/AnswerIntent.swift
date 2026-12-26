@@ -8,7 +8,7 @@ struct AnswerIntent: AppIntent {
     static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
     static let allowedExecutionTargets: IntentExecutionTargets = .main
 
-    /// The question as it was on the widget, so Bodo can tell when the answer is late.
+    /// The question as it was on the widget, so Board can tell when the answer is late.
     @Parameter(title: "Question") var question: String
     @Parameter(title: "Answer") var choice: String
 

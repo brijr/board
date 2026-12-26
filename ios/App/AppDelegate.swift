@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 extension AppDelegate: UNUserNotificationCenterDelegate {
-    /// The board shows a question itself while Bodo is open.
+    /// The page shows a question itself while Board is open.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void

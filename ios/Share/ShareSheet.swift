@@ -11,7 +11,7 @@ struct ShareSheet: View {
                 if draft.isSetUp {
                     list
                 } else {
-                    Words("Open Bodo to connect it first.")
+                    Words("Open Board to connect it first.")
                 }
             }
             .navigationTitle("Send to an agent")

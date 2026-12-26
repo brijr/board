@@ -1,6 +1,6 @@
 import Foundation
 
-/// An answer on its way, from the tap until Bodo has it. The board keeps the same thing, `Outgoing` in
+/// An answer on its way, from the tap until Board has it. The page keeps the same thing, `Outgoing` in
 /// src/web/drafts.ts, so it can take over what waits here.
 struct Answer: Outgoing, Equatable, Identifiable {
     var key: String

@@ -11,7 +11,7 @@ final class Draft {
         var isBroken = false
     }
 
-    /// What Bodo takes with one message.
+    /// What Board takes with one message.
     private static let most = 8
 
     private(set) var shots: [Shot] = []
@@ -43,7 +43,7 @@ final class Draft {
             show(try await Agent.refresh())
             problem = agents.isEmpty ? "No agents are running in T3 right now." : nil
         } catch {
-            if agents.isEmpty { problem = (error as? Bodo.Failure)?.errorDescription ?? "Can’t reach Bodo, and this phone doesn’t know your agents yet." }
+            if agents.isEmpty { problem = (error as? Board.Failure)?.errorDescription ?? "Can’t reach Board, and this phone doesn’t know your agents yet." }
         }
     }
 

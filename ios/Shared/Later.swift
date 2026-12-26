@@ -1,6 +1,6 @@
 import Foundation
 
-/// Leaves things to iOS, which sends them once there is a connection, also while Bodo isn't running.
+/// Leaves things to iOS, which sends them once there is a connection, also while Board isn't running.
 /// iOS starts the app again to hear how that went.
 @MainActor
 final class Later: NSObject {
@@ -71,7 +71,7 @@ final class Later: NSObject {
                 guard let later else { return }
                 let data = later.received.removeValue(forKey: id) ?? Data()
                 guard let key, !cancelled else { return }
-                let heard = response.flatMap { failed ? nil : Bodo.heard($0, data) } ?? .unreachable
+                let heard = response.flatMap { failed ? nil : Board.heard($0, data) } ?? .unreachable
                 later.settling.append(Task { await later.heard(key, heard) })
             }
         }

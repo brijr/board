@@ -1,13 +1,13 @@
 import Foundation
 
-/// What goes to an agent from the Share menu, from the tap on Send until Bodo has it.
+/// What goes to an agent from the Share menu, from the tap on Send until Board has it.
 struct Parcel: Outgoing, Equatable {
     struct Picture: Codable, Equatable, Sendable {
         /// Its name in `Parcel.folder`.
         var file: String
-        /// What Bodo will call it, which comes from what is in it.
+        /// What Board will call it, which comes from what is in it.
         var id: String
-        /// Bodo has it.
+        /// Board has it.
         var isUp = false
     }
 
@@ -25,14 +25,14 @@ struct Parcel: Outgoing, Equatable {
         self.pictures = pictures
     }
 
-    /// Pictures stay here until Bodo has them.
+    /// Pictures stay here until Board has them.
     static var folder: URL { Store.folder.appending(path: "parcels", directoryHint: .isDirectory) }
 }
 
 extension Kept<[Parcel]> {
     static var parcels: Self { Kept(file: Store.folder.appending(path: "parcels.json"), empty: []) }
 
-    /// Notes that Bodo has a picture, so it doesn't go up again.
+    /// Notes that Board has a picture, so it doesn't go up again.
     fileprivate func isUp(_ picture: String, of key: String) {
         _ = try? change { parcels in
             for i in parcels.indices where parcels[i].key == key {
@@ -48,26 +48,26 @@ final class Parcels {
     let queue: Outbox<Parcel>
     private let kept: Kept<[Parcel]>
     private let folder: URL
-    private let bodo: @Sendable () -> Bodo?
+    private let server: @Sendable () -> Board?
     private let say: Say
     private var laters: [(id: String, later: Later)] = []
 
     init(
         kept: Kept<[Parcel]> = .parcels, folder: URL = Parcel.folder,
-        bodo: @escaping @Sendable () -> Bodo? = { Store.board.map { Bodo(url: $0) } },
+        server: @escaping @Sendable () -> Board? = { Store.board.map { Board(url: $0) } },
         say: Say = Say()
     ) {
         self.kept = kept
         self.folder = folder
-        self.bodo = bodo
+        self.server = server
         self.say = say
         queue = Outbox(
             file: kept.file,
             send: { parcel in
-                guard let bodo = bodo() else { return .unreachable }
-                return await bodo.send(parcel, from: folder) { kept.isUp($0, of: parcel.key) }
+                guard let server = server() else { return .unreachable }
+                return await server.send(parcel, from: folder) { kept.isUp($0, of: parcel.key) }
             },
-            wasSent: { await bodo()?.wasSent($0.key) }
+            wasSent: { await server()?.wasSent($0.key) }
         )
     }
 
@@ -78,7 +78,7 @@ final class Parcels {
         let notice = Task {
             try await Task.sleep(for: .seconds(8))
             guard await waits(parcel.key) else { return }
-            await say.this("Not sent yet", "\(parcel.what) will be sent once Bodo can be reached. \(parcel.isMany ? "They’re" : "It’s") for “\(parcel.to.title)”.", parcel.key, false)
+            await say.this("Not sent yet", "\(parcel.what) will be sent once Board can be reached. \(parcel.isMany ? "They’re" : "It’s") for “\(parcel.to.title)”.", parcel.key, false)
         }
         for pause in [0, 1, 2, 4] {
             try? await Task.sleep(for: .seconds(pause))
@@ -148,15 +148,15 @@ final class Parcels {
 
     private func body(_ key: String) -> URL { folder.appending(path: "\(key).json") }
 
-    /// Has iOS send the first part that Bodo doesn't have.
+    /// Has iOS send the first part that Board doesn't have.
     private func sendLater(_ parcel: Parcel, after wait: TimeInterval) async {
-        guard let later = laters.first?.later, let bodo = bodo() else { return }
+        guard let later = laters.first?.later, let server = server() else { return }
         let picture = parcel.pictures.first { !$0.isUp }
         let name = [parcel.key, picture?.id].compactMap(\.self).joined(separator: " ")
         await later.cancel(parcel.key, except: name)
         if let picture {
-            await later.send(bodo.uploading(), file: folder.appending(path: picture.file), key: name, after: wait)
-        } else if let request = try? bodo.posting(parcel) {
+            await later.send(server.uploading(), file: folder.appending(path: picture.file), key: name, after: wait)
+        } else if let request = try? server.posting(parcel) {
             let file = body(parcel.key)
             do {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

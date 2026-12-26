@@ -21,7 +21,8 @@ struct Tabs: Equatable, Sendable {
         isShown = message["shown"] as? Bool ?? false
     }
 
-    /// Runs before anything of the page does.
+    /// Runs before anything of the page does. Board's first name stays in it, for a page or an app from
+    /// before the new one.
     static let announce = "window.bodoTabs = true"
 
     static func tapped(_ tab: Tab) -> String {

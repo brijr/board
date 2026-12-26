@@ -16,8 +16,8 @@ struct Face: Equatable, Sendable {
         self.note = note
     }
 
-    /// The faces from now on, until Bodo is asked again. `unsent` is what still waits on this phone, and
-    /// `reached` whether Bodo answered just now.
+    /// The faces from now on, until Board is asked again. `unsent` is what still waits on this phone, and
+    /// `reached` whether Board answered just now.
     static func timeline(_ waiting: Waiting, unsent: [String], reached: Bool, now: Date) -> [(at: Date, face: Face)] {
         var start = now
         var faces: [(at: Date, face: Face)] = []
@@ -47,9 +47,9 @@ struct Face: Equatable, Sendable {
     private static let hour: TimeInterval = 3600
     private static let ages = [hour / 4, hour / 2, hour * 3 / 4] + (1..<24).map { hour * Double($0) } + (1...7).map { hour * 24 * Double($0) }
 
-    /// Nothing while it is new. With Bodo reached, it is asked again long before this says anything.
+    /// Nothing while it is new. With Board reached, it is asked again long before this says anything.
     static func age(of asked: Date?, at now: Date, reached: Bool = true) -> String? {
-        guard let asked else { return reached ? nil : "Can’t reach Bodo." }
+        guard let asked else { return reached ? nil : "Can’t reach Board." }
         let age = now.timeIntervalSince(asked)
         guard let known = ages.last(where: { $0 <= age }), known >= (reached ? hour * 2 : 0) else { return nil }
         let words =
@@ -60,7 +60,7 @@ struct Face: Equatable, Sendable {
             case hour * 24: "a day"
             default: "\(Int(known / hour / 24)) days"
             }
-        return "Last heard from Bodo \(words) ago."
+        return "Last heard from Board \(words) ago."
     }
 }
 
@@ -80,7 +80,7 @@ extension Message {
     /// Without the answers that a notification has under it.
     var question: String { body?.components(separatedBy: "\n").first ?? "" }
 
-    /// Opens its card in the app.
+    /// Opens its card in the app. Its links start with Board's first name, as they did in the first version.
     var link: URL? {
         guard let item else { return nil }
         return URL(string: "bodo://card")?.appending(queryItems: [URLQueryItem(name: "item", value: item)])

@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 struct Shrink {
     /// Up to here it goes as it is, as most screenshots do.
     private static let small = 4 << 20
-    /// What Bodo takes.
+    /// What Board takes.
     private static let most = 10 << 20
     private static let taken: [UTType] = [.png, .jpeg, .gif, .webP]
 
@@ -29,7 +29,7 @@ struct Shrink {
         (self.file, self.source, self.type, self.width, self.height) = (file, source, type, width, height)
     }
 
-    /// Puts it in `folder`, and says what Bodo will call it.
+    /// Puts it in `folder`, and says what Board will call it.
     func write(to folder: URL) throws -> Parcel.Picture {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let size = try Self.bytes(file)

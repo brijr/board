@@ -4,6 +4,7 @@ import WidgetKit
 
 /// What the app and its extensions both read and write.
 enum Store {
+    /// Named for Board's first name. In another group the app would forget the address and what waits.
     static let group = Bundle.main.object(forInfoDictionaryKey: "BodoGroup") as? String ?? ""
     static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
     static var folder: URL {
@@ -33,11 +34,11 @@ enum Store {
 struct Waiting: Codable, Equatable, Sendable {
     var count = 0
     var open: [String]?
-    /// Answered on this phone, though Bodo may not have it yet.
+    /// Answered on this phone, though Board may not have it yet.
     var answered: Set<String> = []
-    /// The questions themselves, in the order of the board. Bodo may have more than came here.
+    /// The questions themselves, in the order they stand there. Board may have more than came here.
     var questions: [Message] = []
-    /// When Bodo last said what waits.
+    /// When Board last said what waits.
     var asked: Date?
     /// What the widget has to say about an answer.
     var last: Last?
@@ -64,7 +65,7 @@ struct Waiting: Codable, Equatable, Sendable {
         return answered.intersection(open).count
     }
 
-    /// Takes in what Bodo says now.
+    /// Takes in what Board says now.
     mutating func heard(count: Int, open: [String]?, questions now: [Message]? = nil, at: Date = .now) {
         self.count = count
         self.open = open
@@ -90,7 +91,7 @@ struct Waiting: Codable, Equatable, Sendable {
         }
     }
 
-    /// Follows the board on the screen, where some may be answered though Bodo doesn't have it yet.
+    /// Follows the board on the screen, where some may be answered though Board doesn't have it yet.
     /// `items` are the cards that wait there. The board may not know of what is still `onItsWay` from here.
     mutating func shows(_ number: Int, items: [String]?, onItsWay: Set<String>) {
         for question in questions {
@@ -126,11 +127,11 @@ extension Waiting {
         return after
     }
 
-    /// Asks Bodo what waits, which may have changed without word of it. False when it can't be reached.
+    /// Asks Board what waits, which may have changed without word of it. False when it can't be reached.
     @discardableResult
     static func refresh(redraw: Bool = true, patience: TimeInterval = 12) async -> Bool {
         let start = Date.now
-        guard let board = Store.board, let now = try? await Bodo(url: board).waiting(patience: patience) else { return false }
+        guard let board = Store.board, let now = try? await Board(url: board).waiting(patience: patience) else { return false }
         change(redraw: redraw) {
             // A notification that came meanwhile knows more, and so does another board
             guard ($0.asked ?? .distantPast) <= start, Store.board == board else { return }

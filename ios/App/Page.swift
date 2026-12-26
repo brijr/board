@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// The page as Bodo last sent it. It opens at once and without a connection, for any address: a web
+/// The page as Board last sent it. It opens at once and without a connection, for any address: a web
 /// view only gives that to addresses the app was built with.
 enum SavedPage {
     private static let file = URL.applicationSupportDirectory.appending(path: "page.html")
@@ -11,7 +11,7 @@ enum SavedPage {
     /// Fetches it if there is a newer one.
     static func refresh(from board: URL) async throws {
         let tag = html == nil ? nil : Store.defaults.string(forKey: "page")
-        guard let new = try await Bodo(url: board).page(newerThan: tag) else { return }
+        guard let new = try await Board(url: board).page(newerThan: tag) else { return }
         try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
         // Without a name first, so the two can't get mixed up
         Store.defaults.removeObject(forKey: "page")
@@ -78,7 +78,7 @@ final class Page: NSObject {
                 try await SavedPage.refresh(from: board)
             } catch {
                 if SavedPage.html == nil {
-                    let unreachable = "Check that Tailscale is on, on this iPhone, and that the computer Bodo runs on is awake."
+                    let unreachable = "Check that Tailscale is on, on this iPhone, and that the computer Board runs on is awake."
                     problem = error is URLError ? unreachable : error.localizedDescription
                     return
                 }
@@ -87,7 +87,7 @@ final class Page: NSObject {
         }
     }
 
-    /// Tells the page to come and take what the app has for it.
+    /// Tells the page to come and take what the app has for it. An older page only knows this name.
     func nudge() {
         guard isShown else { return }
         webView.evaluateJavaScript("window.dispatchEvent(new Event('bodo:app'))")
@@ -139,6 +139,7 @@ extension Page: WKNavigationDelegate, WKUIDelegate {
 final class WebView: WKWebView {
     init(bridge: Bridge) {
         let config = WKWebViewConfiguration()
+        // Board's first name, by which every page looks for the app
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "bodo")
         // Bounces at both ends, which the page leaves out for browsers
         let style = "html, body { overscroll-behavior-y: auto !important }"
@@ -174,7 +175,7 @@ struct PageView: View {
             Color(.background)
             if let problem = page.problem {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Can’t reach Bodo").font(.title2.weight(.semibold))
+                    Text("Can’t reach Board").font(.title2.weight(.semibold))
                     Text(problem).foregroundStyle(.secondary)
                     HStack(spacing: 12) {
                         Button("Try again") { page.reload() }.buttonStyle(.borderedProminent)

@@ -41,7 +41,7 @@ struct OpenButton: View {
 
     var body: some View {
         CardLink(message: message) {
-            Text(message.answers == nil ? "Open in Bodo" : "Answer in Bodo")
+            Text(message.answers == nil ? "Open in Board" : "Answer in Board")
                 .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.5).answerShape()
                 .fixedSize(horizontal: false, vertical: true)
         }

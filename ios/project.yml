@@ -1,4 +1,7 @@
 # Makes Bodo.xcodeproj: run `xcodegen` in this folder.
+# Board was called Bodo first. The project, its targets, the settings that start with BODO, BodoGroup
+# and the bodo:// links keep that name on purpose: the app, its saved address and the widgets on
+# people's phones depend on them. What people read says Board.
 name: Bodo
 options:
   deploymentTarget:
@@ -10,7 +13,7 @@ settings:
   SWIFT_VERSION: "6.0"
   SWIFT_APPROACHABLE_CONCURRENCY: YES
   MARKETING_VERSION: "1.0"
-  CURRENT_PROJECT_VERSION: "3"
+  CURRENT_PROJECT_VERSION: "4"
   SWIFT_EMIT_LOC_STRINGS: NO
 
 targets:
@@ -30,7 +33,8 @@ targets:
     info:
       path: Generated/App.plist
       properties:
-        CFBundleDisplayName: Bodo
+        CFBundleDisplayName: Board
+        CFBundleName: Board
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BodoGroup: group.$(BODO_BUNDLE_ID)
@@ -46,7 +50,7 @@ targets:
           - CFBundleURLName: $(BODO_BUNDLE_ID)
             CFBundleURLSchemes: [bodo]
         NSPhotoLibraryAddUsageDescription: Saves a picture from the board when you ask it to.
-        NSLocalNetworkUsageDescription: Finds your Bodo when it is on this network.
+        NSLocalNetworkUsageDescription: Finds Board when it is on this network.
         NSAppTransportSecurity: &transport
           NSAllowsLocalNetworking: true
           # Tailscale scrambles these itself, and a board without a certificate only has http
@@ -69,7 +73,8 @@ targets:
     info:
       path: Generated/Notifications.plist
       properties:
-        CFBundleDisplayName: Bodo
+        CFBundleDisplayName: Board
+        CFBundleName: Board
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BodoGroup: group.$(BODO_BUNDLE_ID)
@@ -92,7 +97,8 @@ targets:
     info:
       path: Generated/Widget.plist
       properties:
-        CFBundleDisplayName: Bodo
+        CFBundleDisplayName: Board
+        CFBundleName: Board
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BodoGroup: group.$(BODO_BUNDLE_ID)
@@ -104,7 +110,7 @@ targets:
       properties:
         com.apple.security.application-groups: [group.$(BODO_BUNDLE_ID)]
 
-  # Bodo in the Share menu, which sends pictures, links and text to an agent
+  # Board in the Share menu, which sends pictures, links and text to an agent
   Share:
     type: app-extension
     platform: iOS
@@ -115,7 +121,8 @@ targets:
     info:
       path: Generated/Share.plist
       properties:
-        CFBundleDisplayName: Bodo
+        CFBundleDisplayName: Board
+        CFBundleName: Board
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BodoGroup: group.$(BODO_BUNDLE_ID)
@@ -140,7 +147,7 @@ targets:
       - Tests
       - Shared
       - path: Widget
-        excludes: [BodoWidget.swift]
+        excludes: [BoardWidget.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).tests
       GENERATE_INFOPLIST_FILE: YES

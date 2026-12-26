@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Asks where Bodo is.
+/// Asks where Board is.
 struct SetupView: View {
     let app: AppModel
     /// The one to change, if there is one already.
@@ -16,11 +16,11 @@ struct SetupView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(current == nil ? "Bodo" : "Change address").font(.largeTitle.bold())
-                    Text("Type the address where you open Bodo in a browser.")
+                    Text(current == nil ? "Board" : "Change address").font(.largeTitle.bold())
+                    Text("Type the address where you open Board in a browser.")
                         .foregroundStyle(.secondary)
                         .padding(.top, 6)
-                    TextField("Address", text: $address, prompt: Text(verbatim: "bodo.example.ts.net"))
+                    TextField("Address", text: $address, prompt: Text(verbatim: "board.example.ts.net"))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -76,18 +76,18 @@ struct SetupView: View {
         problem = nil
         Task {
             defer { checking = false }
-            var found = Bodo.Check.nothing
-            for board in Bodo.addresses(from: address) {
-                switch await Bodo(url: board).check() {
-                case .bodo: return app.connect(to: board)
+            var found = Board.Check.nothing
+            for board in Board.addresses(from: address) {
+                switch await Board(url: board).check() {
+                case .board: return app.connect(to: board)
                 case .somethingElse: found = .somethingElse
                 case .nothing: break
                 }
             }
             problem =
                 found == .somethingElse
-                ? "Something answers there, but it isn’t Bodo."
-                : "Nothing answers there. Check that Tailscale is on, on this iPhone, and that the computer Bodo runs on is awake."
+                ? "Something answers there, but it isn’t Board."
+                : "Nothing answers there. Check that Tailscale is on, on this iPhone, and that the computer Board runs on is awake."
         }
     }
 }

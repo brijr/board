@@ -10,7 +10,7 @@ struct Agent: Codable, Equatable, Identifiable, Sendable {
     var agent: String
     var updatedAt: String
 
-    /// The one that got something last comes first, and the others as Bodo gave them: the last active first.
+    /// The one that got something last comes first, and the others as Board gave them: the last active first.
     static func ordered(_ agents: [Agent], last: String?) -> [Agent] {
         agents.filter { $0.id == last } + agents.filter { $0.id != last }
     }
@@ -32,11 +32,11 @@ extension Agent {
         set { Store.defaults.set(newValue, forKey: "lastAgent") }
     }
 
-    /// Asks Bodo who there is now.
+    /// Asks Board who there is now.
     @discardableResult
     static func refresh() async throws -> [Agent] {
         guard let board = Store.board else { return [] }
-        let now = try await Bodo(url: board).agents()
+        let now = try await Board(url: board).agents()
         if Store.board == board { try? kept.change { $0 = now } }
         return now
     }

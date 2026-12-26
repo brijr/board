@@ -1,7 +1,7 @@
 import Foundation
 
-/// Talks to the board, as its page does.
-struct Bodo: Sendable {
+/// Talks to Board, as its page does.
+struct Board: Sendable {
     let url: URL
     var session = URLSession.shared
 
@@ -26,7 +26,7 @@ struct Bodo: Sendable {
         }
     }
 
-    enum Check { case bodo, somethingElse, nothing }
+    enum Check { case board, somethingElse, nothing }
 
     func check() async -> Check {
         struct Health: Decodable {
@@ -36,7 +36,7 @@ struct Bodo: Sendable {
         guard let (data, _) = try? await session.data(for: request("api/health", wait: 10)) else { return .nothing }
         guard let health = try? JSONDecoder().decode(Health.self, from: data), health.ok, health.mcpUrl.hasSuffix("/mcp")
         else { return .somethingElse }
-        return .bodo
+        return .board
     }
 
     // MARK: Answers
@@ -102,9 +102,9 @@ struct Bodo: Sendable {
         guard let http = response as? HTTPURLResponse else { return .unreachable }
         if (200..<300).contains(http.statusCode) { return .sent }
         let said = try? JSONDecoder().decode(Said.self, from: data)
-        // From anything but Bodo this means that Bodo isn't there. Its own say why
+        // From anything but Board this means that Board isn't there. Its own say why
         if (502...504).contains(http.statusCode), said == nil { return .unreachable }
-        return .refused(said?.error ?? "Bodo turned it down (\(http.statusCode)).")
+        return .refused(said?.error ?? "Board turned it down (\(http.statusCode)).")
     }
 
     func wasSent(_ key: String) async -> Bool? {
@@ -120,7 +120,7 @@ struct Bodo: Sendable {
         let (data, response) = try await session.data(for: request("api/t3/threads"))
         guard let there = try? JSONDecoder().decode(There.self, from: data) else {
             throw (response as? HTTPURLResponse)?.statusCode == 404
-                ? Failure(errorDescription: "Bodo on your computer is too old for this. Update it there first.") : URLError(.badServerResponse)
+                ? Failure(errorDescription: "Board on your computer is too old for this. Update it there first.") : URLError(.badServerResponse)
         }
         return there.threads
     }
@@ -156,7 +156,7 @@ struct Bodo: Sendable {
     struct Open: Decodable {
         var count: Int
         var open: [String]
-        /// Left out by a Bodo from before the widget.
+        /// Left out by a version from before the widget.
         var questions: [Message]?
     }
 
@@ -203,7 +203,7 @@ struct Bodo: Sendable {
         guard let http = response as? HTTPURLResponse else { return nil }
         if http.statusCode == 304 { return nil }
         guard http.statusCode == 200, http.mimeType == "text/html" else {
-            throw Failure(errorDescription: "Bodo on your computer is too old for this app. Update it there first.")
+            throw Failure(errorDescription: "Board on your computer is too old for this app. Update it there first.")
         }
         return (data, http.value(forHTTPHeaderField: "ETag"))
     }
@@ -215,16 +215,16 @@ struct Bodo: Sendable {
         do {
             answer = try await session.data(for: request)
         } catch {
-            throw Failure(errorDescription: "Could not reach Bodo.")
+            throw Failure(errorDescription: "Could not reach Board.")
         }
         if case .refused(let why) = Self.heard(answer.1, answer.0) { throw Failure(errorDescription: why) }
-        guard (answer.1 as? HTTPURLResponse)?.statusCode ?? 0 < 300 else { throw Failure(errorDescription: "Could not reach Bodo.") }
+        guard (answer.1 as? HTTPURLResponse)?.statusCode ?? 0 < 300 else { throw Failure(errorDescription: "Could not reach Board.") }
         return answer.0
     }
 
     private func request(_ path: String, wait: TimeInterval = 12) -> URLRequest {
         var request = URLRequest(url: url.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: wait)
-        // How Bodo knows that this is you on the board, and not an agent
+        // How Board knows that this is you, and not an agent
         var origin = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         origin.path = ""
         request.setValue(origin.string, forHTTPHeaderField: "Origin")

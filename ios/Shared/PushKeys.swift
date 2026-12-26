@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Unscrambles what Bodo sends through Apple. The other side is `encryptPush` in src/server/push.ts,
+/// Unscrambles what Board sends through Apple. The other side is `encryptPush` in src/server/push.ts,
 /// the same as for browsers: RFC 8291. Only this phone has the key.
 struct PushKeys: Sendable {
     let privateKey: P256.KeyAgreement.PrivateKey

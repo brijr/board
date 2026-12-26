@@ -1,8 +1,8 @@
 import Foundation
 
-/// Something on its way from this phone to Bodo.
+/// Something on its way from this phone to Board.
 protocol Outgoing: Codable, Sendable {
-    /// What Bodo knows it by, so it counts once however often it is sent.
+    /// What Board knows it by, so it counts once however often it is sent.
     var key: String { get }
     /// When it was tapped, in milliseconds.
     var at: Double { get }
@@ -23,13 +23,13 @@ extension Outgoing {
 /// What became of one try.
 enum Heard: Equatable, Sendable {
     case sent
-    /// Bodo never answered, so it may or may not have arrived.
+    /// Board never answered, so it may or may not have arrived.
     case unreachable
-    /// Bodo turned it down, with its reason.
+    /// Board turned it down, with its reason.
     case refused(String)
 }
 
-/// Keeps things on this phone until Bodo has them, by the rules of src/web/queue.ts: each goes out under
+/// Keeps things on this phone until Board has them, by the rules of src/web/queue.ts: each goes out under
 /// the key it got at the tap, oldest first, by itself for 12 hours and no longer. Two of these can share a
 /// file, also from two processes. Both may then send the same thing, which its key makes one.
 actor Outbox<Item: Outgoing> {
@@ -39,7 +39,7 @@ actor Outbox<Item: Outgoing> {
     /// Those that wouldn't go into the file, on a full phone.
     private var unkept: [Item] = []
     private let send: @Sendable (Item) async -> Heard
-    /// Whether Bodo has one, or nil when it can't be asked.
+    /// Whether Board has one, or nil when it can't be asked.
     private let wasSent: @Sendable (Item) async -> Bool?
     private let now: @Sendable () -> Date
     private var going: Set<String> = []
@@ -63,7 +63,7 @@ actor Outbox<Item: Outgoing> {
         do { try kept.change { $0.append(item) } } catch { unkept.append(item) }
     }
 
-    /// Tries one, and lets go of it unless Bodo can't be reached.
+    /// Tries one, and lets go of it unless Board can't be reached.
     func deliver(_ key: String) async -> Heard {
         guard let item = waiting.first(where: { $0.key == key }), !going.contains(key) else { return .unreachable }
         going.insert(key)

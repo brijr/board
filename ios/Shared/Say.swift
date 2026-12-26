@@ -1,7 +1,7 @@
 import Foundation
 import UserNotifications
 
-/// Word of something that was sent, for when Bodo isn't on the screen.
+/// Word of something that was sent, for when Board isn't on the screen.
 struct Say {
     /// How the person hears of it. Tests listen in here.
     var this: @MainActor (_ title: String, _ body: String, _ id: String, _ hasToBeRead: Bool) async -> Void = {
@@ -9,8 +9,8 @@ struct Say {
     }
     var takeBack: @MainActor (_ id: String) -> Void = { Say.takeBack($0) }
 
-    /// Bodo opens at `item`. A later one with the same `id` takes its place. One that has to be read is
-    /// kept for when Bodo opens, where notifications are off.
+    /// Board opens at `item`. A later one with the same `id` takes its place. One that has to be read is
+    /// kept for when Board opens, where notifications are off.
     static func this(_ title: String, _ body: String, id: String, item: String? = nil, hasToBeRead: Bool = false) async {
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus.shows else {

@@ -5,8 +5,8 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 
-/// Stands in for Bodo, as the phone hears it: pictures by what is in them, and one message for each key.
-private final class Board: URLProtocol, @unchecked Sendable {
+/// Stands in for Board, as the phone hears it: pictures by what is in them, and one message for each key.
+private final class FakeBoard: URLProtocol, @unchecked Sendable {
     struct State {
         var isThere = true
         /// It gets there, and the word back is lost.
@@ -80,13 +80,13 @@ struct ParcelTests {
 
     private func parcels() -> Parcels {
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [Board.self]
-        let bodo = Bodo(url: URL(string: "https://\(host)/")!, session: URLSession(configuration: config))
+        config.protocolClasses = [FakeBoard.self]
+        let server = Board(url: URL(string: "https://\(host)/")!, session: URLSession(configuration: config))
         return Parcels(
-            kept: Kept(file: folder.appending(path: "parcels.json"), empty: []), folder: folder, bodo: { bodo },
+            kept: Kept(file: folder.appending(path: "parcels.json"), empty: []), folder: folder, server: { server },
             say: Say(this: { [heard] title, body, _, _ in heard.words.append("\(title): \(body)") }, takeBack: { _ in }))
     }
-    private func board<T>(_ body: (inout Board.State) -> T) -> T { Board.with(host, body) }
+    private func board<T>(_ body: (inout FakeBoard.State) -> T) -> T { FakeBoard.with(host, body) }
 
     /// With pictures that are really there.
     private func parcel(_ text: String, pictures: Int, at: Date = .now) throws -> Parcel {
@@ -135,7 +135,7 @@ struct ParcelTests {
         #expect(heard.words.isEmpty)
     }
 
-    @Test func `a picture that Bodo has doesn't go up again`() async throws {
+    @Test func `a picture that Board has doesn't go up again`() async throws {
         let parcel = try parcel("Look", pictures: 2)
         let parcels = parcels()
         await parcels.queue.add(parcel)
@@ -232,7 +232,7 @@ struct ShrinkTests {
         return file
     }
 
-    @Test func `a screenshot goes as it is, under the name Bodo gives it`() throws {
+    @Test func `a screenshot goes as it is, under the name Board gives it`() throws {
         let file = try made(1320, 2868, .png)
         let picture = try Shrink(file).write(to: folder)
         let data = try Data(contentsOf: folder.appending(path: picture.file))
@@ -241,7 +241,7 @@ struct ShrinkTests {
         #expect(picture.id == "img_" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(20))
     }
 
-    @Test func `what Bodo doesn't take becomes a JPEG, and a large one gets smaller`() throws {
+    @Test func `what Board doesn't take becomes a JPEG, and a large one gets smaller`() throws {
         let picture = try Shrink(made(4032, 3024, .heic)).write(to: folder)
         #expect(picture.file.hasSuffix(".jpg"))
         let made = try Shrink(folder.appending(path: picture.file))

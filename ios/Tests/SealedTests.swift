@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// sealed.json comes from Bodo's own side, where tests/apple.test.ts holds it to the same file.
+/// sealed.json comes from Board's own side, where tests/apple.test.ts holds it to the same file.
 private struct Fixture: Decodable {
     struct Phone: Decodable { var privateKey, publicKey, auth: String }
     var phone: Phone
@@ -26,7 +26,7 @@ extension Data {
     }
 }
 
-@Test func `what Bodo scrambles, the phone reads`() throws {
+@Test func `what Board scrambles, the phone reads`() throws {
     let fixture = try Fixture.load()
     let keys = try fixture.keys()
     #expect(keys.publicKey == Data(base64URL: fixture.phone.publicKey))
@@ -66,7 +66,7 @@ extension Data {
     var waiting = Waiting(count: 3, open: ["a", "b", "c"])
     waiting.answered.insert("a")
     #expect(waiting.number == 2)
-    // Bodo doesn't have it yet, and one more came
+    // Board doesn't have it yet, and one more came
     waiting.heard(count: 4, open: ["a", "b", "c", "d"])
     #expect(waiting.number == 3)
     // Now it does

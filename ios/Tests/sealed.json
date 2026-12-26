@@ -1,5 +1,5 @@
 {
-  "about": "One notification as Bodo scrambles it. tests/apple.test.ts makes it and ios/Tests reads it, so both sides are held to it. These keys are for tests only.",
+  "about": "One notification as Board scrambles it. tests/apple.test.ts makes it and ios/Tests reads it, so both sides are held to it. These keys are for tests only.",
   "phone": {
     "privateKey": "juf-2JkCWVshOo3quy900wSflccNqmRootqrWxre-cw",
     "publicKey": "BFlmJ4sL4gziH30M3fYWzXrJw1hahmVd_4qfvZj8i02oDvIyJBuQNkXL354kwXj0XGemjfnzeSiZPMsbsFq-uI4",

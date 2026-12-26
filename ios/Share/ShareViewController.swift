@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Bodo in the Share menu.
+/// Board in the Share menu.
 final class ShareViewController: UIViewController {
     private let draft = Draft()
     private var isSent = false

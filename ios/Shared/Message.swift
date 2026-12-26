@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import UserNotifications
 
-/// What Bodo sends: a question, or only what still waits when it has no words. The other side is
+/// What Board sends: a question, or only what still waits when it has no words. The other side is
 /// `AppMessage` in src/server/push.ts.
 struct Message: Codable, Equatable, Sendable {
     var title: String?
@@ -37,7 +37,7 @@ struct Message: Codable, Equatable, Sendable {
 }
 
 /// Where an answer goes and what was on the board when it was asked, as `AnswerTarget` in
-/// src/shared/answer.ts has it. It goes back as it came, so Bodo can turn down an answer that is late.
+/// src/shared/answer.ts has it. It goes back as it came, so Board can turn down an answer that is late.
 struct Target: Codable, Equatable, Sendable {
     enum Kind: String, Codable { case post, question = "t3-question", request = "t3-request" }
     struct Seen: Codable, Equatable, Sendable {

@@ -1,7 +1,7 @@
 import UserNotifications
 
 /// iOS hands every notification to this before showing it. What came through Apple only says that
-/// Bodo has a question. If this fails or takes too long, that is what shows.
+/// Board has a question. If this fails or takes too long, that is what shows.
 final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(
         _ request: UNNotificationRequest,

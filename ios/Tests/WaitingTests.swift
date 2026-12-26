@@ -24,7 +24,7 @@ struct WaitingTests {
         waiting.answered.insert("a")
         #expect(waiting.tags == ["b", "c"])
         #expect(waiting.number == 2)
-        // Bodo was asked before the answer got there
+        // Board was asked before the answer got there
         waiting.heard(count: 3, open: ["a", "b", "c"], questions: ["a", "b", "c"].map { question($0) })
         #expect(waiting.tags == ["b", "c"])
         // Turned down, while it still waits
@@ -52,7 +52,7 @@ struct WaitingTests {
         #expect(waiting.asking.map(\.question) == ["Question a?", "Changed?"])
 
         // A test from Settings is no question, and says nothing about what waits
-        waiting.heard(try! JSONDecoder().decode(Message.self, from: Data(#"{"title":"Bodo","body":"Alerts work on this device."}"#.utf8)))
+        waiting.heard(try! JSONDecoder().decode(Message.self, from: Data(#"{"title":"Board","body":"Alerts work on this device."}"#.utf8)))
         #expect(waiting.tags == ["a", "b"])
     }
 
@@ -74,15 +74,15 @@ struct WaitingTests {
         #expect(waiting.number == 1)
     }
 
-    @Test func `what Bodo sends the widget is read as it is written`() throws {
+    @Test func `what Board sends the widget is read as it is written`() throws {
         let sent = #"{"count":1,"open":["t"],"questions":[{"title":"shop: claude","body":"Ship it?\nYes / No","item":"post:p","tag":"t","answers":{"to":{"kind":"post","postId":"p","resolve":true,"seen":{"replies":[],"open":true}},"choices":["Yes","No"],"unlock":false}}]}"#
-        let open = try JSONDecoder().decode(Bodo.Open.self, from: Data(sent.utf8))
+        let open = try JSONDecoder().decode(Board.Open.self, from: Data(sent.utf8))
         let question = try #require(open.questions?.first)
         #expect(question.question == "Ship it?")
         #expect(question.answers?.choices == ["Yes", "No"])
         #expect(question.link?.absoluteString == "bodo://card?item=post:p")
         // One from before the widget
-        #expect(try JSONDecoder().decode(Bodo.Open.self, from: Data(#"{"count":1,"open":["t"]}"#.utf8)).questions == nil)
+        #expect(try JSONDecoder().decode(Board.Open.self, from: Data(#"{"count":1,"open":["t"]}"#.utf8)).questions == nil)
     }
 }
 
@@ -121,14 +121,14 @@ struct FaceTests {
         #expect(fresh.first?.face.note == nil)
         // In case iOS doesn't ask for a new one in time
         #expect(fresh.dropFirst().first?.at == now + 2 * 3600)
-        #expect(fresh.dropFirst().first?.face.note == "Last heard from Bodo 2 hours ago.")
+        #expect(fresh.dropFirst().first?.face.note == "Last heard from Board 2 hours ago.")
 
         let old = faces(waiting("a", asked: now - 50 * 60), reached: false)
-        #expect(old.prefix(3).map(\.face.note) == ["Last heard from Bodo 45 minutes ago.", "Last heard from Bodo an hour ago.", "Last heard from Bodo 2 hours ago."])
+        #expect(old.prefix(3).map(\.face.note) == ["Last heard from Board 45 minutes ago.", "Last heard from Board an hour ago.", "Last heard from Board 2 hours ago."])
         #expect(old.prefix(3).map(\.at) == [now, now + 10 * 60, now + 70 * 60])
-        #expect(old.last?.face.note == "Last heard from Bodo 7 days ago.")
+        #expect(old.last?.face.note == "Last heard from Board 7 days ago.")
         #expect(faces(waiting("a", asked: now - 60), reached: false).first?.face.note == nil)
-        #expect(faces(Waiting(), reached: false).first?.face.note == "Can’t reach Bodo.")
+        #expect(faces(Waiting(), reached: false).first?.face.note == "Can’t reach Board.")
     }
 }
 

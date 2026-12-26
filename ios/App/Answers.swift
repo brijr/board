@@ -9,7 +9,7 @@ final class Answers {
     static let session = "\(Bundle.main.bundleIdentifier!).answers"
     private(set) lazy var later = Later(id: Self.session) { [weak self] in await self?.sentLater($0, $1) }
 
-    /// Bodo often answers within a second, so a hiccup isn't worth a word.
+    /// Board often answers within a second, so a hiccup isn't worth a word.
     private static let tellAfter: Duration = .seconds(4)
     /// Until then a tap on the widget changes nothing there, and after that it says "Sending…".
     private static let showsSending: Duration = .seconds(1.5)
@@ -31,11 +31,11 @@ final class Answers {
             file: Kept.answers.file,
             send: { answer in
                 guard let board = Store.board else { return .unreachable }
-                return await Bodo(url: board).send(answer)
+                return await Board(url: board).send(answer)
             },
             wasSent: { answer in
                 guard let board = Store.board else { return nil }
-                return await Bodo(url: board).wasSent(answer.key)
+                return await Board(url: board).wasSent(answer.key)
             }
         )
         // Picks up what was sent while the app wasn't running
@@ -79,7 +79,7 @@ final class Answers {
         return true
     }
 
-    /// Takes an answer, and stays awake until Bodo has it or it has to wait.
+    /// Takes an answer, and stays awake until Board has it or it has to wait.
     func give(_ answer: Answer) async {
         let tapped = answer.tag.map(onWidget.contains) ?? false
         await queue.add(answer)
@@ -163,7 +163,7 @@ final class Answers {
         if tellWidget(answer, .waits) { return }
         WidgetCenter.shared.reloadAllTimelines()
         await Say.this(
-            "Not sent yet", "“\(answer.text)” goes out by itself once Bodo can be reached. Open Bodo to send it sooner.",
+            "Not sent yet", "“\(answer.text)” goes out by itself once Board can be reached. Open Board to send it sooner.",
             id: answer.key, item: answer.id)
     }
 
@@ -173,7 +173,7 @@ final class Answers {
 
     /// Leaves it to iOS. `after` a try that failed it waits a little longer each time.
     private func sendLater(_ answer: Answer, after wait: TimeInterval = 0) async {
-        guard let board = Store.board, let request = try? Bodo(url: board).posting(answer) else { return }
+        guard let board = Store.board, let request = try? Board(url: board).posting(answer) else { return }
         let file = Self.body(answer.key)
         do {
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)

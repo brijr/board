@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 @main
-struct BodoWidgets: WidgetBundle {
+struct BoardWidgets: WidgetBundle {
     var body: some Widget { QuestionWidget() }
 }
 
@@ -27,7 +27,7 @@ struct Moment: TimelineEntry {
     var showsQuestion = Store.showsQuestion
 }
 
-/// Asks Bodo what waits, and falls back on what the phone knows already.
+/// Asks Board what waits, and falls back on what the phone knows already.
 struct Questions: TimelineProvider {
     /// iOS redraws a widget 40 to 70 times a day of its own accord. Notifications say when something
     /// changes, so with those on this only has to catch what they missed.
@@ -46,7 +46,7 @@ struct Questions: TimelineProvider {
             return completion(Timeline(entries: [Moment(date: .now, face: Face(Waiting()), isSetUp: false)], policy: .never))
         }
         Task {
-            // Right after a tap there is something to say at once, and the app asks Bodo itself
+            // Right after a tap there is something to say at once, and the app asks Board itself
             let told = Waiting.saved.last.map { Date.now < $0.at + $0.outcome.stays } ?? false
             let reached = if told { true } else { await Waiting.refresh(redraw: false, patience: 8) }
             let now = Date.now

@@ -8,7 +8,7 @@ final class Alerts {
         var errorDescription: String?
     }
 
-    private var bodo: Bodo? { Store.board.map { Bodo(url: $0) } }
+    private var server: Board? { Store.board.map { Board(url: $0) } }
     private var registering: [CheckedContinuation<String, any Error>] = []
 
     /// Nil until it has been asked for once.
@@ -16,7 +16,7 @@ final class Alerts {
         get { Store.defaults.object(forKey: "alerts") as? Bool }
         set { Store.defaults.set(newValue, forKey: "alerts") }
     }
-    /// What Apple calls this phone, and Bodo too.
+    /// What Apple calls this phone, and Board too.
     private var endpoint: String? {
         get { Store.defaults.string(forKey: "endpoint") }
         set { Store.defaults.set(newValue, forKey: "endpoint") }
@@ -24,7 +24,7 @@ final class Alerts {
 
     // MARK: On and off
 
-    /// Whether they are on. Turns them on the first time, and says so to Bodo again every other time.
+    /// Whether they are on. Turns them on the first time, and says so to Board again every other time.
     func check(showQuestion: Bool) async -> Bool {
         guard wanted != false else { return false }
         do {
@@ -37,10 +37,10 @@ final class Alerts {
     }
 
     func turnOn(showQuestion: Bool) async throws {
-        guard let bodo else { return }
+        guard let server else { return }
         Store.showsQuestion = showQuestion
-        guard try await bodo.reachesApp() else {
-            throw Failure(errorDescription: "This Bodo has no key from Apple yet. Its README says how to give it one.")
+        guard try await server.reachesApp() else {
+            throw Failure(errorDescription: "Board has no key from Apple yet. Its README says how to give it one.")
         }
         let center = UNUserNotificationCenter.current()
         let before = await center.notificationSettings().authorizationStatus
@@ -50,12 +50,12 @@ final class Alerts {
             if before == .denied, let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
                 await UIApplication.shared.open(settings)
             }
-            throw Failure(errorDescription: "Notifications are off for Bodo in this iPhone’s Settings.")
+            throw Failure(errorDescription: "Notifications are off for Board in this iPhone’s Settings.")
         }
         let endpoint = "apple:\(try await register())"
         let keys = try PushKeys.savedOrNew()
-        try await bodo.subscribe(
-            Bodo.Phone(
+        try await server.subscribe(
+            Board.Phone(
                 endpoint: endpoint,
                 topic: Bundle.main.bundleIdentifier,
                 keys: .init(p256dh: keys.publicKey.base64URL, auth: keys.auth.base64URL),
@@ -67,20 +67,20 @@ final class Alerts {
 
     func turnOff() async throws {
         wanted = false
-        guard let bodo, let endpoint else { return }
-        try await bodo.unsubscribe(Bodo.Phone(endpoint: endpoint))
+        guard let server, let endpoint else { return }
+        try await server.unsubscribe(Board.Phone(endpoint: endpoint))
     }
 
     func test() async throws {
-        guard let bodo, let endpoint else { throw Failure(errorDescription: "Turn alerts off and on again.") }
-        try await bodo.test(Bodo.Phone(endpoint: endpoint))
+        guard let server, let endpoint else { throw Failure(errorDescription: "Turn alerts off and on again.") }
+        try await server.test(Board.Phone(endpoint: endpoint))
     }
 
-    /// The phone moves to another Bodo, so this one stops sending to it.
+    /// The phone moves to another board, so this one stops sending to it.
     func forget(_ board: URL) {
         if wanted == true { wanted = nil }
         guard let endpoint else { return }
-        Task { try? await Bodo(url: board).unsubscribe(Bodo.Phone(endpoint: endpoint)) }
+        Task { try? await Board(url: board).unsubscribe(Board.Phone(endpoint: endpoint)) }
     }
 
     private func register() async throws -> String {
@@ -111,7 +111,7 @@ final class Alerts {
         await Waiting.tidy(open: message.open, keys: keys)
     }
 
-    /// Asks Bodo what waits, which may have changed without word of it.
+    /// Asks Board what waits, which may have changed without word of it.
     func refresh() async { await Self.refresh() }
 
     static func refresh() async {
@@ -127,7 +127,7 @@ final class Alerts {
         await Self.show()
     }
 
-    /// Counts a question as answered from the tap on, or again when Bodo turned the answer down.
+    /// Counts a question as answered from the tap on, or again when Board turned the answer down.
     static func mark(_ tag: String?, answered: Bool, last: Waiting.Last? = nil) async {
         Waiting.change {
             if let tag, answered { $0.answered.insert(tag) } else if let tag { $0.answered.remove(tag) }

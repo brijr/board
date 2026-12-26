@@ -49,7 +49,7 @@ struct HomeScreenView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Mark(isLit: isSetUp && face.number > 0)
                 Spacer(minLength: 0)
-                Text(isSetUp ? (face.number > 0 ? face.count : "Nothing needs you.") : "Open Bodo to connect it.")
+                Text(isSetUp ? (face.number > 0 ? face.count : "Nothing needs you.") : "Open Board to connect it.")
                     .font(.subheadline)
                     .foregroundStyle(face.number > 0 ? .primary : .secondary)
                 Note(text: face.note)
@@ -326,7 +326,7 @@ private struct Told: View {
     private var words: String {
         switch last.outcome {
         case .sending, .sent: "“\(last.text)”"
-        case .waits: "“\(last.text)” goes out by itself once Bodo can be reached."
+        case .waits: "“\(last.text)” goes out by itself once Board can be reached."
         case .refused(let why): "You answered “\(last.text)”. \(why)"
         }
     }

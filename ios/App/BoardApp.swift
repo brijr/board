@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct BodoApp: App {
+struct BoardApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
@@ -71,7 +71,7 @@ final class AppModel {
         let query = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
         if link.host() == "card" { return show(item: query?.first { $0.name == "item" }?.value) }
         guard link.host() == "connect", let url = query?.first(where: { $0.name == "url" })?.value,
-            let board = Bodo.addresses(from: url).first, board != page?.board
+            let board = Board.addresses(from: url).first, board != page?.board
         else { return }
         offered = board.absoluteString
         if page != nil { changing = true }
