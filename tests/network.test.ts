@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +6,7 @@ import "./loopback";
 import { boardFetch, keyFor } from "../src/cli/board-fetch";
 import { loadConfig, saveConfig } from "../src/cli/config";
 import { startBoardServer } from "../src/server";
-import { NetworkListeners, outwardAddress, privateAddresses, whereToListen } from "../src/server/network";
+import { NetworkListeners, outwardAddress, privateAddresses, readCertificate, whereToListen } from "../src/server/network";
 import { bareIp, isLoopback, isPrivate, isTailnet } from "../src/shared/addresses";
 import { joinLine, keyLines, plainest } from "../src/shared/key-lines";
 import { startRemoteT3Relay } from "../src/t3/relay";
@@ -100,7 +100,43 @@ test("https with a certificate, under the names that are on it", async () => {
     fetch(`https://127.0.0.1:${port}${path}`, { method: "POST", body: JSON.stringify(body), tls: { rejectUnauthorized: false } } as RequestInit);
   const res = await post("/api/access/signin", { code: board.access.invite().code });
   expect([res.status, res.headers.get("set-cookie")?.endsWith("; Secure")]).toEqual([200, true]);
-  expect(() => new NetworkListeners({ port: 0, cert, fetch: () => new Response() })).toThrow("go together");
+  await Bun.write(path.join(dir, "junk.pem"), "not a certificate");
+  Bun.spawnSync(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", path.join(dir, "other.pem")]);
+  expect(readCertificate({ cert, certKey: path.join(dir, "other.pem") })).toContain("isn't the one for the certificate");
+  expect(readCertificate({ cert, certKey: path.join(dir, "junk.pem") })).toContain("no key that Board can use");
+});
+
+test("a certificate that is gone or broken takes nothing else down, and nothing opens without one", async () => {
+  const dir = tempDir();
+  const [cert, certKey] = [path.join(dir, "c.pem"), path.join(dir, "k.pem")];
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  cleanups.push(() => said.mockRestore());
+  await Bun.write(path.join(dir, "junk.pem"), "not a certificate");
+  const find = async () => ["127.0.0.1"];
+  for (const [files, why] of [
+    [{ cert, certKey }, `no file at ${cert}`],
+    [{ cert: path.join(dir, "junk.pem"), certKey }, "no certificate that Board can use"],
+    [{ cert }, "go together"],
+    [{ certKey }, "go together"],
+  ] as const) {
+    const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { port: 0, find, unnamed: true, every: 20, ...files } });
+    cleanups.push(board.stop);
+    await board.network!.ready;
+    expect((await fetch(`http://127.0.0.1:${board.server.port}/api/health`)).status).toBe(200);
+    expect([board.network!.addresses(), board.network!.servers.size]).toEqual([[], 0]);
+    expect(board.network!.problem).toContain(why);
+    await Bun.sleep(60);
+    // Once in the log, however often it tries
+    expect(said.mock.calls.filter(([line]) => String(line).includes(why))).toHaveLength(1);
+    said.mockClear();
+    board.stop();
+  }
+  // It opens by itself once the file is there
+  const net = new NetworkListeners({ port: 0, find, unnamed: true, every: 20, cert, certKey, fetch: () => new Response() });
+  cleanups.push(() => net.stop());
+  if (!Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", certKey, "-out", cert, "-days", "2", "-subj", "/CN=board"]).success) return;
+  await Bun.sleep(80);
+  expect([net.problem, net.addresses().map((url) => new URL(url).protocol)]).toEqual([null, ["https:"]]);
 });
 
 // ---- The command line

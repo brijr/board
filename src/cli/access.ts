@@ -1,9 +1,8 @@
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { ACCESS_FILE } from "../server";
 import { Access, CODE_MINUTES } from "../server/access";
 import { defaultDbPath } from "../server/db";
-import { privateAddresses, whereToListen, type NetworkOptions } from "../server/network";
+import { privateAddresses, readCertificate, whereToListen, type NetworkOptions } from "../server/network";
 import type { AccessState } from "../shared/access";
 import { easiest, joinLine, keyLines, plainest } from "../shared/key-lines";
 import { getTailscaleInfo } from "../shared/tailscale";
@@ -40,10 +39,10 @@ async function openAt(port: number): Promise<string[] | null> {
 export async function runNetwork(sub: string | undefined, opts: { address?: string; cert?: string; certKey?: string; port: number }): Promise<void> {
   const config = loadConfig();
   if (sub === "on") {
-    if (Boolean(opts.cert) !== Boolean(opts.certKey)) stop("--cert and --cert-key go together.");
-    const files = [opts.cert, opts.certKey].map((file) => file && path.resolve(file));
-    for (const file of files) if (file && !existsSync(file)) stop(`There is no file at ${file}.`);
-    const network: NetworkOptions = { address: opts.address, cert: files[0], certKey: files[1] };
+    const [cert, certKey] = [opts.cert, opts.certKey].map((file) => file && path.resolve(file));
+    const network: NetworkOptions = { address: opts.address, cert, certKey };
+    const certificate = readCertificate(network);
+    if (typeof certificate === "string") stop(certificate);
     const { refused } = whereToListen({ network, usual: "127.0.0.1", tailscaleIps: [], own: [] });
     if (refused) stop(refused);
     saveConfig({ ...config, network });
@@ -72,6 +71,8 @@ export async function runNetwork(sub: string | undefined, opts: { address?: stri
     if (!sub) console.log(ansi.dim("Open it with `board network on`. Then everyone from there needs a key."));
     return;
   }
+  const certificate = wanted && !isOpen && readCertificate(loadConfig().network!);
+  if (typeof certificate === "string") stop(`Board isn't open to other networks: ${certificate}`);
   if (wanted !== isOpen) {
     console.log(`Saved. Board will be ${wanted ? "open" : "closed"} to other networks once you ${addresses ? "stop it and start it again" : "start it"} with \`board up\`.`);
     if (wanted && !addresses) for (const ip of await privateAddresses()) console.log(`  http://${ip}:${opts.port}`);

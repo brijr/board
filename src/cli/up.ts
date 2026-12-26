@@ -374,7 +374,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
   if (running.network) {
     await running.network.ready;
     const [first, ...others] = running.network.addresses();
-    console.log(kvLine("LAN", first ? `${link(first)} ${ansi.dim("(needs a key)")}` : ansi.dim("no other private network here right now")));
+    console.log(kvLine("LAN", first ? `${link(first)} ${ansi.dim("(needs a key)")}` : running.network.problem ? `${ansi.yellow("!")} ${running.network.problem}` : ansi.dim("no other private network here right now")));
     for (const address of others) console.log(kvLine("", link(address)));
     console.log(`\n  ${ansi.dim("Let an agent in with")} ${ansi.bold("board access add <name>")}${ansi.dim(", yourself with")} ${ansi.bold("board access invite")}`);
   }

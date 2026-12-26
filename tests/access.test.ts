@@ -158,7 +158,7 @@ test("whatever listens in the server has the guard in front of it", () => {
       listeners++;
       const options = source.slice(index, source.indexOf("}));", index) + 1 || undefined).slice(0, 300);
       // The network's own takes what it is given, which is wrapped where it is made
-      expect(options, `${file} listens without the guard`).toMatch(file === "network.ts" ? /tls: this\.tls, fetch \}/ : /fetch: guard\.wrap\(/);
+      expect(options, `${file} listens without the guard`).toMatch(file === "network.ts" ? /tls, fetch \}/ : /fetch: guard\.wrap\(/);
     }
   }
   expect(listeners).toBe(3);

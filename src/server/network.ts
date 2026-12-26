@@ -1,5 +1,5 @@
 /** Listening on other private networks: which addresses, and being found on them. */
-import { X509Certificate } from "node:crypto";
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
@@ -89,9 +89,39 @@ export function whereToListen(ask: {
   };
 }
 
-/** The names and addresses a certificate is for, without the ones with a star. */
-function namesOn(cert: string): string[] {
-  const names = new X509Certificate(cert).subjectAltName ?? "";
+interface Certificate {
+  tls: { cert: string; key: string };
+  /** The names and addresses it is for, without the ones with a star. */
+  names: string[];
+}
+
+/** The certificate to use, null when none was asked for, or what is wrong with it. */
+export function readCertificate({ cert, certKey }: NetworkOptions): Certificate | string | null {
+  if (!cert && !certKey) return null;
+  if (!cert || !certKey) return "--cert and --cert-key go together.";
+  const read = <T>(file: string, what: string, use: (text: string) => T): T | string => {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "ENOENT" ? `There is no file at ${file}.` : `${file} can't be read: ${err instanceof Error ? err.message : err}`;
+    }
+    try {
+      return use(text);
+    } catch {
+      return `${file} is no ${what} that Board can use. It takes PEM files, without a password.`;
+    }
+  };
+  const its = read(cert, "certificate", (text) => ({ text, x509: new X509Certificate(text) }));
+  if (typeof its === "string") return its;
+  const key = read(certKey, "key", (text) => ({ text, fits: its.x509.checkPrivateKey(createPrivateKey(text)) }));
+  if (typeof key === "string") return key;
+  if (!key.fits) return `The key in ${certKey} isn't the one for the certificate in ${cert}.`;
+  return { tls: { cert: its.text, key: key.text }, names: namesOn(its.x509) };
+}
+
+function namesOn({ subjectAltName }: X509Certificate): string[] {
+  const names = subjectAltName ?? "";
   return names
     .split(/,\s*/)
     .map((name) => /^(?:DNS|IP Address):(.+)$/.exec(name)?.[1] ?? "")
@@ -116,10 +146,10 @@ export interface NetworkSetup extends NetworkOptions {
  */
 export class NetworkListeners {
   readonly servers = new Map<string, ReturnType<typeof Bun.serve>>();
-  readonly secure: boolean;
+  /** Why it is open nowhere, when that isn't for lack of a network. */
+  problem: string | null = null;
   private failed = new Map<string, string>();
-  private tls?: { cert: string; key: string };
-  private certNames: string[] = [];
+  private cert: Certificate | null = null;
   private name: PublishedName | null = null;
   private timer: ReturnType<typeof setInterval>;
   private stopped = false;
@@ -127,18 +157,22 @@ export class NetworkListeners {
   readonly ready: Promise<void>;
 
   constructor(private setup: NetworkSetup) {
-    if (Boolean(setup.cert) !== Boolean(setup.certKey)) throw new Error("--cert and --cert-key go together.");
-    if (setup.cert && setup.certKey) {
-      this.tls = { cert: readFileSync(setup.cert, "utf8"), key: readFileSync(setup.certKey, "utf8") };
-      this.certNames = namesOn(this.tls.cert);
-    }
-    this.secure = Boolean(this.tls);
     this.ready = this.look();
     this.timer = setInterval(() => void this.look(), setup.every ?? 15_000);
   }
 
   private async look(): Promise<void> {
     const { address, find, port, fetch } = this.setup;
+    if (!this.cert) {
+      const read = readCertificate(this.setup);
+      const problem = typeof read === "string" ? read : null;
+      if (problem && problem !== this.problem) console.error(`Board isn't open to other networks: ${problem}`);
+      this.problem = problem;
+      // Never without https when that was asked for. The rest of the board goes on, and it tries again
+      if (typeof read === "string") return;
+      this.cert = read;
+    }
+    const tls = this.cert?.tls;
     const there = await (find ?? privateAddresses)();
     const own = address ? Object.values(networkInterfaces()).flatMap((list) => list ?? []).map((i) => i.address) : [];
     if (this.stopped) return;
@@ -151,7 +185,7 @@ export class NetworkListeners {
     for (const ip of wanted) {
       if (this.servers.has(ip)) continue;
       try {
-        this.servers.set(ip, Bun.serve({ hostname: ip, port, idleTimeout: 120, development: false, tls: this.tls, fetch }));
+        this.servers.set(ip, Bun.serve({ hostname: ip, port, idleTimeout: 120, development: false, tls, fetch }));
         this.failed.delete(ip);
       } catch (err) {
         const why = err instanceof Error ? err.message : String(err);
@@ -160,7 +194,7 @@ export class NetworkListeners {
       }
     }
     const [first] = wanted.filter((ip) => this.servers.has(ip));
-    if (this.setup.unnamed || this.tls || this.name?.ip === first) return;
+    if (this.setup.unnamed || tls || this.name?.ip === first) return;
     this.name?.stop();
     this.name = first ? new PublishedName("board.local", first, this.servers.get(first)!.port!) : null;
   }
@@ -170,8 +204,8 @@ export class NetworkListeners {
     const open = [...this.servers].map(([ip, server]) => [inUrl(ip), server.port] as const);
     if (open.length === 0) return [];
     const port = open[0]![1];
-    const names = this.tls ? this.certNames.map(bareIp).map(inUrl) : this.name?.works ? [this.name.name] : [];
-    const urls = [...names.map((name) => [name, port] as const), ...open].map(([host, p]) => `${this.tls ? "https" : "http"}://${host}:${p}`);
+    const names = this.cert ? this.cert.names.map(bareIp).map(inUrl) : this.name?.works ? [this.name.name] : [];
+    const urls = [...names.map((name) => [name, port] as const), ...open].map(([host, p]) => `${this.cert ? "https" : "http"}://${host}:${p}`);
     return [...new Set(urls)];
   }
 

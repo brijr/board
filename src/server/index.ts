@@ -189,7 +189,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     network = new NetworkListeners({
       port: server.port ?? port,
       ...opts.network,
-      fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert) }),
+      fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert || opts.network.certKey) }),
     });
   }
 
