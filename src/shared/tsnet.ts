@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { boardHomeDir, ownFile } from "./home";
 
@@ -37,9 +37,14 @@ function needsRebuild(binPath: string, srcDir: string): boolean {
   }
 }
 
+/** Why the one at a path couldn't be built. Each name the board has asks, and one try is enough. */
+const failed = new Map<string, string>();
+
 export async function ensureTsnetBinary(): Promise<{
   ok: boolean;
   binPath: string;
+  /** From an earlier version, because a new one couldn't be built. */
+  old?: boolean;
   error?: string;
 }> {
   const binPath = tsnetBinaryPath();
@@ -49,47 +54,39 @@ export async function ensureTsnetBinary(): Promise<{
     return { ok: true, binPath };
   }
 
-  if (!existsSync(path.join(srcDir, "main.go"))) {
-    return {
-      ok: false,
-      binPath,
-      error: `tsnet helper source not found at ${srcDir}`,
-    };
-  }
-
-  const goBin = Bun.which("go");
+  const error = failed.get(binPath) ?? (await build(srcDir, binPath));
+  if (error === null) return { ok: true, binPath };
+  failed.set(binPath, error);
   // One built for an earlier version still works, so an update never takes the address away
-  if (!goBin && existsSync(binPath)) return { ok: true, binPath };
-  if (!goBin) {
-    return {
-      ok: false,
-      binPath,
-      error:
-        "Go is required to build the tsnet helper (install Go or use --url with your own proxy).",
-    };
-  }
+  return existsSync(binPath) ? { ok: true, binPath, old: true, error } : { ok: false, binPath, error };
+}
 
-  mkdirSync(path.dirname(binPath), { recursive: true });
+/** Builds the helper, or says why it can't. What is there is only replaced by one that is done. */
+async function build(srcDir: string, binPath: string): Promise<string | null> {
+  if (!existsSync(path.join(srcDir, "main.go"))) return `tsnet helper source not found at ${srcDir}`;
+  const goBin = Bun.which("go", { PATH: process.env.PATH });
+  if (!goBin) return "Go is required to build the tsnet helper (install Go or use --url with your own proxy).";
 
-  const proc = Bun.spawn(
-    [goBin, "build", "-trimpath", "-ldflags=-s -w", "-o", binPath, "."],
-    {
+  const made = `${binPath}.${process.pid}`;
+  try {
+    mkdirSync(path.dirname(binPath), { recursive: true });
+    const proc = Bun.spawn([goBin, "build", "-trimpath", "-ldflags=-s -w", "-o", made, "."], {
       cwd: srcDir,
-      stdout: "pipe",
+      stdout: "ignore",
       stderr: "pipe",
-    }
-  );
-  const stderr = await new Response(proc.stderr).text();
-  const exit = await proc.exited;
-  if (exit !== 0) {
-    return {
-      ok: false,
-      binPath,
-      error: stderr.trim() || `go build exited with code ${exit}`,
-    };
+      // It can be waiting for a download, and the address is only there after this
+      timeout: existsSync(binPath) ? 120_000 : undefined,
+    });
+    const stderr = await new Response(proc.stderr).text();
+    const exit = await proc.exited;
+    if (exit !== 0) return stderr.trim() || `go build ${proc.signalCode ? "took too long" : `exited with code ${exit}`}`;
+    renameSync(made, binPath);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  } finally {
+    rmSync(made, { force: true });
   }
-
-  return { ok: true, binPath };
 }
 
 export interface TsnetProxyOptions {
@@ -143,6 +140,7 @@ export async function startTsnetProxy(
       stop: () => {},
     };
   }
+  if (built.old) opts.onError?.(`using the helper from before, since a new one can't be built: ${built.error}`);
 
   const stateDir = opts.stateDir || tsnetStateDir(opts.hostname);
   mkdirSync(stateDir, { recursive: true });
