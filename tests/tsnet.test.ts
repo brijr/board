@@ -32,7 +32,8 @@ function withGo(script: string | null, helper: string | null = "old helper") {
   const tools = path.join(dir, "tools");
   mkdirSync(tools);
   if (script !== null) writeFileSync(path.join(tools, "go"), `#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nout="$2"\n${script}\n`, { mode: 0o755 });
-  Object.assign(process.env, { BOARD_HOME: dir, PATH: `${tools}:/bin` });
+  // Nothing else, since a real Go can be in any other folder, also in /bin
+  Object.assign(process.env, { BOARD_HOME: dir, PATH: tools });
   return { file, left: () => readdirSync(bin) };
 }
 

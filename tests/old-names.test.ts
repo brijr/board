@@ -121,7 +121,8 @@ describe("the command", () => {
       "older: From the old one",
       "tester: By its settings",
     ]);
-    expect(readdirSync(home).filter((f) => f.startsWith("."))).toEqual([".bodo"]);
+    // Only ours, since Bun can put a folder of its own there
+    expect([".board", ".bodo"].filter((f) => existsSync(path.join(home, f)))).toEqual([".bodo"]);
   });
 
   test("tells a handler what came in under both names", async () => {
