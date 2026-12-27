@@ -124,11 +124,17 @@ test("it has the name board.local, unless another machine on that network has it
   expect(other.net.addresses()).toEqual([`http://127.0.0.1:${other.port}`]);
 });
 
+/** By whichever openssl is here. The one of macOS names a curve only when it is told to. */
+function makeCertificate(cert: string, certKey: string, ...more: string[]): boolean {
+  const made = Bun.which("openssl") ? Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-pkeyopt", "ec_param_enc:named_curve", "-nodes", "-keyout", certKey, "-out", cert, "-days", "2", "-subj", "/CN=board", ...more]) : null;
+  if (!made?.success) console.warn("No openssl here that makes certificates, so not all of https is tested.");
+  return made?.success === true;
+}
+
 test("https with a certificate, under the names that are on it", async () => {
   const dir = tempDir();
   const [cert, certKey] = [path.join(dir, "c.pem"), path.join(dir, "k.pem")];
-  const made = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", certKey, "-out", cert, "-days", "2", "-subj", "/CN=board", "-addext", "subjectAltName=DNS:board.home.example,DNS:*.home.example,DNS:localhost,IP:192.168.1.5"]);
-  if (!made.success) return console.warn("No openssl here, so https isn't tested.");
+  if (!makeCertificate(cert, certKey, "-addext", "subjectAltName=DNS:board.home.example,DNS:*.home.example,DNS:localhost,IP:192.168.1.5")) return;
   const board = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true, cert, certKey } });
   cleanups.push(board.stop);
   await board.network!.ready;
@@ -143,6 +149,8 @@ test("https with a certificate, under the names that are on it", async () => {
   Bun.spawnSync(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", path.join(dir, "other.pem")]);
   expect(readCertificate({ cert, certKey: path.join(dir, "other.pem") })).toContain("isn't the one for the certificate");
   expect(readCertificate({ cert, certKey: path.join(dir, "junk.pem") })).toContain("no key that Board can use");
+  // As the openssl of macOS does it by itself, with the curve written out
+  if (makeCertificate(cert, certKey, "-pkeyopt", "ec_param_enc:explicit")) expect(readCertificate({ cert, certKey })).toContain("ec_param_enc:named_curve");
 });
 
 test("a certificate that is gone or broken takes nothing else down, and nothing opens without one", async () => {
@@ -173,7 +181,7 @@ test("a certificate that is gone or broken takes nothing else down, and nothing 
   // It opens by itself once the file is there
   const net = new NetworkListeners({ port: 0, find, unnamed: true, every: 20, cert, certKey, fetch: () => new Response() });
   cleanups.push(() => net.stop());
-  if (!Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", certKey, "-out", cert, "-days", "2", "-subj", "/CN=board"]).success) return;
+  if (!makeCertificate(cert, certKey)) return;
   await Bun.sleep(80);
   expect([net.problem, net.addresses().map((url) => new URL(url).protocol)]).toEqual([null, ["https:"]]);
 });

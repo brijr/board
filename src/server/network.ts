@@ -122,6 +122,11 @@ export function readCertificate({ cert, certKey }: NetworkOptions): Certificate 
   };
   const its = read(cert, "certificate", (text) => ({ text, x509: new X509Certificate(text) }));
   if (typeof its === "string") return its;
+  try {
+    void its.x509.publicKey;
+  } catch {
+    return `${cert} has a kind of key that Board can't read. The openssl that comes with macOS makes those for elliptic curves. Make both files again with \`-newkey rsa:2048\`, or add \`-pkeyopt ec_param_enc:named_curve\`.`;
+  }
   const key = read(certKey, "key", (text) => ({ text, fits: its.x509.checkPrivateKey(createPrivateKey(text)) }));
   if (typeof key === "string") return key;
   if (!key.fits) return `The key in ${certKey} isn't the one for the certificate in ${cert}.`;
