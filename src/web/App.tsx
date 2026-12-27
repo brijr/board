@@ -1087,7 +1087,7 @@ export function App() {
             paddingLeft: "calc(var(--board-page-x) + env(safe-area-inset-left, 0px))",
           }}
         >
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 shrink-[9999] items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -1112,7 +1112,8 @@ export function App() {
             </button>
             {!connected && state && (
               <span className="board-late ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
-                <span className="truncate">Reconnecting…</span>
+                {/* On the narrowest phones the light says it alone */}
+                <span className="truncate max-[359px]:sr-only">Reconnecting…</span>
                 <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
                   Retry
                 </Button>

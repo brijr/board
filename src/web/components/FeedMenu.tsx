@@ -57,7 +57,7 @@ export function FeedMenu({ repos, pulse, repo, onRepo, kind, onKind, onEverythin
               variant="ghost"
               size="sm"
               aria-label={`Showing ${label || "everything"}`}
-              className={cn("max-w-52 min-w-0 gap-1.5", narrowed ? "pr-1 text-foreground" : "text-muted-foreground")}
+              className={cn("max-w-52 min-w-0 shrink gap-1.5", narrowed ? "pr-1 text-foreground" : "text-muted-foreground")}
             />
           }
         >
