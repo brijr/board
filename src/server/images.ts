@@ -2,6 +2,8 @@
 // so nothing but a real PNG, JPEG, GIF or WebP is ever served back.
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+/** Whether an upload says that it is more than a picture may be, with some room for the form around it. */
+export const saysTooBig = (req: Request) => Number(req.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES + 64 * 1024;
 export const MAX_IMAGES_PER_POST = 8;
 
 export interface ImageInfo {

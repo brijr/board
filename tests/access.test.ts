@@ -17,6 +17,7 @@ import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post, PostAnswer } from "../src/shared/types";
 import { STATE_CACHE_KEY } from "../src/web/stateCache";
+import { png } from "./png";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -734,6 +735,90 @@ test("a call that was waiting when its key went gets no answer", async () => {
   hub.createReply({ postId: post.id, author: "you", message: SECRET, source: "human" }, true);
   const res = await waiting;
   expect([res.status, (await res.text()).includes(SECRET)]).toEqual([401, false]);
+});
+
+/** Sends a request except for its last character, and that when it is told to. */
+async function heldBack(base: string, method: string, url: string, headers: Record<string, string>, body: string | Uint8Array) {
+  const { hostname, port, host } = new URL(base);
+  const socket = connect(Number(port), hostname);
+  cleanups.push(() => socket.destroy());
+  const status = new Promise<number>((done) => socket.once("data", (data) => done(Number(String(data).slice(9, 12)))));
+  await once(socket, "connect");
+  const all = Buffer.from(body);
+  const lines = Object.entries({ host, "content-type": "application/json", "content-length": String(all.length), ...headers }).map(([k, v]) => `${k}: ${v}\r\n`);
+  socket.write(`${method} ${url} HTTP/1.1\r\n${lines.join("")}\r\n`);
+  socket.write(all.subarray(0, -1));
+  return { finish: () => (socket.write(all.subarray(-1)), status) };
+}
+
+test("what was begun before a key went doesn't count when the rest comes after", async () => {
+  const b = await open(true);
+  const { lan, home, call, as, post, db, hub, access } = b;
+  await setUp(b);
+  const before = { posts: hub.getState().stream.length, left: whatIsLeft(db), settings: hub.getState().settings, keys: access.list().length };
+  const me = { ...as.person, origin: lan };
+  const url = "https://hooks.example.com/x";
+  const p256dh = Buffer.from([4, ...crypto.getRandomValues(new Uint8Array(64))]).toString("base64url");
+  const endpoint = { endpoint: "https://fcm.googleapis.com/fcm/send/y", keys: { p256dh, auth: Buffer.alloc(16, 1).toString("base64url") } };
+  const mcp = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "board_post", arguments: { agent: "ci", message: "late" } } };
+  const all: Record<string, [string, string, Record<string, string>, unknown]> = {
+    "a phone answers": ["POST", `/api/posts/${post.id}/replies`, me, { author: "you", source: "human", message: "Yes" }],
+    "a phone turns on alerts": ["POST", "/api/push/subscription", me, endpoint],
+    "a phone changes a setting": ["POST", "/api/settings", me, { agentsWake: false }],
+    "a phone makes a code": ["POST", "/api/access/invite", me, {}],
+    "a phone lets an agent in": ["POST", "/api/access/agent", me, { name: "late" }],
+    "an agent posts": ["POST", "/api/posts", as.agent, { agent: "ci", message: "late", state: "needs-you", callbackUrl: url }],
+    "an agent posts through MCP": ["POST", "/mcp", as.agent, mcp],
+    "an agent sets up a hook": ["POST", "/api/hooks", as.agent, { agent: "late", url }],
+    "an agent sends a picture": ["POST", "/api/images", { ...as.agent, "content-type": "image/png" }, png(40, 40)],
+    "an agent starts work in T3": ["POST", "/api/t3/action", as.agent, { action: "send", host: "laptop", threadId: "t", message: "late" }],
+    "a machine joins": ["POST", "/api/nodes/sync", as.machine, { host: "laptop", relayUrl: "http://x:1", projects: [], threads: [], workflowQuestions: [] }],
+  };
+  const asked = spyOn(hub, "runT3Action");
+  const held = await Promise.all(Object.entries(all).map(async ([what, [method, to, headers, body]]) => ({ what, ...(await heldBack(lan, method, to, headers, body instanceof Uint8Array ? body : JSON.stringify(body))) })));
+  await Bun.sleep(60);
+  for (const { id } of [b.person, b.agent, b.machine]) await call(home, "POST", "/api/access/remove", { origin: home }, { id });
+  for (const { what, finish } of held) expect([what, await finish()]).toEqual([what, 401]);
+
+  expect(hub.db.getPost(post.id)!.replies).toEqual([]);
+  expect(before.left).toEqual(ALL);
+  expect(whatIsLeft(db)).toEqual(NOTHING);
+  expect([hub.getState().stream.length, hub.getState().settings, access.list().length]).toEqual([before.posts, before.settings, before.keys - 3]);
+  expect((db.db.query("SELECT count(*) AS n FROM images").get() as { n: number }).n).toBe(0);
+  expect(asked).not.toHaveBeenCalled();
+});
+
+test("what a call set up while its key went goes as well, without waiting for the next look", async () => {
+  const { hub, access, agent, as, db } = await open();
+  const guard = new Guard({ hub, access, isInstructions: () => false, addresses: () => [] });
+  cleanups.push(() => guard.stop());
+  const answer = guard.wrap(async () => {
+    access.remove(agent.id);
+    guard.sweep();
+    db.upsertAgentHook({ agent: "late", url: "https://hooks.example.com/x", keyId: agent.id });
+    return new Response("done");
+  }, { network: true });
+  const res = await answer(new Request("http://192.168.1.2:3333/api/hooks", { method: "POST", headers: as.agent, body: "{}" }), { port: 3333, requestIP: () => ({ address: "192.168.1.50" }) } as unknown as Server);
+  expect([res.status, db.listAgentHooks()]).toEqual([401, []]);
+});
+
+test("a picture that is too big is refused before it is read, and one that breaks off isn't kept", async () => {
+  const { lan, as, db } = await open();
+  const big = `POST /api/images HTTP/1.1\nhost: x\nauthorization: ${as.agent.authorization}\ncontent-type: image/png\ncontent-length: 20000000\n\nx`;
+  expect(statuses(await raw(lan, big))).toEqual([413]);
+  const { hostname, port } = new URL(lan);
+  const socket = connect(Number(port), hostname);
+  await once(socket, "connect");
+  socket.write(`POST /api/images HTTP/1.1\r\nhost: x\r\nauthorization: ${as.agent.authorization}\r\ncontent-length: 500\r\n\r\nhalf`);
+  await Bun.sleep(40);
+  socket.destroy();
+  await Bun.sleep(40);
+  expect((db.db.query("SELECT count(*) AS n FROM images").get() as { n: number }).n).toBe(0);
+  // The whole of one still comes through
+  const sent = await fetch(`${lan}/api/images`, { method: "POST", headers: { ...as.agent, "content-type": "image/png" }, body: png(40, 40) });
+  const form = new FormData();
+  form.set("file", new Blob([png(41, 40)]), "a.png");
+  expect([sent.status, (await fetch(`${lan}/api/images`, { method: "POST", headers: as.agent, body: form })).status]).toEqual([201, 201]);
 });
 
 // ---- Guessing

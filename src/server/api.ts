@@ -19,7 +19,7 @@ import type {
 import { normalizeHookEvents } from "./db";
 import { taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
-import { MAX_IMAGE_BYTES, sniffImage } from "./images";
+import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
@@ -127,8 +127,7 @@ export async function handleApiRequest(
   }
 
   if (pathname === "/api/images" && req.method === "POST") {
-    const declared = Number(req.headers.get("content-length") ?? 0);
-    if (declared > MAX_IMAGE_BYTES + 64 * 1024) return json({ error: "Images can be up to 10 MB." }, 413);
+    if (saysTooBig(req)) return json({ error: "Images can be up to 10 MB." }, 413);
     let bytes: Uint8Array;
     if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
       // curl -F file=@shot.png

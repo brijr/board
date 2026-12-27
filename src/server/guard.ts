@@ -11,6 +11,7 @@ import type { AccessKind, AccessState } from "../shared/access";
 import { whyNotName } from "../shared/reserved-names";
 import { type Access, Guesses, isFromLink, type Who } from "./access";
 import type { BoardHub } from "./hub";
+import { saysTooBig } from "./images";
 import { rejectCrossSite, rejectOtherName } from "./origin";
 import { OwnNames } from "./own-names";
 import { PeerLookup } from "./peers";
@@ -239,7 +240,6 @@ export class Guard {
 
     const isNew = access.used(allowed.id, from);
     // Now the rest of the server can tell them apart for certain, by what it goes by anyway
-    let passed: Request = req;
     if (allowed.kind === "person") {
       if (!req.headers.has("sec-fetch-site")) {
         // Browsers leave these out on plain HTTP
@@ -250,11 +250,18 @@ export class Guard {
       for (const name of ["origin", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"]) req.headers.delete(name);
       const reading = allowed.kind === "agent" && isInstructions(url.pathname);
       if (!reading && !keyMay(allowed.kind, req.method, url.pathname)) return refuse(403, whyNot(allowed.kind, req.method, url.pathname));
+    }
+
+    // All of it comes in first. Somebody could send the rest once their key is gone, and it must not count then
+    let passed = await whole(req, url.pathname);
+    if (!passed) return refuse(400, "The request ended halfway.");
+    if (allowed.kind !== "person") {
       // The address it calls from. When a program on this computer passed it on, the one that says
-      const read = await this.asAgent(req, url.pathname, from && !isLoopback(from) ? from : socketIp);
+      const read = await this.asAgent(passed, url.pathname, from && !isLoopback(from) ? from : socketIp);
       if (read instanceof Response) return read;
       passed = read;
     }
+    if (!access.isLive(allowed.id)) return this.turnAway(req, url, false, true);
 
     const visit: Visit = { who: allowed, boardUrl, key: sent };
     const res =
@@ -267,6 +274,8 @@ export class Guard {
     // A question can wait a minute for its answer, and the key can be gone by then
     if (!access.isLive(allowed.id)) {
       void res.body?.cancel().catch(() => {});
+      // What it has set up since the last time goes too
+      this.sweep();
       return this.turnAway(req, url, false, true);
     }
     const out = this.follow(allowed.id, res);
@@ -439,6 +448,14 @@ export class Guard {
     clearInterval(this.timer);
     for (const open of [...this.streams.values()]) for (const end of [...open]) end();
   }
+}
+
+/** The same request with all that was sent, or null when that broke off. */
+async function whole(req: Request, pathname: string): Promise<Request | null> {
+  // One that says it is too big for a picture is refused without reading it
+  if (!req.body || (pathname === "/api/images" && saysTooBig(req))) return req;
+  const body = await req.blob().catch(() => null);
+  return body && new Request(req.url, { method: req.method, headers: req.headers, body, signal: req.signal });
 }
 
 const isAccessPath = (pathname: string) => pathname === "/api/access" || pathname.startsWith("/api/access/");
