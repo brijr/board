@@ -710,7 +710,7 @@ test("also when the command line removes them, whether the board is running or n
   expect(again.access.redeem(code, "back again")).toBeNull();
 }, 10_000);
 
-test("what was set up at home stays, whoever is removed, and a hook that is taken over loses its secret", async () => {
+test("what was set up at home stays, whoever is removed", async () => {
   const { home, lan, call, as, agent, person, db, access } = await open();
   const url = "https://hooks.example.com/x";
   await call(home, "POST", "/api/hooks", {}, { agent: "builder", url, secret: "whsec_mine" });
@@ -719,13 +719,32 @@ test("what was set up at home stays, whoever is removed, and a hook that is take
   // From a signed-in phone, it is still the same human who changes it
   await call(lan, "POST", "/api/hooks", { ...as.person, origin: lan }, { agent: "builder", url: `${url}2` });
   expect(db.getAgentHook("builder")!.secret).toBe("whsec_mine");
-  await call(lan, "POST", "/api/hooks", as.agent, { agent: "builder", url });
-  expect(db.getAgentHook("builder")!.secret).toBeNull();
   // Putting it right at home makes it theirs again
   await call(home, "POST", "/api/hooks", {}, { agent: "builder", url });
   for (const { id } of [agent, person]) await call(home, "POST", "/api/access/remove", { origin: home }, { id });
   expect(whatIsLeft(db)).toMatchObject({ hooks: 1, callbacks: 1 });
   expect(access.redeem(code, "phone")).not.toBeNull();
+});
+
+test("an agent's key can change or delete a web hook that it set up, and nobody else's", async () => {
+  const { home, lan, call, as, agent, access, db } = await open();
+  const url = "https://hooks.example.com/x";
+  const long = "n".repeat(80);
+  const other = { authorization: `Bearer ${access.add("agent", "other").key}` };
+  const set = async (base: string, who: Record<string, string>, name: string, to = url) => (await call(base, "POST", "/api/hooks", who, { agent: name, url: to })).status;
+  const drop = async (who: Record<string, string>, name: string) => (await call(lan, "DELETE", `/api/hooks/${encodeURIComponent(name)}`, who)).status;
+  expect([await set(home, {}, "builder"), await set(home, {}, long), await set(lan, { ...as.person, origin: lan }, "phone")]).toEqual([201, 201, 201]);
+  expect([await set(lan, as.agent, "ci"), await set(lan, as.agent, "ci", `${url}2`)]).toEqual([201, 200]);
+  // However the name is written, as long as it comes down to the same
+  for (const name of ["builder", "Builder", " @builder ", "@@builder", "@ builder", "phone", long, `${long}more`, `@${long}`]) {
+    expect([name, await set(lan, as.agent, name, `${url}3`), await drop(as.agent, name)]).toEqual([name, 409, 409]);
+  }
+  expect([await set(lan, other, "ci", `${url}3`), await drop(other, "ci"), await drop(other, "nobody")]).toEqual([409, 409, 404]);
+  expect(db.listAgentHooks().map((h) => [h.agent, h.url])).toEqual([["builder", url], ["ci", `${url}2`], [long, url], ["phone", url]]);
+  // So the end of a key takes only what is its own
+  await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id });
+  expect(db.listAgentHooks().map((h) => h.agent)).toEqual(["builder", long, "phone"]);
+  expect([await set(lan, other, "ci"), await drop(other, "ci")]).toEqual([201, 200]);
 });
 
 test("a call that was waiting when its key went gets no answer", async () => {

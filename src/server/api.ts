@@ -88,6 +88,10 @@ async function describeCaller(req: Request, peer: () => Promise<Peer | null>): P
   return [host, client].filter(Boolean).join(" · ");
 }
 
+/** Whether a web hook is out of reach of whoever calls. An agent with a key has only what it set up itself. */
+const isOthers = (hook: { keyId: string | null }, who?: Who) => who?.kind === "agent" && hook.keyId !== who.id;
+const OTHERS_HOOK = "Somebody else set up this webhook, so an agent's key can't change or delete it. Use your own agent name, or ask your human.";
+
 /** The name an agent gives itself. "you" is the human, and only the board itself can say that. */
 function agentName(raw: unknown): string | null {
   const name = typeof raw === "string" ? keptName(raw.replace(/\s+/g, " ")) : "";
@@ -424,9 +428,8 @@ export async function handleApiRequest(
       (body.secret === null || (typeof body.secret === "string" && body.secret.trim() === ""));
     const secret = clearSecret ? null : (checked.value.secret as string | undefined);
     const before = hub.db.getAgentHook(agent);
-    // An agent that sends somebody else's hook to its own address doesn't get their secret with it
-    const known = who?.kind !== "agent" || before?.keyId === who.id;
-    const saved = hub.db.upsertAgentHook({ agent, url: urlCheck.url, secret: known ? secret : (secret ?? null), events, keyId: who?.id });
+    if (before && isOthers(before, who)) return json({ error: OTHERS_HOOK }, 409);
+    const saved = hub.db.upsertAgentHook({ agent, url: urlCheck.url, secret, events, keyId: who?.id });
     hub.notifyHooksChanged();
     return json(saved, before ? 200 : 201);
   }
@@ -445,7 +448,10 @@ export async function handleApiRequest(
   const hookMatch = pathname.match(/^\/api\/hooks\/([^/]+)$/);
   if (hookMatch && req.method === "DELETE") {
     const agent = decodeURIComponent(hookMatch[1]!);
-    if (!hub.db.deleteAgentHook(agent)) return json({ error: `No webhook registered for "${agent}".` }, 404);
+    const hook = hub.db.getAgentHook(agent);
+    if (!hook) return json({ error: `No webhook registered for "${agent}".` }, 404);
+    if (isOthers(hook, who)) return json({ error: OTHERS_HOOK }, 409);
+    hub.db.deleteAgentHook(agent);
     hub.notifyHooksChanged();
     return json({ ok: true });
   }
