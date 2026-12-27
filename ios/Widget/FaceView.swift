@@ -38,7 +38,7 @@ struct HomeScreenView: View {
 
     @ViewBuilder private var home: some View {
         if let told = face.told {
-            Told(last: told)
+            Told(last: told, light: face.light)
         } else if let first = face.asking.first {
             switch family {
             case .systemSmall: Small(message: first, face: face).widgetURL(first.link)
@@ -47,7 +47,7 @@ struct HomeScreenView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Mark(isLit: isSetUp && face.number > 0)
+                Mark(light: face.light)
                 Spacer(minLength: 0)
                 Text(isSetUp ? (face.number > 0 ? face.count : "Nothing needs you.") : "Open Board to connect it.")
                     .font(.subheadline)
@@ -74,7 +74,7 @@ private struct Small: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Mark(isLit: true)
+                Mark(light: face.light)
                 Spacer()
                 Text("\(face.number)").font(.headline).monospacedDigit().contentTransition(.numericText())
                     .accessibilityLabel(face.count)
@@ -99,7 +99,7 @@ private struct Medium: View {
     }
 
     private func ask(_ room: Way.Room, @ViewBuilder answers: () -> some View) -> some View {
-        Ask(message: message, more: face.more(than: 1), note: face.note, room: room, style: .subheadline, small: .footnote, answers: answers)
+        Ask(message: message, light: face.light, more: face.more(than: 1), note: face.note, room: room, style: .subheadline, small: .footnote, answers: answers)
     }
 }
 
@@ -132,13 +132,13 @@ private struct Large: View {
     }
 
     private func half(_ message: Message, more: String? = nil, note: String? = nil, _ way: Way) -> some View {
-        Ask(message: message, more: more, note: note, room: way.room, style: .callout, small: .footnote) {
+        Ask(message: message, light: face.light, more: more, note: note, room: way.room, style: .callout, small: .footnote) {
             if message.choices == nil { OpenButton(message: message) } else { AnswerRows(message: message, look: way.look) }
         }
     }
 
     private func one(_ room: Way.Room, @ViewBuilder answers: () -> some View) -> some View {
-        Ask(message: first, more: face.more(than: 1), note: face.note, room: room, style: .title3, small: .subheadline, answers: answers)
+        Ask(message: first, light: face.light, more: face.more(than: 1), note: face.note, room: room, style: .title3, small: .subheadline, answers: answers)
     }
 }
 
@@ -189,6 +189,7 @@ private enum Inset {
 
 private struct Ask<Answers: View>: View {
     var message: Message
+    var light: Mark.Light
     var more: String?
     var note: String?
     var room: Way.Room
@@ -207,18 +208,18 @@ private struct Ask<Answers: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             switch room {
             case .whole, .small, .any:
-                Header(text: message.title, more: more)
+                Header(text: message.title, light: light, more: more)
                 question(atLeast: room == .any ? 1 : nil)
                 Note(text: note)
             case .start:
-                if note == nil { Header(text: message.title, more: more) } else { Header(text: note, cut: .middle, more: more) }
+                if note == nil { Header(text: message.title, light: light, more: more) } else { Header(text: note, cut: .middle, light: light, more: more) }
                 question(atLeast: 2)
             case .bare where note != nil, .line where note != nil:
-                Header(text: note, cut: .middle, more: more)
+                Header(text: note, cut: .middle, light: light, more: more)
                 question(atLeast: 1)
             case .bare, .line:
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Mark(isLit: true, size: 16).alignmentGuide(.firstTextBaseline) { $0.height - 3 }
+                    Mark(light: light, size: 16).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                     question(atLeast: room == .bare ? 2 : 1)
                     More(text: more)
                 }
@@ -238,11 +239,12 @@ private struct Ask<Answers: View>: View {
 private struct Header: View {
     var text: String?
     var cut = Text.TruncationMode.tail
+    var light: Mark.Light
     var more: String?
 
     var body: some View {
         HStack(spacing: 6) {
-            Mark(isLit: true, size: 16)
+            Mark(light: light, size: 16)
             Text(text ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(1).truncationMode(cut).privacySensitive()
             Spacer(minLength: 8)
             More(text: more)
@@ -294,6 +296,7 @@ struct CardLink<Label: View>: View {
 /// What became of a tap.
 private struct Told: View {
     var last: Waiting.Last
+    var light: Mark.Light
 
     var body: some View {
         switch last.outcome {
@@ -305,7 +308,7 @@ private struct Told: View {
 
     private var face: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Mark(isLit: false)
+            Mark(light: light)
             Spacer(minLength: 4)
             Text(title).font(.headline)
             Text(words).font(.subheadline).foregroundStyle(.secondary).privacySensitive().minimumScaleFactor(0.8)
@@ -349,16 +352,16 @@ private struct LockScreenView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
-                    Mark(isLit: face.number > 0, size: face.number > 0 ? 16 : 24)
+                    Mark(light: face.light, size: face.number > 0 ? 20 : 32)
                     if face.number > 0 { Text("\(face.number)").font(.title3.weight(.semibold)).monospacedDigit() }
                 }
             }
             .accessibilityElement()
-            .accessibilityLabel(count)
+            .accessibilityLabel(face.isLate ? "\(count) No connection." : count)
         default:
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Mark(isLit: face.number > 0, size: 14)
+                    Mark(light: face.light, size: 16)
                     Text(count).font(.headline).lineLimit(1).minimumScaleFactor(0.8).widgetAccentable()
                 }
                 if let question { Question(message: question).font(.footnote).lineLimit(2) }

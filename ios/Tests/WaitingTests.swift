@@ -130,6 +130,21 @@ struct FaceTests {
         #expect(faces(waiting("a", asked: now - 60), reached: false).first?.face.note == nil)
         #expect(faces(Waiting(), reached: false).first?.face.note == "Can’t reach Board.")
     }
+
+    @Test func `its light says how things are, and no connection comes first`() {
+        #expect(faces(Waiting(asked: now)).first?.face.light == .connected)
+        let asks = faces(waiting("a", asked: now))
+        #expect(asks.first?.face.light == (Mark.showsNeedsYou ? .needsYou : .connected))
+        // From the moment it says how old it is
+        #expect(asks.dropFirst().allSatisfy { $0.face.light == .noConnection })
+        #expect(faces(Waiting(), reached: false).first?.face.light == .noConnection)
+
+        // At once when an answer couldn't go out
+        var waiting = waiting("a", asked: now)
+        #expect(faces(waiting, unsent: ["Yes"], reached: false).first?.face.light == .noConnection)
+        waiting.last = .init(text: "Yes", outcome: .waits, at: now - 1)
+        #expect(faces(waiting).first?.face.light == .noConnection)
+    }
 }
 
 struct KeptTests {

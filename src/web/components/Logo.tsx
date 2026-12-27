@@ -1,20 +1,37 @@
 import React from "react";
 import { cn } from "cn";
+import { asLine, drawing, type Light } from "../../shared/mark";
 
-/** Same drawing as favicon.svg. The two dots double as the connection light. */
-export function Logo({ live, label, className }: { live: boolean; label: string; className?: string }) {
+const WORDS: Record<Light, string> = {
+  connected: "Connected",
+  "needs-you": "Something needs you",
+  "no-connection": "No connection",
+};
+
+const COLOR: Record<Light, string> = {
+  connected: "var(--logo-connected)",
+  "needs-you": "var(--logo-needs-you)",
+  "no-connection": "var(--muted-foreground)",
+};
+
+/**
+ * The first logo was ボ, as in ボード, which still stands behind the name. These are the two dots at its
+ * upper right, on their own. The second one is the light: green with a connection, open and amber
+ * while something needs you, small and grey without a connection.
+ */
+export function Logo({ light, className }: { light: Light; className?: string }) {
+  const { dot, light: l } = drawing(20, light);
+  const line = asLine(l);
   return (
-    <svg viewBox="0 0 32 32" width={20} height={20} role="img" aria-label={label} className={cn("size-5 shrink-0", className)}>
-      <g fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round">
-        <path d="M5 12H25" />
-        <path d="M15 4V29" />
-        <path d="M9 18.5L5.5 24.5" />
-        <path d="M21 18.5L24.5 24.5" />
-      </g>
-      <g className={cn("transition-[fill]", live ? "fill-success" : "fill-muted-foreground/60")}>
-        <circle cx="22.2" cy="5" r="2.3" />
-        <circle cx="27.9" cy="5" r="2.3" />
-      </g>
+    <svg viewBox="0 0 20 20" width={20} height={20} role="img" aria-label={WORDS[light]} data-light={light} className={cn("size-5 shrink-0", className)}>
+      <circle cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />
+      <circle
+        cx={l.x}
+        cy={l.y}
+        fill="none"
+        className="transition-[r,stroke,stroke-width] duration-250 motion-reduce:transition-none"
+        style={{ r: line.r, stroke: COLOR[light], strokeWidth: line.width }}
+      />
     </svg>
   );
 }

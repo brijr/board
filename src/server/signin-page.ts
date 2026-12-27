@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { drawing } from "../shared/mark";
 import { CODE_MINUTES } from "./access";
 
 /** What to call a device in the list: "iPhone, Safari". */
@@ -8,6 +9,10 @@ export function deviceName(agent: string | null): string {
   const by = /Edg/.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /Chrome|CriOS/.test(ua) ? "Chrome" : /Safari/.test(ua) ? "Safari" : "";
   return [on, by].filter(Boolean).join(", ") || "Browser";
 }
+
+/** The logo without a connection, which this device doesn't have yet. Only as tall as its dots. */
+const { dot, light } = drawing(32, "no-connection");
+const MARK = `<svg viewBox="${dot.x - dot.r} ${dot.y - dot.r} 28 ${dot.r * 2}" aria-hidden="true"><circle cx="${dot.x}" cy="${dot.y}" r="${dot.r}" fill="currentColor"/><circle cx="${light.x}" cy="${light.y}" r="${light.r}" fill="var(--quiet)"/></svg>`;
 
 /**
  * Where a person gets in from another network. It stands at whatever address was asked for, and opens
@@ -28,7 +33,7 @@ export function signInWithCode(): Response {
   * { box-sizing: border-box }
   body { margin: 0; padding: max(72px, calc(env(safe-area-inset-top) + 40px)) 20px 40px; background: var(--back); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-text-size-adjust: 100% }
   main { max-width: 24rem; margin: 0 auto }
-  svg { display: block; width: 28px; height: 28px; margin: 0 0 20px -3px }
+  svg { display: block; width: 28px; margin: 0 0 24px }
   h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em }
   p { margin: 6px 0 0; color: var(--quiet); text-wrap: pretty }
   form { margin: 24px 0 0 }
@@ -46,7 +51,7 @@ export function signInWithCode(): Response {
 </head>
 <body>
 <main>
-  <svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"><path d="M5 12H25"/><path d="M15 4V29"/><path d="M9 18.5L5.5 24.5"/><path d="M21 18.5L24.5 24.5"/></g><g fill="currentColor" opacity=".45"><circle cx="22.2" cy="5" r="2.3"/><circle cx="27.9" cy="5" r="2.3"/></g></svg>
+  ${MARK}
   <h1>Sign in to Board</h1>
   <p>Type a code once, and this device stays signed in.</p>
   <form>

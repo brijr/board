@@ -16,6 +16,7 @@
     "dev": "bun run build:web && bun run bin/board.ts up --no-tailscale",
     "demo": "bun run scripts/demo.ts",
     "build:web": "bun run scripts/build-web.ts",
+    "icons": "bun run scripts/icons.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

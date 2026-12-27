@@ -37,13 +37,14 @@ struct Questions: TimelineProvider {
 
     func getSnapshot(in context: Context, completion: @escaping @Sendable (Moment) -> Void) {
         let waiting = Waiting.saved
-        let face = context.isPreview && waiting.asking.isEmpty ? .example : Face(waiting)
-        completion(Moment(date: .now, face: face, isSetUp: context.isPreview || Store.board != nil))
+        let isSetUp = context.isPreview || Store.board != nil
+        let face = context.isPreview && waiting.asking.isEmpty ? .example : Face(waiting, isLate: !isSetUp)
+        completion(Moment(date: .now, face: face, isSetUp: isSetUp))
     }
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<Moment>) -> Void) {
         guard Store.board != nil else {
-            return completion(Timeline(entries: [Moment(date: .now, face: Face(Waiting()), isSetUp: false)], policy: .never))
+            return completion(Timeline(entries: [Moment(date: .now, face: Face(Waiting(), isLate: true), isSetUp: false)], policy: .never))
         }
         Task {
             // Right after a tap there is something to say at once, and the app asks Board itself

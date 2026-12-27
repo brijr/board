@@ -22,6 +22,8 @@ import { aboutWhat, ago, answeredLabel, formatCount, isActiveT3Status, isFailedT
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
+import { lightFor } from "../shared/mark";
+import { showInTab } from "./tabIcon";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
 import { ProjectIconsContext } from "./components/Icons";
@@ -76,6 +78,8 @@ declare const __BOARD_BUILD__: string;
 const BUILD = typeof __BOARD_BUILD__ === "string" ? __BOARD_BUILD__ : "dev";
 /** How long the hub has to answer before the page says it can't be reached. */
 const ANSWER_WAIT_MS = 10_000;
+/** How long there has to be no connection before the logo says so. The words next to it wait as long. */
+const LOST_AFTER_MS = 500;
 
 const NO_ITEMS: NeedsYouItem[] = [];
 const jumpClass =
@@ -523,6 +527,17 @@ export function App() {
 
   const needsYouCount = openNeedsYou.length;
   const needsYouIds = openNeedsYou.map((i) => i.id).join("\n");
+
+  // One that is back at once, as when a phone wakes up, never shows
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (connected) return setLost(false);
+    const timer = setTimeout(() => setLost(true), LOST_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [connected]);
+  const light = lightFor(!lost, needsYouCount);
+  useEffect(() => showInTab(light), [light]);
+
   useEffect(() => {
     document.title = needsYouCount > 0 ? `(${needsYouCount}) Board` : "Board";
     // A saved board can be older than the last alert, which brought a number of its own
@@ -1086,11 +1101,8 @@ export function App() {
                 scrolled ? "cursor-pointer active:scale-[0.97]" : "cursor-default"
               )}
             >
-              <Logo
-                live={connected}
-                label={connected ? "Connected" : "Reconnecting"}
-                className="-ml-0.5"
-              />
+              {/* Starts where the words below do, and is level with the middle of the name */}
+              <Logo light={light} className="-ml-px translate-y-px" />
               <span className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
                 <span className="board-wordmark-en">Board</span>
                 <span aria-hidden="true" className="board-wordmark-ja select-none">

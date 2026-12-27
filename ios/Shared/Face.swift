@@ -8,12 +8,16 @@ struct Face: Equatable, Sendable {
     /// Stands in for the question for a moment, so a second tap can't land on the next one.
     var told: Waiting.Last?
     var note: String?
+    /// Whether there is no connection to speak of: Board hasn't been heard from for so long that the
+    /// widget says so, or an answer couldn't go out.
+    var isLate = false
 
-    init(_ waiting: Waiting, told: Waiting.Last? = nil, note: String? = nil) {
+    init(_ waiting: Waiting, told: Waiting.Last? = nil, note: String? = nil, isLate: Bool = false) {
         asking = waiting.asking
         number = waiting.number
         self.told = told
         self.note = note
+        self.isLate = isLate
     }
 
     /// The faces from now on, until Board is asked again. `unsent` is what still waits on this phone, and
@@ -22,7 +26,7 @@ struct Face: Equatable, Sendable {
         var start = now
         var faces: [(at: Date, face: Face)] = []
         if let last = waiting.last, last.at <= now, now < last.at + last.outcome.stays {
-            faces.append((now, Face(waiting, told: last)))
+            faces.append((now, Face(waiting, told: last, isLate: last.outcome == .waits)))
             start = last.at + last.outcome.stays
         }
         let note = { (at: Date) -> String? in
@@ -34,9 +38,12 @@ struct Face: Equatable, Sendable {
             }
             return age(of: waiting.asked, at: at, reached: reached)
         }
+        let isLate = { (at: Date) in
+            !reached && !unsent.isEmpty || age(of: waiting.asked, at: at, reached: reached) != nil
+        }
         let older = (waiting.asked.map { asked in ages.map { asked + $0 } } ?? []).filter { $0 > start }
         for at in [start] + older {
-            let face = Face(waiting, note: note(at))
+            let face = Face(waiting, note: note(at), isLate: isLate(at))
             if face != faces.last?.face { faces.append((at, face)) }
         }
         return faces

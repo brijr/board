@@ -103,6 +103,9 @@
   --row-hover: oklch(0.975 0 0);
   --card-under: oklch(0.955 0 0);
   --thread-line: oklch(0.905 0 0);
+  /* The light in the logo, as in src/shared/mark.ts. Brighter than the same colors are as text */
+  --logo-connected: #16a34a;
+  --logo-needs-you: #cc8000;
 }
 
 @media (min-resolution: 2dppx) {
@@ -156,6 +159,8 @@
   --row-hover: oklch(0.2 0 0);
   --card-under: oklch(0.24 0 0);
   --thread-line: oklch(0.335 0 0);
+  --logo-connected: #3dbe6c;
+  --logo-needs-you: var(--warning);
 }
 
 @media (prefers-reduced-motion: reduce) {
