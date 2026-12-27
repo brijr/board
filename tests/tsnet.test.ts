@@ -55,6 +55,53 @@ test("one that is built takes its place", async () => {
   expect([readFileSync(file, "utf8"), left()]).toEqual(["new\n", ["board-tsnet"]]);
 });
 
+/** Starts Board as the service does, with stand-ins for Tailscale and the helper. `board` is up once `approved` is there. */
+async function startUp(names: string, url: string) {
+  const dir = tempDir();
+  const script = (file: string, text: string) => writeFileSync(path.join(dir, file), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  mkdirSync(path.join(dir, "bin"));
+  mkdirSync(path.join(dir, "tools"));
+  script("bin/board-tsnet", `[ "$2" = board ] && while [ ! -f "${dir}/approved" ]; do /bin/sleep 0.05; done\necho "READY https://$2.tail-a.ts.net"\nexec /bin/sleep 60`);
+  script("tools/tailscale", `echo '{"BackendState":"Running","MagicDNSSuffix":"tail-a.ts.net","Self":{"DNSName":"studio.tail-a.ts.net.","HostName":"studio","TailscaleIPs":["100.64.0.1"]}}'`);
+  const config = path.join(dir, "config.json");
+  writeFileSync(config, JSON.stringify({ url }));
+  const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = free.port;
+  await free.stop(true);
+  const proc = Bun.spawn([process.execPath, path.join(import.meta.dir, "../bin/board.ts"), "up", "--service", "--no-t3", "--port", String(port), "--name", names], {
+    env: { PATH: `${dir}/tools:${path.dirname(process.execPath)}`, HOME: dir, BOARD_HOME: dir, T3CODE_HOME: `${dir}/t3` },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  /** What agents are told, and what the command line uses. */
+  const at = async () => {
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json() as Promise<{ mcpUrl: string }>, () => null);
+    return [health?.mcpUrl, JSON.parse(readFileSync(config, "utf8")).url];
+  };
+  const until = async (name: string) => {
+    const want = [`https://${name}.tail-a.ts.net/mcp`, `https://${name}.tail-a.ts.net`];
+    for (let tries = 0; tries < 100 && !Bun.deepEquals(await at(), want); tries++) await Bun.sleep(50);
+    expect(await at()).toEqual(want);
+  };
+  return { until, approve: () => writeFileSync(path.join(dir, "approved"), ""), stop: async () => (proc.kill(), await proc.exited) };
+}
+
+test("a new name counts once it is approved, and the one from before until then", async () => {
+  // The second has no idea of the first yet, as after a move from another computer
+  for (const url of ["https://bodo.tail-a.ts.net", "http://127.0.0.1:3333"]) {
+    const board = await startUp("board,bodo", url);
+    try {
+      await board.until("bodo");
+      await Bun.sleep(300);
+      await board.until("bodo");
+      board.approve();
+      await board.until("board");
+    } finally {
+      await board.stop();
+    }
+  }
+}, 30_000);
+
 /** Sends requests through the helper's own proxy, from addresses of our choosing. */
 const TRY = `package main
 

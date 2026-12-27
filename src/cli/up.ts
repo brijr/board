@@ -191,9 +191,13 @@ export async function runUp(flags: UpFlags): Promise<void> {
   if (publicUrl) {
     boardUrl = publicUrl;
   } else if (tsnetName) {
-    boardUrl = ts.tailnetName
-      ? `https://${tsnetName}.${ts.tailnetName}`
-      : `http://127.0.0.1:${flags.port}`;
+    // A new name has to be approved on the tailnet first. Until it is, the board stays where it was
+    const before = loadConfig().url ?? "";
+    boardUrl = otherNames.some((name) => before.startsWith(`https://${name}.`))
+      ? before
+      : ts.tailnetName
+        ? `https://${tsnetName}.${ts.tailnetName}`
+        : `http://127.0.0.1:${flags.port}`;
   } else if (flags.tailscale && ts.available && ts.dnsName) {
     const served = await configureTailscaleServe(flags.port, flags.httpsPort);
     if (served.ok && served.url) {
@@ -247,6 +251,16 @@ export async function runUp(flags: UpFlags): Promise<void> {
     const node = await startTsnetProxy({ ...opts, key: running.helper.key });
     running.helper.old ||= node.old === true;
     return node;
+  };
+
+  let isUp = false;
+  /** Tells agents and the command line where the board is: the first name once it is up, and another one until then. */
+  const moveTo = (url: string, first: boolean) => {
+    if (isUp && !first) return;
+    isUp = true;
+    boardUrl = publicUrl || url;
+    running.hub.setBoardUrl(boardUrl);
+    saveConfig({ ...loadConfig(), url: boardUrl });
   };
 
   const extraTsnetHandles: TsnetProxyHandle[] = [];
@@ -306,6 +320,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
       },
       onReady: (url) => {
         isAt(url);
+        moveTo(url, false);
         console.log(`  ${ansi.green("✓")} Also at ${url}`);
       },
       onError: (msg) => console.error(`  ${ansi.yellow("!")} tsnet [${name}]: ${msg}`),
@@ -332,9 +347,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
       },
       onReady: (url) => {
         isAt(url);
-        boardUrl = publicUrl || url;
-        running.hub.setBoardUrl(boardUrl);
-        saveConfig({ ...loadConfig(), url: boardUrl });
+        moveTo(url, true);
         if (flags.service) {
           console.log(`  ${ansi.green("✓")} tsnet ready at ${boardUrl}`);
         }
