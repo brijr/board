@@ -134,6 +134,27 @@ async function readLines(
   }
 }
 
+/**
+ * Ends a helper that was left behind by a board that was killed, or it goes on answering for the same name.
+ * That is only one which was started with this very command, and which has no board any more to look after it.
+ */
+async function endLeftover(command: string): Promise<void> {
+  const left = () =>
+    Bun.spawnSync(["/bin/ps", "xwwo", "pid=,ppid=,command="])
+      .stdout.toString()
+      .split("\n")
+      .map((line) => /^\s*(\d+)\s+1\s+(.*)$/.exec(line))
+      .filter((found) => found?.[2]!.startsWith(command))
+      .map((found) => Number(found![1]));
+  try {
+    for (const pid of left()) process.kill(pid, "SIGTERM");
+    // It takes up to three seconds to finish what it is doing
+    for (let tries = 0; tries < 50 && left().length > 0; tries++) await Bun.sleep(100);
+  } catch {
+    // There is no `ps` here, or it has just ended by itself
+  }
+}
+
 export async function startTsnetProxy(
   opts: TsnetProxyOptions
 ): Promise<TsnetProxyHandle> {
@@ -148,6 +169,8 @@ export async function startTsnetProxy(
 
   const stateDir = opts.stateDir || tsnetStateDir(opts.hostname);
   mkdirSync(stateDir, { recursive: true });
+  const command = [built.binPath, "--hostname", opts.hostname, "--dir", stateDir, "--target"];
+  await endLeftover(`${command.join(" ")} `);
 
   let stopped = false;
   let currentProc: ReturnType<typeof Bun.spawn> | null = null;
@@ -169,22 +192,11 @@ export async function startTsnetProxy(
     if (stopped) return;
     let lastErr = "";
 
-    const proc = Bun.spawn(
-      [
-        built.binPath,
-        "--hostname",
-        opts.hostname,
-        "--dir",
-        stateDir,
-        "--target",
-        opts.target,
-      ],
-      {
-        stdout: "pipe",
-        stderr: "pipe",
-        env: { ...process.env, BOARD_HELPER_KEY: opts.key },
-      }
-    );
+    const proc = Bun.spawn([...command, opts.target], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, BOARD_HELPER_KEY: opts.key },
+    });
     currentProc = proc;
 
     if (proc.stdout && typeof proc.stdout !== "number") {

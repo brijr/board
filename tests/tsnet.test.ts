@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../src/server";
 import { PeerLookup } from "../src/server/peers";
-import { ensureTsnetBinary, tsnetSourceDir } from "../src/shared/tsnet";
+import { ensureTsnetBinary, startTsnetProxy, tsnetSourceDir } from "../src/shared/tsnet";
 import "./loopback";
 
 const env = { ...process.env };
@@ -54,6 +54,50 @@ test("one that is built takes its place", async () => {
   expect(await ensureTsnetBinary()).toEqual({ ok: true, binPath: file });
   expect([readFileSync(file, "utf8"), left()]).toEqual(["new\n", ["board-tsnet"]]);
 });
+
+test("a helper that a killed board left behind is ended, and nothing else is", async () => {
+  const dir = tempDir();
+  process.env.BOARD_HOME = dir;
+  mkdirSync(path.join(dir, "bin"));
+  const program = path.join(dir, "bin", "board-tsnet");
+  writeFileSync(program, `#!/bin/sh\necho "READY https://$2.tail-a.ts.net"\nexec /bin/sleep 60\n`, { mode: 0o755 });
+  const command = (name: string, file = program) => `${file} --hostname ${name} --dir ${path.join(dir, "tsnet", name)} --target http://127.0.0.1:1`;
+  /** Something that goes by this in the list of processes, with nobody above it, or with this test. */
+  const start = (name: string, alone = true) => {
+    const pidFile = path.join(dir, "pid");
+    const run = `echo $$ > "$1"; exec -a "$0" /bin/sleep 60`;
+    if (!alone) return Bun.spawn(["/bin/bash", "-c", run, name, pidFile], { stdio: ["ignore", "ignore", "ignore"] }).pid;
+    Bun.spawnSync(["/bin/bash", "-c", `/bin/bash -c '${run}' "$0" "$1" >/dev/null 2>&1 & while [ ! -s "$1" ]; do /bin/sleep 0.02; done`, name, pidFile]);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    rmSync(pidFile);
+    return pid;
+  };
+  const above = (pid: number) => Bun.spawnSync(["/bin/ps", "-o", "ppid=", "-p", String(pid)]).stdout.toString().trim();
+  const leftover = start(command("board"));
+  const others = [
+    start(command("bodo")),
+    start(command("board", path.join(dir, "elsewhere", "board-tsnet"))),
+    start(`sh -c ${command("board")}`),
+    start(command("board"), false),
+  ];
+  try {
+    await Bun.sleep(100);
+    if (above(leftover) !== "1") return console.warn("Something else than process 1 takes over here, so leftover helpers are left alone.");
+    const node = await startTsnetProxy({ hostname: "board", target: "http://127.0.0.1:2", key: "k" });
+    expect(above(leftover)).toBe("");
+    expect(others.map((pid) => above(pid) !== "")).toEqual([true, true, true, true]);
+    expect(await node.ready).toMatchObject({ ok: true });
+    node.stop();
+  } finally {
+    for (const pid of [leftover, ...others]) {
+      try {
+        process.kill(pid);
+      } catch {
+        // Ended already
+      }
+    }
+  }
+}, 15_000);
 
 /** Starts Board as the service does, with stand-ins for Tailscale and the helper. `board` is up once `approved` is there. */
 async function startUp(names: string, url: string) {
