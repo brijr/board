@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { toast } from "@ui-sdk/react/toast";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
 import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
 import { useAccess } from "../access";
 import { changeSettings, errorText, removeSignIn } from "../api";
 import { haptic } from "../haptics";
+import { say } from "../notices";
 import { inApp, tellApp } from "../native";
 import { readTheme, setTheme, type Theme } from "../theme";
 import { ago } from "../utils";
@@ -123,7 +123,7 @@ function Allowed({ node, onRefresh }: { node: T3NodeSummary; onRefresh: () => Pr
       await removeSignIn(node.host);
       await onRefresh();
     } catch (err) {
-      toast.error("Still allowed", { description: errorText(err) });
+      say(`Still allowed. ${errorText(err)}`, true);
     } finally {
       setRemoving(false);
     }
@@ -188,7 +188,7 @@ export function SettingsPage({
       await changeSettings(pick);
       await onRefresh();
     } catch (err) {
-      toast.error("That didn't change", { description: errorText(err) });
+      say(`That didn't change. ${errorText(err)}`, true);
     } finally {
       setPicked({});
     }

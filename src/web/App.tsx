@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, ArrowUp, ChevronDown, Loader2, Plus, Search, Settings, X } from "lucide-react";
-import { toast } from "@ui-sdk/react/toast";
+import { ArrowDown, ChevronDown, Loader2, Plus, Search, Settings, X } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
@@ -13,12 +12,13 @@ import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { lastWord, STILL_NEEDED } from "../shared/tasks";
 import { askToSignIn, checkSignedIn } from "./access";
-import { answerTarget, errorText } from "./api";
+import { errorText } from "./api";
 import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
+import { addNotice, say, seeLost } from "./notices";
 import { type Tab } from "./tabs";
 import { readTheme } from "./theme";
-import { aboutWhat, ago, answeredLabel, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
+import { ago, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
@@ -26,20 +26,19 @@ import { lightFor } from "../shared/mark";
 import { showInTab } from "./tabIcon";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
+import { HeaderLine } from "./components/HeaderLine";
 import { ProjectIconsContext } from "./components/Icons";
 import { NeedsYou, type CardsHandle } from "./components/NeedsYou";
-import { ArrivalBanners, type Banner } from "./components/ArrivalBanners";
 import { BoardMotion, pageBottom, showStackStart } from "./components/BoardMotion";
-import { plainText } from "./components/Markdown";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
-import { BEHIND_PAGE, closePost } from "./components/PostPage";
+import { BEHIND_PAGE, WaitingContext, closePost } from "./components/PostPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
 import { TabBar } from "./components/TabBar";
-import { WaitingAnswers } from "./components/WaitingAnswers";
+import { LostAnswers, WaitingAnswers } from "./components/WaitingAnswers";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
 import {
@@ -49,7 +48,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "./components/ui/empty";
-import { ToastRegion } from "./components/ui/toast";
 import {
   appAlertsOn,
   disablePush,
@@ -85,21 +83,8 @@ const NO_ITEMS: NeedsYouItem[] = [];
 const jumpClass =
   "relative cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5";
 
-/** Only answers that fit on one line, and only when the whole question and nothing to look at is in the banner. */
-const canAnswerInBanner = (
-  i: NeedsYouItem,
-  text: string
-): i is Extract<NeedsYouItem, { kind: "post" | "t3-question" }> =>
-  (i.kind === "post" ? !i.multiSelect && i.images.length === 0 : i.kind === "t3-question") &&
-  "choices" in i &&
-  i.choices.length > 0 &&
-  i.choices.length <= 3 &&
-  i.choices.every((c) => c.length <= 36 / i.choices.length) &&
-  text.length <= 110;
-
 const rowFor = (motionId: string) =>
   document.querySelector<HTMLElement>(`[data-motion="${CSS.escape(motionId)}"]`);
-const isCard = (motionId: string) => motionId.startsWith("n:");
 
 export function App() {
   const initialCachedState = useMemo(() => readCachedState(), []);
@@ -209,10 +194,7 @@ export function App() {
     () =>
       updateChecker(BUILD, (version) => {
         if (!openedFor.current && swapIfJustOpened(version)) return;
-        toast("Update ready", {
-          duration: Infinity,
-          action: { label: "Reload", onAction: () => location.reload() },
-        });
+        addNotice({ kind: "update", text: "Update ready", action: { label: "Reload", run: () => location.reload() } });
       }),
     []
   );
@@ -383,7 +365,7 @@ export function App() {
   const { acting: hidden, defer, send, undo, waiting, undoWaiting, adopt } = useUndoableActions(
     () => void fetchState(),
     (id, byKey) => {
-      // The toast goes at once, with a card's answers maybe right under it
+      // The answer before it may be right under the finger now, with an Undo of its own
       singleTaps();
       cardsRef.current?.undone(id.replace(/^later:/, ""), byKey);
     },
@@ -501,7 +483,7 @@ export function App() {
       await enablePush();
     } catch (err) {
       set(!on);
-      toast.error("That didn't change", { description: errorText(err) });
+      say(`That didn't change. ${errorText(err)}`, true);
     }
   }
 
@@ -784,142 +766,71 @@ export function App() {
     };
   }, [justCleared]);
 
-  // What counts as news, and the notification each would show. An entry's key
-  // changes when the same row has something new to say (it failed, or restarted).
-  // What started is news only to someone watching the list
-  const runningShown = showRunning && !page;
-  const { known, bannerFor, postFor } = useMemo(() => {
+  // What counts as news. An entry's key changes when the same row has something new to say (it failed,
+  // or restarted). Known also while it has no row, so that one is not news once it gets there
+  const known = useMemo(() => {
     const known = new Map<string, string>();
-    const bannerFor = new Map<string, Banner>();
-    const postFor = new Map<string, string>();
-    for (const i of orderedNeedsYou) {
-      const id = `n:${i.id}`;
-      known.set(id, id);
-      if (hidden.has(i.id)) continue;
-      const blocked = i.state === "blocked";
-      const text = plainText(i.message);
-      bannerFor.set(id, {
-        id,
-        name: i.repo || i.actor,
-        status: blocked ? { label: "Blocked", tone: "danger" } : { label: "Needs you", tone: "warn" },
-        text,
-        ...(canAnswerInBanner(i, text) && {
-          choices: i.choices,
-          recommended: i.kind === "post" ? i.recommended : null,
-        }),
-      });
-    }
-    // Known even while it sits in Needs You, so its row isn't news once you answer.
-    // Only rows on this board get a notification.
-    for (const a of state?.now.agents ?? []) {
-      const id = agentMotionId(a);
-      known.set(id, id);
-      postFor.set(id, a.postId);
-      if (!runningShown || !filtered?.agents.includes(a)) continue;
-      bannerFor.set(id, {
-        id,
-        name: a.repo || a.agent,
-        status: { label: "Running", tone: "neutral" },
-        text: plainText(a.message),
-      });
-    }
+    for (const i of orderedNeedsYou) known.set(`n:${i.id}`, `n:${i.id}`);
+    for (const a of state?.now.agents ?? []) known.set(agentMotionId(a), agentMotionId(a));
     for (const t of state?.now.t3Threads ?? []) {
       if (t.isSubagent) continue;
       const id = threadMotionId(t);
       // Still known if it splits off again, like when its machine goes to sleep
-      if (t.post) {
-        known.set(agentMotionId({ key: t.post.presenceKey }), id);
-        postFor.set(id, t.post.postId);
-      }
+      if (t.post) known.set(agentMotionId({ key: t.post.presenceKey }), id);
       const live = isActiveT3Status(t.runStatus) || t.pendingRequests.length > 0;
       const failed = !live && isFailedT3Status(t.runStatus);
-      if (!live && !failed) continue;
-      known.set(`${id}:${failed ? "failed" : "live"}`, id);
-      if ((!failed && !runningShown) || !filtered?.t3Threads.includes(t)) continue;
-      bannerFor.set(id, {
-        id,
-        name: t.projectTitle || t.provider || "T3",
-        status: failed ? { label: "Failed", tone: "danger" } : { label: "Started", tone: "neutral" },
-        text: t.title,
-      });
+      if (live || failed) known.set(`${id}:${failed ? "failed" : "live"}`, id);
     }
     // From all posts, so one whose card you answered isn't news
     for (const p of state?.todos ?? []) known.set(`n:post:${p.id}`, `n:post:${p.id}`);
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
-    return { known, bannerFor, postFor };
-  }, [state, filtered, orderedNeedsYou, hidden, runningShown]);
+    return known;
+  }, [state, orderedNeedsYou]);
 
-  const [bannerIds, setBannerIds] = useState<string[]>([]);
-  const dismissBanner = useCallback((id: string) => {
-    setBannerIds((prev) => prev.filter((b) => b !== id));
-  }, []);
-  // Looked up as they show, so one answered elsewhere goes by itself
-  const covered = composerOpen || shortcutsOpen;
-  const banners = covered ? [] : bannerIds.flatMap((id) => bannerFor.get(id) ?? []);
-  const visible = (row: HTMLElement | null) => {
-    if (!row?.offsetParent || document.querySelector("[data-post-page]")) return false;
-    const { top } = row.getBoundingClientRect();
-    return top >= 0 && top + 48 <= pageBottom();
-  };
   /** The row, or the stack that has the card somewhere under the top one. */
   const placeOf = (id: string) =>
     rowFor(id) ??
     ([...(filtered?.needsYou ?? []), ...(filtered?.tasks ?? [])].some((i) => `n:${i.id}` === id)
       ? document.querySelector<HTMLElement>("[data-stack]")
       : null);
-  // An agent's post can be in view while its row is not
-  const inView = (id: string) => visible(rowFor(id)) || visible(rowFor(`p:${postFor.get(id)}`));
+  const topOf = (id: string) => placeOf(id)?.getBoundingClientRect().top ?? 0;
   // Came in above where you had scrolled to
   const [newIds, setNewIds] = useState<string[]>([]);
   useEffect(() => setNewIds([]), [page, activeRepo, kind, searchQuery]);
-  const newAbove = banners.length > 0 ? [] : newIds.filter((id) => !bannerIds.includes(id));
-  const showNew = () => {
-    const rows = newAbove.flatMap((id) => placeOf(id) ?? []);
-    setNewIds([]);
-    const top = rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0];
-    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    top?.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
-  };
-  const wasLive = useRef(false);
-  useEffect(() => {
-    wasLive.current = live;
-  }, [live]);
   const showMissed = (ids: string[]) => {
-    const above = ids.filter((id) => (placeOf(id)?.getBoundingClientRect().top ?? 0) < 0);
+    const above = ids.filter((id) => topOf(id) < 0);
     if (above.length > 0) setNewIds((prev) => [...new Set([...above, ...prev])]);
-    // What came in while you were away is counted on the stack. A banner each would only cover it
-    const wasAway = !wasLive.current || ids.filter(isCard).length > 1;
-    const fresh = ids.filter((id) => bannerFor.has(id) && !inView(id) && !(wasAway && isCard(id) && visible(placeOf(id))));
-    if (fresh.length === 0) return;
-    // Questions go in front of news
-    setBannerIds((prev) => {
-      const all = [...fresh, ...prev.filter((id) => !fresh.includes(id))];
-      return [...all.filter(isCard), ...all.filter((id) => !isCard(id))].slice(0, 20);
-    });
   };
-  // Once you get to the row yourself, there is nothing left to announce
-  const inViewRef = useRef(inView);
-  inViewRef.current = inView;
-  // Or it has gone since
-  const gotToRef = useRef(inView);
-  gotToRef.current = (id) => inView(id) || !placeOf(id) || visible(placeOf(id));
-  const hasNews = banners.length > 0 || newIds.length > 0;
+  const newQuestions = openNeedsYou.filter((i) => newIds.includes(`n:${i.id}`));
+  const news =
+    newQuestions.length > 0
+      ? `${formatCount(newQuestions.length)} new question${newQuestions.length === 1 ? "" : "s"}`
+      : newIds.length > 0
+        ? `${formatCount(newIds.length)} new`
+        : null;
+  const showNew = () => {
+    setNewIds([]);
+    if (newQuestions[0]) return openItem(newQuestions[0].id);
+    const top = newIds.toSorted((a, b) => topOf(a) - topOf(b))[0]!;
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    placeOf(top)?.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" });
+  };
+  // Once you get to the row yourself, or it has gone since, there is nothing left to announce
+  const gotToRef = useRef<(id: string) => boolean>(() => false);
+  gotToRef.current = (id) => {
+    if (document.querySelector("[data-post-page]")) return false;
+    const top = topOf(id);
+    return top >= 0 && top + 48 <= pageBottom();
+  };
+  const hasNews = newIds.length > 0;
   useEffect(() => {
     if (!hasNews) return;
-    const drop = (gone: (id: string) => boolean) => (prev: string[]) => (prev.some(gone) ? prev.filter((id) => !gone(id)) : prev);
-    const timer = setInterval(() => {
-      setBannerIds(drop((id) => inViewRef.current(id)));
-      setNewIds(drop((id) => gotToRef.current(id)));
-    }, 400);
+    const timer = setInterval(
+      () => setNewIds((prev) => (prev.some(gotToRef.current) ? prev.filter((id) => !gotToRef.current(id)) : prev)),
+      400
+    );
     return () => clearInterval(timer);
   }, [hasNews]);
-  const answerBanner = (id: string, choice: string) => {
-    const item = openNeedsYou.find((i) => `n:${i.id}` === id);
-    if (!item) return;
-    const about = aboutWhat(item.repo, plainText(item.message));
-    singleTaps();
-    send({ id: item.id, label: answeredLabel(choice), about, to: answerTarget(item), text: choice });
-  };
 
   const jumpToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -929,15 +840,15 @@ export function App() {
     el.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
   };
 
-  const openBanner = (id: string) => {
-    if (closePost(() => openBannerRef.current(id))) return;
+  /** Brings a question to the top of the stack, and the stack into view. */
+  const openItem = (id: string) => {
+    if (closePost(() => openItemRef.current(id))) return;
     cardsRef.current?.putAway();
     if (page) flushSync(closePage);
-    const find = () => rowFor(id);
-    const bringUp = () => isCard(id) && cardsRef.current?.open(id.slice(2));
     const go = () => {
-      const row = find();
-      if (!row) return;
+      cardsRef.current?.open(id);
+      const row = rowFor(`n:${id}`);
+      if (!row) return false;
       const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
       const stacked = row.hasAttribute("data-stack");
       if (stacked) showStackStart(smooth ? "smooth" : "instant");
@@ -945,12 +856,11 @@ export function App() {
       // On top of the stack it needs no ring to be found
       const options = { preventScroll: true, ...(stacked && { focusVisible: false }) };
       (stacked ? row.querySelector<HTMLElement>("[data-nav-item]") : row)?.focus(options);
+      return true;
     };
-    bringUp();
-    if (find()) return go();
+    if (go()) return;
     // It is filtered out
     flushSync(showEverything);
-    bringUp();
     go();
   };
 
@@ -958,14 +868,14 @@ export function App() {
     setRepo(null);
     setKind(null);
   };
-  const openBannerRef = useRef(openBanner);
-  openBannerRef.current = openBanner;
+  const openItemRef = useRef(openItem);
+  openItemRef.current = openItem;
 
   useEffect(() => {
     if (!pendingItem || ![...openNeedsYou, ...openTasks].some((i) => i.id === pendingItem)) return;
     setPendingItem(null);
     // Outside the effect, where it can switch the repo filter at once
-    queueMicrotask(() => openBanner(`n:${pendingItem}`));
+    queueMicrotask(() => openItem(pendingItem));
   }, [pendingItem, openNeedsYou, openTasks]);
 
   // By what you wrote, since you can write on a task again. "1" is from before that
@@ -1087,7 +997,7 @@ export function App() {
             paddingLeft: "calc(var(--board-page-x) + env(safe-area-inset-left, 0px))",
           }}
         >
-          <div className="flex min-w-0 shrink-[9999] items-center gap-1.5">
+          <div className="group/brand flex min-w-0 shrink-[9999] items-center gap-1.5 has-data-line:min-w-40">
             <button
               type="button"
               onClick={() => {
@@ -1103,22 +1013,24 @@ export function App() {
             >
               {/* Starts where the words below do, and is level with the middle of the name */}
               <Logo light={light} className="-ml-px translate-y-px" />
-              <span className="inline-grid items-center justify-items-start overflow-hidden text-[15px] font-semibold leading-tight text-foreground">
+              <span className="inline-grid items-center justify-items-start overflow-hidden max-sm:group-has-data-line/brand:hidden text-[15px] font-semibold leading-tight text-foreground">
                 <span className="board-wordmark-en">Board</span>
                 <span aria-hidden="true" className="board-wordmark-ja select-none">
                   ボード
                 </span>
               </span>
             </button>
-            {!connected && state && (
-              <span className="board-late ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
-                {/* On the narrowest phones the light says it alone */}
-                <span className="truncate max-[359px]:sr-only">Reconnecting…</span>
-                <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
-                  Retry
-                </Button>
-              </span>
-            )}
+            <HeaderLine
+              offline={!connected && state !== null}
+              onRetry={() => void fetchState()}
+              news={news}
+              onNews={showNew}
+              onLost={() => {
+                seeLost();
+                if (page) flushSync(closePage);
+                jumpToSection("not-sent");
+              }}
+            />
           </div>
           <div className="flex min-w-0 items-center gap-1">
             {state && !page && !isBrandNewEmpty && (
@@ -1258,6 +1170,7 @@ export function App() {
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
+        <WaitingContext.Provider value={needsYouCount}>
         <BoardMotion known={known} scope={`${activeRepo} ${kind} ${page}`} onMissed={showMissed}>
           {page === "settings" && state ? (
             <SettingsPage
@@ -1294,8 +1207,9 @@ export function App() {
             {searchField}
             {!hasSearch && (
             <div className="mb-2 select-none">
-              {justCleared && (
-                <div data-motion="all-clear" className="mb-1 flex items-center gap-2">
+              {/* In the place of the line under it, so nothing moves when it goes */}
+              {justCleared ? (
+                <div data-motion="status" className="-my-1 flex items-center gap-2">
                   <span
                     aria-hidden="true"
                     className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-success/15 text-success"
@@ -1313,10 +1227,10 @@ export function App() {
                   </span>
                   <p className="text-[20px] leading-7 font-semibold tracking-[-0.015em] text-foreground">All clear</p>
                 </div>
-              )}
-
+              ) : (
               <p data-motion="status" className="text-[13px] leading-5 text-muted-foreground tabular-nums">
-                {!connected && age && <span className="board-late">{`As of ${age}: `}</span>}
+                {/* Where it would take a second line, and push the questions down, only a screen reader says it */}
+                {!connected && age && <span className="board-late max-[374px]:sr-only">{`As of ${age}: `}</span>}
                 {filtered.waiting > 0 && `${formatCount(filtered.waiting)} waiting on you, `}
                 {filtered.working > 0 ? (
                   <button
@@ -1356,9 +1270,9 @@ export function App() {
                   </>
                 )}
               </p>
+              )}
             </div>
             )}
-            <WaitingAnswers answers={waiting} connected={connected} onUndo={undoWaiting} />
             <NeedsYou
               ref={cardsRef}
               items={filtered.needsYou}
@@ -1372,6 +1286,9 @@ export function App() {
               singleTaps={singleTaps}
               acting={hidden}
             />
+            {/* These come and go by themselves, so they are under the questions and not over them */}
+            <LostAnswers />
+            <WaitingAnswers answers={waiting} connected={connected} onUndo={undoWaiting} />
             <UndeliveredAnswers
               posts={undelivered}
               onClear={(p) => setClearedAnswer(p.id, lastSaid(p)?.id ?? "1")}
@@ -1405,6 +1322,7 @@ export function App() {
           </>
           )}
         </BoardMotion>
+        </WaitingContext.Provider>
         </ProjectIconsContext.Provider>
       )}
       </main>
@@ -1432,34 +1350,7 @@ export function App() {
       <p className="sr-only" role="status">
         {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
       </p>
-      <ProjectIconsContext.Provider value={projectIcons}>
-        <ArrivalBanners
-          banners={banners}
-          onOpen={(id) => {
-            // The others would cover what you came to see, and the board lists them
-            setBannerIds([]);
-            singleTaps();
-            openBanner(id);
-          }}
-          onAnswer={answerBanner}
-          onDismiss={dismissBanner}
-        />
-      </ProjectIconsContext.Provider>
-      {newAbove.length > 0 && (
-        <button
-          type="button"
-          onClick={() => {
-            haptic("light");
-            showNew();
-          }}
-          className="board-new-pill fixed top-[calc(3.75rem+var(--board-header-inset))] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground pr-4 pl-3 text-[14px] font-medium text-background tabular-nums shadow-(--elevation-overlay) outline-none active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <ArrowUp aria-hidden="true" className="size-4" />
-          {formatCount(newAbove.length)} new
-        </button>
-      )}
       {state && <TabBar current={tab} waiting={needsYouCount} onSelect={selectTab} />}
-      <ToastRegion side="bottom" align="center" expanded />
     </div>
   );
 }

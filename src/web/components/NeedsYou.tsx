@@ -2,7 +2,6 @@ import React, { useImperativeHandle, useLayoutEffect, useRef, useState } from "r
 import { flushSync } from "react-dom";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Clock, Ellipsis } from "lucide-react";
 import { cn } from "cn";
-import { toast } from "@ui-sdk/react/toast";
 import { rexJumpCommand } from "../../shared/rex";
 import { lastWord, STILL_NEEDED } from "../../shared/tasks";
 import type { NeedsYouItem } from "../../shared/types";
@@ -11,6 +10,7 @@ import type { Card, Task } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
 import { useDrafts, useReplySheet, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
+import { say } from "../notices";
 import { writes } from "../replying";
 import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../stack";
 import { useCover } from "../tabs";
@@ -91,7 +91,8 @@ interface ThreadPeek {
 }
 
 async function copy(text: string, done: string) {
-  toast((await copyToClipboard(text)) ? done : "Could not copy");
+  const copied = await copyToClipboard(text);
+  say(copied ? done : "Could not copy", !copied);
 }
 
 const about = (item: Card) => aboutWhat(item.repo, plainText(item.message));
@@ -101,7 +102,8 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   const cards: Card[] = [...items, ...tasks];
   const ids = cards.map((i) => i.id);
   const [spread, setSpread] = useState(() => readStored(SPREAD_KEY) === "spread");
-  const listed = searching || (spread && cards.length > 1);
+  // Whatever comes or goes meanwhile, the card you are at looks the same and stays where it is
+  const listed = searching || spread;
 
   const [stacks, setStacks] = useState<Record<string, Stack>>({});
   const stack = fit(stacks[scope] ?? NEW_STACK, ids);
@@ -265,8 +267,8 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   function ask(item: Task) {
     if (item.notSent) {
       nudge(item.postId).then(
-        () => toast("Asked again"),
-        (err) => toast.error("Not sent", { description: errorText(err) })
+        () => say("Asked again"),
+        (err) => say(`Not sent. ${errorText(err)}`, true)
       );
       return;
     }
@@ -733,17 +735,22 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
     <>
       {replySheet}
       <section ref={root} className={cn(listed && "feed-part")} aria-label="Waiting on you" onPointerDownCapture={hold} onFocusCapture={hold}>
-        {cards.length > 1 && !searching && (
-          // Over the card, which starts within reach of a finger on these
+        {!searching && (
+          // Over the card, which starts within reach of a finger on these. Its room is there for a single
+          // card too, or a second question would push the first one's answers down
           <div data-motion="stack-bar" className="relative z-10 -mt-1 mb-1 flex h-8 items-center text-[13px] leading-5 text-muted-foreground tabular-nums select-none">
-            <p role="status" className="mr-1.5">
-              {listed ? `All ${cards.length}` : `${stack.passed.length + 1} of ${cards.length}`}
-            </p>
-            {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
-            {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
-            <button type="button" data-spread="" onClick={(e) => setListed(!listed, e.detail === 0)} className={cn(quietAction, "ml-auto self-center")}>
-              {listed ? "Stack" : "Show all"}
-            </button>
+            {cards.length > 1 && (
+              <>
+                <p role="status" className="mr-1.5">
+                  {listed ? `All ${cards.length}` : `${stack.passed.length + 1} of ${cards.length}`}
+                </p>
+                {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
+                {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
+                <button type="button" data-spread="" onClick={(e) => setListed(!listed, e.detail === 0)} className={cn(quietAction, "ml-auto self-center")}>
+                  {listed ? "Stack" : "Show all"}
+                </button>
+              </>
+            )}
           </div>
         )}
         {listed ? (

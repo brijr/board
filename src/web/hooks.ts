@@ -1,5 +1,4 @@
 import {
-  createElement,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,14 +7,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { toast } from "@ui-sdk/react/toast";
 import { errorText, newSendKey, Unreachable, type AnswerTarget } from "./api";
 import { keepsHistory } from "./back";
 import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
 import { haptic, isSwitchClick } from "./haptics";
+import { addNotice, dropNotice, say } from "./notices";
 import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
 import { createKeyGuard, createTapGuard } from "./strays";
-import { answeredLabel, copyToClipboard, oldestFirst } from "./utils";
+import { answeredLabel, oldestFirst } from "./utils";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -86,7 +85,7 @@ interface PendingAction {
   /** Kept until it is sent, if it is an answer. */
   answer?: Outgoing;
   timer: ReturnType<typeof setTimeout>;
-  toastId: string;
+  notice: number;
 }
 
 interface Answer {
@@ -104,23 +103,14 @@ interface Answer {
 export type Defer = (id: string, label: string, run: (key: string) => Promise<void>, about: string) => void;
 export type Send = (answer: Answer) => void;
 
-const oneLine = (text: string) => createElement("span", { className: "line-clamp-1 wrap-anywhere" }, text);
-
-/** The message it is copied from stays there when that fails. */
-async function copyWords(words: string) {
-  const copied = await copyToClipboard(words);
-  toast(copied ? "Copied" : "Could not copy");
-  if (!copied) throw new Error("Could not copy");
-}
-
 /** Not worth saying that an answer waits for a connection that is back this soon. */
 const TELL_AFTER_MS = { connected: 3000, not: 400 };
 const RETRY_MS = 20_000;
 
 /**
  * Hides an item right away, then performs its action after a short undo
- * window. The delivery timer is separate from the toast's, which pauses when
- * the window loses focus: an answer must still go out if you switch apps.
+ * window. That goes on when the window loses focus: an answer must still go out
+ * if you switch apps.
  *
  * An answer is kept on this device until Board has it. If the page closes
  * first, the next one sends it, under the same key so it can't arrive twice.
@@ -169,18 +159,8 @@ export function useUndoableActions(
     drafts.set(answer.draftKey, putBack(answer.text, drafts.read()[answer.draftKey]));
   }, []);
 
-  const failed = useCallback((about: string, why: string, words?: string | false, typed = true) => {
-    toast.error("Not sent", {
-      description: createElement(
-        "span",
-        null,
-        about && oneLine(about),
-        why,
-        words && createElement("span", { className: "mt-1 line-clamp-4 whitespace-pre-wrap wrap-anywhere text-foreground" }, words)
-      ),
-      duration: words ? Infinity : 10_000,
-      action: words && typed ? { label: "Copy", onAction: () => copyWords(words) } : undefined,
-    });
+  const failed = useCallback((about: string, why: string, words?: string, typed = false) => {
+    addNotice({ kind: "lost", text: "Not sent", bad: true, about, lost: { why, words, typed } });
   }, []);
 
   const became = useCallback(
@@ -189,7 +169,7 @@ export function useUndoableActions(
       if (outcome === "sent") return settle(id, key);
       if (outcome === "arrived") {
         settledRef.current();
-        toast(`${answeredLabel(text, "").trim()} had already been sent`, { description: about && oneLine(about) });
+        say(`${answeredLabel(text, "").trim()} had already been sent`);
         return;
       }
       if (typeof outcome === "string") return;
@@ -199,7 +179,7 @@ export function useUndoableActions(
       settledRef.current();
       // The card it goes back to may be gone, so the message holds on to what you wrote. What you
       // tapped a while ago it only reminds you of
-      failed(about, outcome.refused, draftKey ? text : waiting && `You answered “${text}”.`, Boolean(draftKey));
+      failed(about, outcome.refused, draftKey ? text : waiting ? `You answered “${text}”.` : undefined, Boolean(draftKey));
     },
     [failed, giveBack, settle, stop]
   );
@@ -210,10 +190,7 @@ export function useUndoableActions(
       outbox,
       onChange: () => setWaiting(queue.waiting()),
       onOutcome: (answer, outcome) => becameRef.current(answer, outcome),
-      onSent: (sent) =>
-        sent.length === 1
-          ? toast(answeredLabel(sent[0]!.text, "Sent"), { description: sent[0]!.about && oneLine(sent[0]!.about) })
-          : toast(`${sent.length} answers sent`),
+      onSent: (sent) => say(sent.length === 1 ? answeredLabel(sent[0]!.text, "Sent") : `${sent.length} answers sent`),
     });
     return queue;
   });
@@ -248,7 +225,7 @@ export function useUndoableActions(
       if (!action) return;
       pending.current.delete(id);
       clearTimeout(action.timer);
-      toast.dismiss(action.toastId);
+      dropNotice(action.notice);
       await deliver(id, action);
     },
     [deliver]
@@ -294,7 +271,7 @@ export function useUndoableActions(
       haptic("light");
       pending.current.delete(target);
       clearTimeout(action.timer);
-      toast.dismiss(action.toastId);
+      dropNotice(action.notice);
       if (action.answer && outbox.remove(action.answer.key)) giveBack(action.answer);
       stop(target, action.key);
       // Without one it is the key for whatever was last
@@ -304,16 +281,12 @@ export function useUndoableActions(
   );
 
   const begin = useCallback(
-    (id: string, action: Omit<PendingAction, "timer" | "toastId">) => {
+    (id: string, action: Omit<PendingAction, "timer" | "notice">) => {
       haptic("light");
-      const toastId = toast(action.label, {
-        // With several at once, which is which
-        description: action.about && oneLine(action.about),
-        duration: Infinity,
-        action: { label: "Undo", onAction: () => undo(id) },
-      });
+      const { label: text, about } = action;
+      const notice = addNotice({ kind: "undo", text, about, action: { label: "Undo", run: () => undo(id) } });
       const timer = setTimeout(() => void commit(id), UNDO_MS);
-      pending.current.set(id, { ...action, timer, toastId });
+      pending.current.set(id, { ...action, timer, notice });
       start(id, { key: action.key, at: Date.now() });
     },
     [commit, start, undo]
@@ -774,7 +747,7 @@ export function usePullToRefresh(onRefresh: () => Promise<void>, enabled: boolea
 
 /**
  * Tracks the iOS/Android software keyboard height via `visualViewport` and writes
- * it to `--kb-inset` on `<html>` so bottom sheets and toasts lift smoothly above
+ * it to `--kb-inset` on `<html>` so a reply box at the bottom lifts smoothly above
  * the keyboard in standalone PWAs where `interactive-widget` is ignored.
  */
 export function useKeyboardInset(): void {

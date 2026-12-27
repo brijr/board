@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { createElement, type ReactElement } from "react";
+import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { toast } from "@ui-sdk/react/toast";
 import type { NeedsYouItem, Post, Reply } from "../src/shared/types";
 import { answerTarget, newSendKey, postTarget, sendAnswer, type AnswerTarget } from "../src/web/api";
 import { ANSWER_DRAFTS, createOutbox, draftStore } from "../src/web/drafts";
 import { useUndoableActions } from "../src/web/hooks";
+import { allNotices, dropNotice, topNotice } from "../src/web/notices";
 
 const HOUR = 3_600_000;
 const to: AnswerTarget = { kind: "post", postId: "p1", resolve: true, seen: { replies: [], open: true } };
@@ -29,7 +29,10 @@ beforeEach(() => {
     }) as unknown as typeof fetch)
   );
 });
-afterEach(() => spies.splice(0).forEach((s) => s.mockRestore()));
+afterEach(() => {
+  spies.splice(0).forEach((s) => s.mockRestore());
+  for (const { id } of allNotices()) dropNotice(id);
+});
 
 test("an answer goes out again under the same key when the connection drops", async () => {
   answers = [null, {}];
@@ -91,28 +94,17 @@ test("the same words sent again are a new answer, also after one that may or may
   expect([...second]).not.toEqual([...first]);
 });
 
-test("words Board turned down stay in the message until you copy or close it", async () => {
+test("words Board turned down stay on the page until you clear them", async () => {
   const soon = setTimeout;
   spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
-  const errors = spyOn(toast, "error").mockImplementation(() => "");
-  let copied = "";
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void (copied = text) } });
-  spies.push(errors, { mockRestore: () => Reflect.deleteProperty(navigator, "clipboard") });
   let actions!: ReturnType<typeof useUndoableActions>;
   renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
-  const send = async (...given: typeof answers) => {
-    answers = given;
-    actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: "Only after\nthe backup", draftKey: "post:p1" });
-    await Bun.sleep(50);
-    return errors.mock.lastCall![1]!;
-  };
-  const refused = await send({ status: 409, error: "This question is already closed." });
-  const said = renderToString(refused.description as ReactElement);
-  expect(said).toContain("This question is already closed.");
-  expect(said).toContain("Only after\nthe backup");
-  expect(refused.duration).toBe(Infinity);
-  await refused.action!.onAction!(undefined, {} as never);
-  expect(copied).toBe("Only after\nthe backup");
+  answers = [{ status: 409, error: "This question is already closed." }];
+  actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: "Only after\nthe backup", draftKey: "post:p1" });
+  await Bun.sleep(50);
+  expect(allNotices()).toMatchObject([
+    { kind: "lost", text: "Not sent", about: "shop: Ship it?", lost: { why: "This question is already closed.", words: "Only after\nthe backup", typed: true } },
+  ]);
 });
 
 test("without a connection an answer is not called unsent: it is kept, words and all, until it can go or is taken back", async () => {
@@ -121,15 +113,14 @@ test("without a connection an answer is not called unsent: it is kept, words and
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
   const soon = setTimeout;
   spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
-  const errors = spyOn(toast, "error").mockImplementation(() => "");
-  spies.push(errors, { mockRestore: () => Reflect.deleteProperty(globalThis, "localStorage") });
+  spies.push({ mockRestore: () => Reflect.deleteProperty(globalThis, "localStorage") });
   let actions!: ReturnType<typeof useUndoableActions>;
   renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
   const words = "Only after\nthe backup";
   actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: words, draftKey: "post:p1" });
   await Bun.sleep(50);
 
-  expect(errors).not.toHaveBeenCalled();
+  expect(allNotices()).toEqual([]);
   const [left] = createOutbox(storage).all();
   expect(left).toMatchObject({ id: "post:p1", text: words, about: "shop: Ship it?", to, waiting: true });
   // They are in one place at a time
@@ -148,11 +139,10 @@ test("a tapped answer is kept too, so a page that closes early leaves it for the
   const kept = new Map<string, string>();
   const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
-  const errors = spyOn(toast, "error").mockImplementation(() => "");
   // The time to undo is over when `sendNow` says so
   let sendNow = () => {};
   const timeout = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => void (sendNow = run)) as unknown as typeof setTimeout);
-  spies.push(errors, timeout, { mockRestore: () => Reflect.deleteProperty(globalThis, "localStorage") });
+  spies.push(timeout, { mockRestore: () => Reflect.deleteProperty(globalThis, "localStorage") });
   let actions!: ReturnType<typeof useUndoableActions>;
   renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
   const nextPage = () => createOutbox(storage).all();
@@ -178,7 +168,7 @@ test("a tapped answer is kept too, so a page that closes early leaves it for the
   answers = [{ status: 409, error: "This question is already closed." }];
   sendNow();
   await Bun.sleep(5);
-  expect(errors.mock.lastCall![1]!.action).toBeUndefined();
+  expect(topNotice()!.lost).toEqual({ why: "This question is already closed.", words: undefined, typed: false });
   expect(nextPage()).toEqual([]);
   expect(kept.has(ANSWER_DRAFTS)).toBe(false);
 });

@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { cn } from "cn";
-import { toast } from "@ui-sdk/react/toast";
 import type { Post } from "../../shared/types";
 import { errorText, nudge } from "../api";
 import { deliveryNote, lastSaid } from "../fold";
-import { copyToClipboard, timeAgo } from "../utils";
+import { say } from "../notices";
+import { timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { plainText } from "./Markdown";
 import { ProjectAvatar } from "./Icons";
@@ -12,6 +12,7 @@ import { PostHeader, avatarColumn, postGrid, postText } from "./Post";
 import { RowDivider, listClass } from "./Row";
 import { AgentAvatar } from "./Thread";
 import { Button } from "./ui/button";
+import { CopyButton } from "./ui/copy-button";
 
 interface UndeliveredAnswersProps {
   posts: Post[];
@@ -32,7 +33,7 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
     setErrors((e) => ({ ...e, [p.id]: "" }));
     try {
       await nudge(p.id);
-      toast("Answer sent");
+      say("Answer sent");
       onRefresh();
     } catch (err) {
       setErrors((e) => ({ ...e, [p.id]: errorText(err) }));
@@ -72,13 +73,9 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
                 </Button>
               ) : (
                 answer && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={async () => toast((await copyToClipboard(answer)) ? "Answer copied" : "Could not copy")}
-                  >
+                  <CopyButton value={answer} variant="outline">
                     Copy answer
-                  </Button>
+                  </CopyButton>
                 )
               )}
               <Button

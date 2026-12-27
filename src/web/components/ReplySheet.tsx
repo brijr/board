@@ -1,18 +1,6 @@
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import { ReplyForm } from "./ReplyForm";
 
-/** What shows at the bottom of the screen goes above it while it is open. */
-function makeRoom(el: HTMLElement | null) {
-  if (!el) return;
-  const root = document.documentElement;
-  const observer = new ResizeObserver(() => root.style.setProperty("--board-composer", `${el.offsetHeight}px`));
-  observer.observe(el);
-  return () => {
-    observer.disconnect();
-    root.style.removeProperty("--board-composer");
-  };
-}
-
 /**
  * Lets a long draft scroll once it has arrived. iOS scrolls a box to its caret as the keyboard comes up,
  * and while that is still off the screen it goes too far and leaves the box looking empty.
@@ -58,7 +46,7 @@ export function ReplySheet({ open, onClose, name, question, label, value, onChan
         // It goes on behind the keyboard, which shows what is under it
         className="relative w-full rounded-t-2xl bg-popover text-popover-foreground shadow-(--elevation-overlay) outline-none after:absolute after:inset-x-0 after:top-full after:h-dvh after:bg-popover"
       >
-        <div ref={makeRoom} className="mx-auto max-w-[680px] pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
+        <div className="mx-auto max-w-[680px] pt-3 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
           <div className="mb-2.5 px-1 text-[15px] leading-[21px] select-none short:mb-2 short:flex short:gap-1.5">
             <DrawerTitle className="truncate font-semibold short:max-w-1/3 short:shrink-0">
               <span className="sr-only">Reply to </span>

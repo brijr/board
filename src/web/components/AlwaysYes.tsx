@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { toast } from "@ui-sdk/react/toast";
 import type { AlwaysRule } from "../../shared/always";
 import { errorText, setAlwaysYes } from "../api";
+import { say } from "../notices";
 import { alwaysLabel } from "../utils";
 import { SettingRow } from "./SettingRow";
 import { Button } from "./ui/button";
@@ -15,10 +15,10 @@ export function AlwaysYes({ rules, onRefresh }: { rules: AlwaysRule[]; onRefresh
     setBusy(label);
     try {
       await setAlwaysYes(rule.repo, rule.kind, false);
-      toast(`Asking you again about ${label}`);
+      say(`Asking you again about ${label}`);
       onRefresh();
     } catch (err) {
-      toast.error("Still on", { description: errorText(err) });
+      say(`Still on. ${errorText(err)}`, true);
     } finally {
       setBusy(null);
     }

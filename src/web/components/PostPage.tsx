@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ChevronLeft } from "lucide-react";
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerOutlet, DrawerTitle } from "@ui-sdk/react/drawer";
@@ -17,6 +17,9 @@ interface PostPageProps {
   sent?: number;
   children: React.ReactNode;
 }
+
+/** Questions waiting on Home. The page covers what else says so. */
+export const WaitingContext = createContext(0);
 
 /** The part of the app a page slides over. */
 export const BEHIND_PAGE = "behind-page";
@@ -57,6 +60,7 @@ function Behind({ ref }: { ref?: React.Ref<HTMLElement> }) {
  * scrolled to; a swipe, the back button or the browser's own back closes it.
  */
 export function PostPage({ open, onClose, title, action, reply, sent = 0, children }: PostPageProps) {
+  const waiting = useContext(WaitingContext);
   const scroller = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -121,10 +125,11 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
           style={{ paddingTop: "var(--board-header-inset)" }}
         >
           <DrawerClose
-            aria-label="Back"
-            className="flex size-11 shrink-0 items-center justify-center rounded-lg text-foreground outline-none active:opacity-60 focus-visible:ring-3 focus-visible:ring-ring/50"
+            aria-label={waiting > 0 ? `Back, ${waiting} waiting on you` : "Back"}
+            className="relative flex size-11 shrink-0 items-center justify-center rounded-lg text-foreground outline-none active:opacity-60 focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <ChevronLeft aria-hidden="true" className="size-6" />
+            {waiting > 0 && <span aria-hidden="true" className="absolute top-2 right-1.5 size-2 rounded-full bg-warning" />}
           </DrawerClose>
           <DrawerTitle className="min-w-0 flex-1 truncate py-3.5 text-[17px] leading-6 font-semibold">{title}</DrawerTitle>
           {action}

@@ -337,34 +337,6 @@
   }
 }
 
-/* Drops in from the top; the ones waiting peek out below it. */
-.arrival-banner {
-  transform-origin: bottom;
-  transition:
-    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms var(--easing-enter);
-
-  @starting-style {
-    opacity: 0;
-    transform: translateY(calc(-100% - 1rem));
-  }
-
-  &[data-index="1"] {
-    transform: translateY(0.5rem) scale(0.95);
-  }
-
-  &[data-index="2"] {
-    transform: translateY(1rem) scale(0.9);
-  }
-
-  &[data-leaving] {
-    opacity: 0;
-    transform: translateY(calc(-100% - 1rem));
-    transition-duration: 200ms;
-    transition-timing-function: var(--easing-enter);
-  }
-}
-
 @supports (scrollbar-color: auto) {
   .subtle-scroll {
     scrollbar-width: thin;
@@ -383,20 +355,6 @@
   }
   .subtle-scroll::-webkit-scrollbar-track {
     background: transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .arrival-banner {
-    transition: opacity 200ms ease;
-
-    @starting-style {
-      transform: none;
-    }
-
-    &[data-leaving] {
-      transform: none;
-    }
   }
 }
 
@@ -486,18 +444,6 @@
   transition-delay: 0s;
 }
 
-/*
- * A message at the bottom goes above the box you write in. Once that leaves it is where it always is,
- * and the keyboard uncovers it. The kit has put it over the keyboard and the safe area already.
- */
-:root:has([data-reply-sheet]) [data-slot="toast-region"][data-side="bottom"] {
-  margin-bottom: calc(1rem + env(safe-area-inset-bottom, 0px) + var(--board-tab-bar) - var(--keyboard-inset, 0px));
-}
-
-:root:has([data-reply-sheet][data-open]) [data-slot="toast-region"][data-side="bottom"] {
-  margin-bottom: calc(0.75rem + var(--board-composer, 0px) - env(safe-area-inset-bottom, 0px));
-}
-
 /* Its safe area is under the keyboard, once there is one */
 [data-reply-sheet] > div {
   padding-bottom: calc(0.5rem + max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-inset, 0px)));
@@ -513,28 +459,6 @@
 
   @variant short {
     max-height: min(9.25rem, calc(var(--visual-viewport-height, 100dvh) - 5rem));
-  }
-}
-
-.board-new-pill {
-  transition:
-    translate 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms var(--easing-enter),
-    scale 150ms var(--easing-state);
-
-  @starting-style {
-    opacity: 0;
-    translate: -50% -1.5rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .board-new-pill {
-    transition: opacity 200ms ease;
-
-    @starting-style {
-      translate: -50% 0;
-    }
   }
 }
 

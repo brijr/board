@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { toast } from "@ui-sdk/react/toast";
 import { type AccessEntry, type AccessState, type Invite, inviteLink } from "../../shared/access";
 import { easiest, joinLine, keyLines, plainest } from "../../shared/key-lines";
 import { addAgent, addMachine, askToSignIn, invite, removeAccess } from "../access";
 import { errorText } from "../api";
 import { haptic } from "../haptics";
+import { say } from "../notices";
 import { ago } from "../utils";
 import { CodeSnippet } from "./CodeSnippet";
 import { SettingFold, SettingGroup, SettingRow } from "./SettingRow";
@@ -87,10 +87,10 @@ function Entry({ entry, isYou, onRefresh }: { entry: AccessEntry; isYou: boolean
     try {
       await removeAccess(entry.id);
       if (isYou) return askToSignIn();
-      toast(`${name} no longer has access`);
+      say(`${name} no longer has access`);
       await onRefresh();
     } catch (err) {
-      toast.error("Still has access", { description: errorText(err) });
+      say(`Still has access. ${errorText(err)}`, true);
     }
     setRemoving(false);
   }
@@ -144,7 +144,7 @@ function AddByName(props: {
       setName("");
       await props.onAdded();
     } catch (err) {
-      toast.error("Not added", { description: errorText(err) });
+      say(`Not added. ${errorText(err)}`, true);
     } finally {
       setBusy(false);
     }
@@ -284,7 +284,7 @@ function AddDevice({ addresses, entries, onRefresh }: { addresses: string[]; ent
     const came = made && entries.find((e) => e.kind === "person" && !before.current.has(e.id));
     if (!came) return;
     setMade(null);
-    toast.success(`${came.name} is signed in`);
+    say(`${came.name} is signed in`);
   }, [made, entries]);
 
   async function make() {
@@ -294,7 +294,7 @@ function AddDevice({ addresses, entries, onRefresh }: { addresses: string[]; ent
       before.current = new Set(entries.map((e) => e.id));
       setMade(await invite());
     } catch (err) {
-      toast.error("No code", { description: errorText(err) });
+      say(`No code. ${errorText(err)}`, true);
     }
   }
 
