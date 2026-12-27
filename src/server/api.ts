@@ -2,6 +2,7 @@ import { ALWAYS_KINDS, isAlwaysYes } from "../shared/always";
 import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
+import { keptName } from "../shared/reserved-names";
 import type {
   AgentEvent,
   CreatePostInput,
@@ -89,7 +90,7 @@ async function describeCaller(req: Request, peer: () => Promise<Peer | null>): P
 
 /** The name an agent gives itself. "you" is the human, and only the board itself can say that. */
 function agentName(raw: unknown): string | null {
-  const name = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  const name = typeof raw === "string" ? keptName(raw.replace(/\s+/g, " ")) : "";
   return name && name.toLowerCase() !== "you" ? name : null;
 }
 

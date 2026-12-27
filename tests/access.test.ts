@@ -355,8 +355,9 @@ test("a machine's key opens what a machine needs, and nothing more", async () =>
 test("an agent's key can't speak as the human", async () => {
   const { lan, call, as, post, hub } = await open();
   const browser = { ...as.agent, origin: lan, "sec-fetch-site": "same-origin" };
-  for (const author of ["you", "You", " YOU ", "@you", "y\u200bou", "ｙｏｕ", "you\u00a0", "you\u034f", "you\ufe0f", "The human", "human", "always yes", "yоu"]) {
+  for (const author of ["you", "You", " YOU ", "@you", "y\u200bou", "ｙｏｕ", "you\u00a0", "you\u034f", "you\ufe0f", "The human", "human", "always yes", "yоu", `you${" ".repeat(90)}x`, "Board"]) {
     for (const [url, body] of [
+      [`/api/posts/${post.id}/take`, { author }],
       [`/api/posts/${post.id}/replies`, { author, message: "Yes" }],
       [`/api/posts/${post.id}/resolve`, { author }],
       ["/api/posts", { agent: author, message: "hi" }],

@@ -2,7 +2,7 @@
  * Names that say it is the human, or Board itself. Agents write under any name they like, and what is
  * answered in these is taken for the human's word.
  */
-const RESERVED = ["you", "your human", "my human", "human", "the human", "user", "the user", "owner", "the owner", "always yes", "you always yes", "expired"];
+const RESERVED = ["you", "your human", "my human", "human", "the human", "user", "the user", "owner", "the owner", "always yes", "you always yes", "expired", "board", "bodo"];
 /** What a question is closed by when the same agent asks a new one. */
 const REPLACED = "replaced by";
 
@@ -37,8 +37,14 @@ const ALONGSIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scrip
 /** Small capitals and other letters for writing down sounds, and signs that turn a text around. No name needs them. */
 const ODD = /[\u0250-\u02af\u1d00-\u1dbf\ua730\ua731\ua7ae\ua7af\u2c60-\u2c7f\u202a-\u202e\u2066-\u2069]/u;
 
-/** Why an agent can't go by a name, or null when it can. */
-export function whyNotName(name: string): string | null {
+/** How the board keeps a name. */
+export const keptName = (name: string): string => name.trim().slice(0, 80);
+
+/** Why an agent can't go by a name, or null when it can. What counts is what is left of it on the board. */
+export const whyNotName = (name: string): string | null =>
+  whyNot(keptName(name)) ?? whyNot(keptName(name.replace(/\s+/g, " ")));
+
+function whyNot(name: string): string | null {
   const plain = atAGlance(name);
   if (taken.has(plain) || plain.startsWith(atAGlance(REPLACED))) {
     return `"${name}" says that it is the human or Board itself, and this is an agent's key. Use your own name.`;

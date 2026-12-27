@@ -19,6 +19,7 @@ import type {
   WorkState,
 } from "../shared/types";
 import { boardHomeDir, ownFile } from "../shared/home";
+import { keptName } from "../shared/reserved-names";
 import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
 import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
@@ -408,7 +409,7 @@ export class BoardDb {
   createPost(input: CreatePostInput, fallbackHost: string, keyId: string | null = null): Post {
     const id = makeId("post");
     const createdAt = new Date().toISOString();
-    const agent = (input.agent || "agent").trim().slice(0, 80);
+    const agent = keptName(input.agent || "agent");
     const source: PostSource = input.source || "http";
     const hostName = (input.host || fallbackHost).trim().slice(0, 80);
     const host = input.rexBlock ? hostName.toLowerCase() : hostName;
@@ -1200,7 +1201,7 @@ export class BoardDb {
         `UPDATE posts SET taken_at = ?1, taken_by = ?2
          WHERE id = ?3 AND ${IS_HANDOFF} AND resolved_at IS NULL AND (taken_at IS NULL OR taken_at = '')`
       )
-      .run(new Date().toISOString(), by.trim().slice(0, 80), postId);
+      .run(new Date().toISOString(), keptName(by), postId);
     const post = this.getPost(postId);
     return post?.handoff ? { post, won: changes > 0 } : null;
   }
@@ -1424,7 +1425,7 @@ export class BoardDb {
 
     const id = input.id ?? makeId("rep");
     const createdAt = new Date().toISOString();
-    const author = (input.author || "human").trim().slice(0, 80);
+    const author = keptName(input.author || "human");
     const source: PostSource = input.source || "human";
     const message = input.message.trim();
 
@@ -2204,7 +2205,7 @@ export class BoardDb {
     /** What whoever set it up got in with, if they needed that. */
     keyId?: string | null;
   }): AgentHookSummary {
-    const agent = input.agent.trim().replace(/^@/, "").slice(0, 80);
+    const agent = hookName(input.agent);
     const now = new Date().toISOString();
     const events = normalizeHookEvents(input.events);
     const existing = this.getAgentHook(agent);
@@ -2259,7 +2260,7 @@ export class BoardDb {
 
   /** Internal server-only lookup for an agent's webhook including its signing secret. */
   getAgentHook(agent: string): StoredHook | null {
-    const name = agent.trim().replace(/^@/, "");
+    const name = hookName(agent);
     if (!name) return null;
     const row = this.db
       .query(`SELECT * FROM agent_hooks WHERE lower(agent) = lower(?1)`)
@@ -2268,7 +2269,7 @@ export class BoardDb {
   }
 
   deleteAgentHook(agent: string): boolean {
-    const name = agent.trim().replace(/^@/, "");
+    const name = hookName(agent);
     if (!name) return false;
     const { changes } = this.db
       .query(`DELETE FROM agent_hooks WHERE lower(agent) = lower(?1)`)
@@ -2277,7 +2278,7 @@ export class BoardDb {
   }
 
   recordHookDelivery(agent: string, status: number | null, error: string | null): void {
-    const name = agent.trim().replace(/^@/, "");
+    const name = hookName(agent);
     if (!name) return;
     this.db
       .query(
@@ -2314,6 +2315,9 @@ export class BoardDb {
     this.db.close();
   }
 }
+
+/** Whose web hook it is, written the same way whoever asks. Twice is the same as once. */
+const hookName = (agent: string) => keptName(agent.replace(/^[@\s]+/, "")).trimEnd();
 
 const VALID_HOOK_EVENTS: readonly HookEvent[] = ["reply", "handoff", "todo_done"];
 
