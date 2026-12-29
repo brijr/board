@@ -14,6 +14,7 @@ import { readTheme, setTheme, type Theme } from "../theme";
 import { Advanced, ByHand } from "./Advanced";
 import { AlwaysYes } from "./AlwaysYes";
 import { Computers, isAllowed, ranOut } from "./Computers";
+import { AboutDemo, DemoNote } from "./Demo";
 import { OtherNetworks } from "./OtherNetworks";
 import { PageTitle } from "./PageTitle";
 import { QuietHours } from "./QuietHours";
@@ -120,7 +121,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const refresh = () => void onRefresh();
   const offersApp = useOffersApp();
   const { access, refresh: refreshAccess } = useAccess();
-  const { devices, refresh: refreshDevices } = useDevices(state.confirm);
+  const { devices, refresh: refreshDevices } = useDevices(state.confirm, !state.demo);
   // From another network the lines without a key don't work
   const needsKey = Boolean(access?.you);
 
@@ -170,6 +171,7 @@ export function SettingsPage(props: SettingsPageProps) {
     hooks: <Webhooks hooks={hooks} onRefresh={refresh} />,
     manual: <ByHand prompt={prompt} boardUrl={boardUrl} />,
     networks: access && <OtherNetworks access={access} onRefresh={refreshAccess} />,
+    ...(state.demo && inDemo(props)),
   };
 
   const root = useRef<HTMLDivElement>(null);
@@ -199,6 +201,33 @@ export function SettingsPage(props: SettingsPageProps) {
     </div>
   );
 }
+
+/** What the pages say on a board of made-up agents, where there is nothing to set up. */
+const inDemo = ({ state, onRefresh, onOpen }: SettingsPageProps): Partial<Record<SettingsPageId, React.ReactNode>> => ({
+  // The iPhone app shows them by itself
+  ...(!inApp() && {
+    notifications: <DemoNote>Not in the demo. On your own Board, questions reach this device even when Board is closed.</DemoNote>,
+  }),
+  computers: (
+    <>
+      <Computers nodes={state.nodes} whenBusy={undefined} joinUrl={undefined} onRefresh={onRefresh} onOpen={onOpen} />
+      <DemoNote>
+        This one is made up. On your own Board you add a computer by running one line on it. Its T3 threads then show here
+        too, and you can answer them.
+      </DemoNote>
+    </>
+  ),
+  hooks: (
+    <DemoNote>Not in the demo. On your own Board, a web hook wakes an agent that doesn't run in T3 by calling a URL you give it.</DemoNote>
+  ),
+  manual: <DemoNote>Not in the demo. On your own Board, this has the lines to paste into Claude Code and other agents.</DemoNote>,
+  networks: (
+    <DemoNote>
+      Not in the demo. Your own Board only answers its own computer and your tailnet. Here you can open it to your home or
+      office network too, with a key for everyone from there.
+    </DemoNote>
+  ),
+});
 
 /** One page of the pile. It comes in from the side only the first time it shows, not when it is gone back to. */
 function Level({ covered, children }: { covered: boolean; children: React.ReactNode }) {
@@ -260,13 +289,15 @@ function FirstPage({ state, devices, settings, prompt, onChange, onOpen, onShort
 
   return (
     <>
+      {state.demo && <AboutDemo />}
       <SettingGroup title="This device">
         <SettingLink to="notifications" value={alertsEnabled ? "On" : "Off"} onOpen={onOpen} />
         <SettingRow title="Appearance" className="py-2" control={<ThemePicker />} />
         {inApp() && (
           <SettingRow
             title="Address"
-            hint={window.location.host}
+            // The app has one of its own on the demo, which says nothing to you
+            hint={state.demo ? "The demo" : window.location.host}
             className="py-2"
             control={
               <Button variant="outline" size="sm" onClick={() => tellApp("change-board")}>
@@ -288,7 +319,9 @@ function FirstPage({ state, devices, settings, prompt, onChange, onOpen, onShort
       </SettingGroup>
 
       <SettingGroup title="Agents">
-        {prompt ? (
+        {state.demo ? (
+          <SettingRow title="Connect an agent" hint="Not in the demo. On your own Board you paste one line into any agent." />
+        ) : prompt ? (
           <SettingRow
             title="Connect an agent"
             hint="Copies one line to paste into any agent."

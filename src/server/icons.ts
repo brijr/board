@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-const ICON_DIR = path.join(path.dirname(require.resolve("lucide-react/package.json")), "dist", "esm", "icons");
 const cache = new Map<string, string | null>();
 
 type IconNode = Array<[string, Record<string, string>]>;
@@ -12,7 +11,7 @@ const escape = (v: string) => v.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};
 export async function lucideSvg(name: string): Promise<string | null> {
   if (!/^[a-z0-9-]{1,64}$/.test(name)) return null;
   if (cache.has(name)) return cache.get(name)!;
-  const file = path.join(ICON_DIR, `${name}.mjs`);
+  const file = path.join(path.dirname(require.resolve("lucide-react/package.json")), "dist", "esm", "icons", `${name}.mjs`);
   let svg: string | null = null;
   if (existsSync(file)) {
     const { __iconData } = (await import(file)) as { __iconData?: { node: IconNode } };

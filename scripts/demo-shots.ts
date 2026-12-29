@@ -1,5 +1,6 @@
 // Made-up screenshots for the demo board: flat blocks that read as an app at a glance, drawn
 // straight into a PNG so the demo needs no image files.
+import type { Shot } from "../demo/posts";
 import { encodePng } from "./png";
 
 type Rgb = [number, number, number];
@@ -22,6 +23,9 @@ const ink = hex("#18181b");
 const line = hex("#e4e4e7");
 const soft = hex("#f4f4f5");
 const mute = hex("#a1a1aa");
+
+export const drawShot = ([kind, accent, seed]: Shot): Uint8Array =>
+  (kind === "phone" ? phoneShot : desktopShot)(accent, seed);
 
 /** A desktop page: header, sidebar, a heading and a grid of cards in the accent color. */
 export function desktopShot(accent: string, seed = 0): Uint8Array {

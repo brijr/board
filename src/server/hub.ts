@@ -155,6 +155,8 @@ export interface BoardHubOptions {
   previews?: PreviewOptions;
   /** How many minutes after a stop the human has to write back in T3 themselves before it alerts. */
   humanActiveWindowMinutes?: number;
+  /** A board of made-up agents that anybody can try, which says so. */
+  demo?: boolean;
 }
 
 export const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
@@ -324,6 +326,7 @@ export class BoardHub {
   private nodeOnlineTtlSeconds: number;
   private t3ActiveWindowMinutes: number;
   private notifyMacos: boolean;
+  private demo: boolean;
   readonly push: PushSender | null;
   private quiet: QuietHeld;
   readonly previews: LinkPreviews | null;
@@ -341,6 +344,7 @@ export class BoardHub {
     this.nodeOnlineTtlSeconds = opts.nodeOnlineTtlSeconds ?? 45;
     this.t3ActiveWindowMinutes = opts.t3ActiveWindowMinutes ?? 90;
     this.notifyMacos = opts.notifyMacos ?? false;
+    this.demo = opts.demo ?? false;
     this.push = opts.push ?? null;
     this.quiet = new QuietHeld(db, (items, waiting, reach) => this.tellHeld(items, waiting, reach));
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
@@ -740,6 +744,7 @@ export class BoardHub {
       undelivered,
       nodes,
       ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: this.settings(), confirm: this.openAsks() || undefined }),
+      ...(this.demo && { demo: true as const }),
     };
   }
 

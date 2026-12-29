@@ -57,6 +57,8 @@ export function trimStateForCache(state: BoardState): BoardState {
     stream: state.stream.slice(0, MAX_CACHED_STREAM_POSTS).map(stripPostDetails),
     undelivered: (state.undelivered ?? []).map(stripPostDetails),
     nodes: (state.nodes ?? []).map(stripNodeSyncedAt),
+    // Or the page takes it for a board of your own until it hears from it
+    ...(state.demo && { demo: state.demo }),
   };
 }
 

@@ -240,12 +240,13 @@ export class BoardDb {
   /** From when on to say so of what is written as the human, but not on a device of theirs. Null for never. */
   marksSince: string | null = null;
 
-  constructor(dbPath = defaultDbPath()) {
-    if (dbPath !== ":memory:") {
-      mkdirSync(path.dirname(dbPath), { recursive: true });
-      this.imageFiles = new ImageFiles(path.join(path.dirname(dbPath), "images"));
+  /** Where it is kept, or a database that is open already. */
+  constructor(from: string | Database = defaultDbPath()) {
+    if (typeof from === "string" && from !== ":memory:") {
+      mkdirSync(path.dirname(from), { recursive: true });
+      this.imageFiles = new ImageFiles(path.join(path.dirname(from), "images"));
     }
-    this.db = new Database(dbPath, { create: true });
+    this.db = typeof from === "string" ? new Database(from, { create: true }) : from;
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec("PRAGMA busy_timeout = 3000;");

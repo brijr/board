@@ -317,6 +317,9 @@ const inWords = (seconds: number) => {
   return `${n} ${unit}${n === 1 ? "" : "s"}`;
 };
 
+/** What the API asks about whoever calls it. */
+export type WhoCalls = Pick<Caller, "device" | "asHuman" | "mayChange" | "isEnough" | "unknown" | "certain">;
+
 /** Who a request is from, as far as Board can tell for itself. Only looked up when somebody asks. */
 export class Caller {
   /** What it sent to show which browser it is. */

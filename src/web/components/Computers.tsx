@@ -39,8 +39,8 @@ function accessText({ signIn }: T3NodeSummary, whenBusy: WhenBusy): string | nul
 
 interface ComputersProps extends Pick<BoardState, "nodes"> {
   whenBusy: WhenBusy;
-  /** Where a new one joins, or null from another network, where it needs a key first. */
-  joinUrl: string | null;
+  /** Where a new one joins, or null from another network, where it needs a key first. Undefined where none can. */
+  joinUrl: string | null | undefined;
   onRefresh: () => Promise<unknown>;
   onOpen: (id: SettingsPageId) => void;
 }
@@ -67,18 +67,20 @@ export function Computers({ nodes, whenBusy, joinUrl, onRefresh, onOpen }: Compu
           )}
         </SettingGroup>
       )}
-      <SettingGroup title="Add a computer">
-        {joinUrl ? (
-          <div className="pt-2">
-            <p className={cn(settingNote, "mb-3")}>
-              Its T3 threads then show here, and you can answer them. It needs Tailscale and Board installed.
-            </p>
-            <CodeSnippet title="Run this on that computer" code={`board join ${joinUrl}`} />
-          </div>
-        ) : (
-          <SettingLink to="networks" hint="It needs a key, which you make there." onOpen={onOpen} />
-        )}
-      </SettingGroup>
+      {joinUrl !== undefined && (
+        <SettingGroup title="Add a computer">
+          {joinUrl ? (
+            <div className="pt-2">
+              <p className={cn(settingNote, "mb-3")}>
+                Its T3 threads then show here, and you can answer them. It needs Tailscale and Board installed.
+              </p>
+              <CodeSnippet title="Run this on that computer" code={`board join ${joinUrl}`} />
+            </div>
+          ) : (
+            <SettingLink to="networks" hint="It needs a key, which you make there." onOpen={onOpen} />
+          )}
+        </SettingGroup>
+      )}
     </>
   );
 }

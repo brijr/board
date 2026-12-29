@@ -30,7 +30,7 @@ import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, quietNote, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
-import { type Caller, fromPage } from "./own-devices";
+import { fromPage, type WhoCalls } from "./own-devices";
 import type { Peer } from "./peers";
 import { notPicked } from "./picks";
 import { appQuestion, waitingNow } from "./push";
@@ -140,7 +140,7 @@ export async function handleApiRequest(
   url: URL,
   hub: BoardHub,
   peer: () => Promise<Peer | null>,
-  caller: Caller,
+  caller: WhoCalls,
   scope?: ScopeContext,
   /** The board as the caller reached it. */
   effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl,

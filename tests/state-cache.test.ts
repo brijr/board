@@ -133,6 +133,11 @@ describe("client state cache persistence (Safari WebApp WAL guard)", () => {
     expect(trimmed.nodes[0]?.syncedAt).toBe("");
   });
 
+  test("a saved demo is still one, so nothing on it is taken for a board of your own", () => {
+    expect(trimStateForCache({ ...makeState(), demo: true }).demo).toBe(true);
+    expect(trimStateForCache(makeState())).not.toHaveProperty("demo");
+  });
+
   test("does not write localStorage during continuous SSE ticks once bootstrapped", () => {
     const storage = createMemoryStorage();
     let clock = 1_000_000;

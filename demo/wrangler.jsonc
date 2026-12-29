@@ -1,0 +1,33 @@
+// The demo that anybody can try. How to put it online is in README.md next to this.
+{
+  "name": "board-demo",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // The same SQLite, which Cloudflare's servers can run
+  "alias": { "bun:sqlite": "./sqlite.ts" },
+  "build": { "command": "bun ../scripts/build-demo.ts" },
+  "assets": {
+    "directory": "../dist/demo-site/site",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    // The rest are files, which cost nothing to send
+    "run_worker_first": ["/", "/index.html", "/app.html", "/api/*", "!/api/images/*", "!/api/icons/*"]
+  },
+  "routes": [
+    { "pattern": "demo.board.systems", "custom_domain": true },
+    // An address of its own for every iPhone app. It needs a DNS record for *.board.systems
+    { "pattern": "*-demo.board.systems/*", "zone_name": "board.systems" }
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  // Logs would say who was here
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "VISITOR", "class_name": "Visitor" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Visitor"] }],
+  "kv_namespaces": [{ "binding": "KEPT" }],
+  "ratelimits": [
+    { "name": "PER_VISITOR", "namespace_id": "4401", "simple": { "limit": 300, "period": 60 } },
+    { "name": "EVERYBODY", "namespace_id": "4402", "simple": { "limit": 6000, "period": 60 } }
+  ]
+}

@@ -1,0 +1,241 @@
+/**
+ * One visitor's board: Board's own server with made-up agents on it. It is all in memory, and starts over
+ * every hour. Nothing leaves it, whatever a visitor or the code in here asks for.
+ */
+import { Database } from "bun:sqlite";
+import { handleApiRequest } from "../src/server/api";
+import { BoardDb } from "../src/server/db";
+import { BoardHub, byHuman, type HubEvent } from "../src/server/hub";
+import { sniffImage } from "../src/server/images";
+import { rejectCrossSite } from "../src/server/origin";
+import type { WhoCalls } from "../src/server/own-devices";
+import { PushSender } from "../src/server/push";
+import { STILL_NEEDED } from "../src/shared/tasks";
+import type { AccessState } from "../src/shared/access";
+import type { CreatePostInput, Reply, T3Thread } from "../src/shared/types";
+import { fill, HOST, minutesAgo, PretendT3, type T3Now } from "./fill";
+import { idleThreads, type Shot, threads } from "./posts";
+import { arrivals, finished, HEARD, HEARD_IN_THREAD, publicPosts, reactions, STILL } from "./public";
+
+/** How long anything a visitor does is kept, at most. */
+export const ROUND_MS = 60 * 60_000;
+/** More than anybody taps in an hour, and too little to keep things in. */
+const MOST_CHANGES = 400;
+/** The longest thing to write is a task's instructions. */
+export const MOST_BYTES = 48 * 1024;
+/** Where in the database the rest of a visit is. */
+const REST = "demo";
+
+/** What was drawn for a made-up screenshot. */
+export interface Picture {
+  id: string;
+  mime: string;
+  width: number;
+  height: number;
+}
+export type Pictures = Record<string, Picture>;
+export const pictureName = (shot: Shot): string => [shot[0], shot[1], shot[2] ?? 0].join(" ");
+
+/** What works in the demo as it does on any board. */
+const WORKS: Array<[methods: string, path: RegExp]> = [
+  ["GET", /^\/api\/(state|events|posts|search|push|push\/waiting|access|t3\/threads)$/],
+  ["GET", /^\/api\/(posts|sent)\/\w+$/],
+  ["POST", /^\/api\/(posts|tasks|images|settings|always-yes|t3\/action)$/],
+  ["POST", /^\/api\/posts\/\w+\/(replies|dismiss|resolve|todo|nudge)$/],
+  ["POST", /^\/api\/items\/[^/]+\/dismiss$/],
+  ["POST", /^\/api\/tasks\/\w+\/reopen$/],
+  ["PATCH DELETE", /^\/api\/tasks\/\w+$/],
+  // There is never one to end, and the app may ask for it
+  ["DELETE", /^\/api\/push\/subscription$/],
+];
+
+const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+export const refuse = (error: string, status = 403) => json({ error }, status);
+export const NOT_HERE = "That doesn't work in the demo. It does on a Board of your own.";
+
+/** Whoever is here is the human. There are no devices to tell apart, so nothing has to be confirmed on one. */
+const VISITOR: WhoCalls = {
+  certain: false,
+  device: async () => null,
+  isEnough: async () => true,
+  asHuman: async () => ({ device: "" }),
+  mayChange: async (_, apply) => (apply?.(), null),
+  unknown: async () => refuse(NOT_HERE),
+};
+
+export class Visit {
+  readonly hub: BoardHub;
+  /** Whether there is anything to keep. */
+  changed = false;
+  private db: Database;
+  private t3: PretendT3;
+  private changes: number;
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+
+  constructor(opts: {
+    /** Where the visitor sees it. */
+    url: string;
+    /** When this hour of theirs began. */
+    since: number;
+    pictures: Pictures;
+    /** What `save` gave, earlier in the same hour. */
+    saved?: Uint8Array | null;
+    /** For tests, which don't wait: how many milliseconds a second takes. */
+    second?: number;
+  }) {
+    this.second = opts.second ?? 1000;
+    this.db = opts.saved ? Database.deserialize(opts.saved) : new Database(":memory:");
+    const board = new BoardDb(this.db);
+    this.hub = new BoardHub(board, {
+      hubHost: HOST,
+      boardUrl: opts.url,
+      demo: true,
+      push: new PushSender(board, { allow: () => false }),
+      // Nobody checks in here, and what works keeps working for as long as this lasts
+      nodeOnlineTtlSeconds: ROUND_MS / 500,
+      presenceTtlMinutes: 180,
+      quietAfterMinutes: 180,
+      t3ActiveWindowMinutes: 180,
+      deliveryGraceMs: 2 * this.second,
+    });
+    const kept = opts.saved ? (JSON.parse(board.getSetting(REST)!) as { t3: T3Now; changes: number }) : null;
+    this.changes = kept?.changes ?? 0;
+    this.t3 = new PretendT3(this.hub, kept?.t3 ?? PretendT3.begin([...threads, ...idleThreads], [], opts.since), {
+      onSent: (thread, text) => this.wasSent(thread, text),
+      onStarted: (thread) => this.wasStarted(thread),
+    });
+    if (!kept) {
+      board.atomic(() => {
+        for (const { id, mime, width, height } of Object.values(opts.pictures)) {
+          // Only what it is: the picture itself is a file next to the page. Two that were drawn the same are one
+          this.db.query("INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, x'')").run(id, minutesAgo(0, opts.since), mime, width, height);
+        }
+        let n = 0;
+        fill(this.hub, publicPosts, { now: opts.since, name: () => `demo${++n}`, picture: (shot) => opts.pictures[pictureName(shot)]!.id });
+        this.t3.sync();
+      });
+      // Or the first look would announce them all
+      for (const { id } of this.hub.getState().needsYou) board.markAlertNotified(id);
+    }
+    this.hub.subscribe((event) => this.heard(event));
+  }
+
+  private second: number;
+
+  /** Whether something is about to happen by itself, so it can't be put away yet. */
+  get isBusy(): boolean {
+    return this.timers.size > 0 || this.hub.db.listDeliveries().some((d) => d.nextAt !== null);
+  }
+
+  async handle(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const { method } = req;
+    if (!WORKS.some(([methods, path]) => methods.split(" ").includes(method) && path.test(url.pathname))) return refuse(NOT_HERE);
+    const elsewhere = rejectCrossSite(req, this.hub.boardUrl);
+    if (elsewhere) return refuse(elsewhere);
+    if (url.pathname === "/api/access") return json({ addresses: [], you: null, entries: [] } satisfies AccessState);
+    // The app and the page always say where they are from, and an agent has nothing to do here
+    if (method !== "GET" && !req.headers.has("origin")) return refuse("Agents can't join the demo. They can join a Board of your own.");
+    if (method !== "GET") {
+      if (this.changes >= MOST_CHANGES) return refuse("That's a lot for one demo. It starts over within the hour.", 429);
+      this.changes++;
+      this.changed = true;
+    }
+    if (url.pathname === "/api/images") return this.lookAt(req);
+    if (method !== "GET") {
+      const text = await req.text();
+      if (text.length > MOST_BYTES) return refuse("That is too long for the demo.", 413);
+      req = new Request(req.url, { method, headers: req.headers, body: withoutCallback(text) });
+    }
+    return (await handleApiRequest(req, url, this.hub, async () => null, VISITOR)) ?? refuse(NOT_HERE);
+  }
+
+  /** The agents can't look at a picture, so only what kind and size it is gets noted. */
+  private async lookAt(req: Request): Promise<Response> {
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    const info = sniffImage(bytes);
+    if (!info) return refuse("That isn't a PNG, JPEG, GIF or WebP image.", 400);
+    const image = this.hub.db.saveImage(bytes, info);
+    this.db.query("UPDATE images SET data = x'' WHERE id = ?1").run(image.id);
+    return json({ ...image, url: `${this.hub.boardUrl}/api/images/${image.id}` }, 201);
+  }
+
+  /** The first time somebody looks at a new board, something comes in while they do. */
+  welcome(): void {
+    if (this.hub.db.getSetting("demo-welcome")) return;
+    this.hub.db.setSetting("demo-welcome", "1");
+    for (const { after, post } of arrivals) this.later(after, () => this.post(post));
+  }
+
+  /** Everything there is, to go on from in the same hour. */
+  save(): Uint8Array {
+    this.hub.db.setSetting(REST, JSON.stringify({ t3: this.t3.now, changes: this.changes }));
+    this.changed = false;
+    return this.db.serialize();
+  }
+
+  stop(): void {
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
+    this.hub.stop();
+    this.db.close();
+  }
+
+  // ------------------------------------------------------------ the agents
+
+  private later(seconds: number, run: () => void): void {
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      this.changed = true;
+      run();
+    }, seconds * this.second);
+    this.timers.add(timer);
+  }
+
+  private post({ shots, ...post }: CreatePostInput & { shots?: Shot[] }): void {
+    this.hub.createPost({ host: HOST, source: "mcp", ...post });
+  }
+
+  private heard({ type, data }: HubEvent): void {
+    if (type !== "reply") return;
+    const reply = data as Reply;
+    const post = byHuman(reply) && this.hub.db.getPost(reply.postId);
+    if (!post || post.agent === "you") return;
+    const { id, agent, repo, threadId, message } = post;
+    const says = (text: string) => this.hub.createReply({ postId: id, author: agent, message: text, source: "mcp" });
+    // One without a thread reads it when it looks at the board
+    if (!threadId) this.later(3, () => this.hub.pickedUp([id]));
+    if (reply.message === STILL_NEEDED) return this.later(6, () => says(STILL));
+    const reaction = reactions.find(({ about }) => message.startsWith(about));
+    const next = reaction?.answers[reply.message];
+    if (next) return this.later(7, () => this.post({ agent, repo, threadId, ...next }));
+    // In your own words, or a pick from several
+    if (post.resolvedAt && post.state !== "todo") this.later(6, () => says(HEARD));
+  }
+
+  private wasSent(thread: T3Thread, text: string): void {
+    // What was written on a post comes back from there
+    if (/^\[Board /.test(text)) return;
+    this.later(4, () => this.t3.goesOn(thread.id, { runStatus: "running", latestMessage: HEARD_IN_THREAD }));
+    this.later(16, () => this.t3.goesOn(thread.id, { runStatus: thread.runStatus }));
+  }
+
+  private wasStarted({ id, title, projectTitle }: T3Thread): void {
+    this.later(5, () => this.t3.goesOn(id, { latestMessage: "Reading the code" }));
+    this.later(12, () => this.t3.goesOn(id, { latestMessage: "Running the tests" }));
+    this.later(18, () => {
+      this.t3.goesOn(id, { runStatus: "completed", latestMessage: "Done." });
+      this.post({ agent: "claude", repo: projectTitle, state: "done", message: finished(title) });
+    });
+  }
+}
+
+/** Board calls that address when a post is answered, and the demo calls nobody. */
+function withoutCallback(text: string): string {
+  try {
+    const { callbackUrl: _, callbackSecret: __, ...rest } = JSON.parse(text) as Record<string, unknown>;
+    return JSON.stringify(rest);
+  } catch {
+    return text;
+  }
+}

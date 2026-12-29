@@ -470,6 +470,8 @@ export interface BoardState {
   heldPreviews?: string;
   /** Another one each time that something waits for the human to confirm it. Gone while nothing does. Primary board only. */
   confirm?: string;
+  /** Everything on it is made up, and starts over every hour. */
+  demo?: true;
 }
 
 export interface BoardSettings {

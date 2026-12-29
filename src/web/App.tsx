@@ -28,6 +28,7 @@ import { ago, formatCount, isActiveT3Status, isFailedT3Status, readStored, write
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { ConfirmBrowser } from "./components/ConfirmBrowser";
+import { DemoLine, useMadeUpLinks } from "./components/Demo";
 import { Logo } from "./components/Logo";
 import { lightFor } from "../shared/mark";
 import { showInTab } from "./tabIcon";
@@ -152,6 +153,7 @@ export function App() {
     setAlertsHint("");
     setTestHint(null);
   }, [page, path]);
+  useMadeUpLinks(state?.demo === true);
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
   const olderRef = useRef<((changed: string) => void) | null>(null);
@@ -559,7 +561,8 @@ export function App() {
   const live = state !== initialCachedState;
   const confirms = useConfirms({
     stamp: state?.confirm,
-    live,
+    // The demo has no devices to ask about
+    live: live && !state?.demo,
     onFirst: (id) => pendingItem === null && cardsRef.current?.offer(id),
   });
   /** Those you can see. */
@@ -1377,6 +1380,7 @@ export function App() {
             </Empty>
           ) : (
           <>
+            {state?.demo && !hasSearch && !searchOpen && <DemoLine />}
             {searchField}
             {!hasSearch && (
             <div className="mb-2 select-none">

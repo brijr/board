@@ -8,4 +8,4 @@ dist/
 .env.local
 relay/secrets.json
 relay/.dev.vars
-relay/.wrangler/
+.wrangler/

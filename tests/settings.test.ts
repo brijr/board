@@ -285,6 +285,15 @@ describe("in the iPhone app", () => {
     // Straight to Apple, or in a browser
     expect(says({})).not.toContain("pass through");
   });
+
+  test("on the demo there is a way out, and what has no use there says what it is for", () => {
+    const pages = walk({ state: board({ demo: true, nodes: [computer("studio", { state: "on", until: far })] }) });
+    expect(pages.first).toEqual(expect.arrayContaining(["This is a demo", "Get your own Board"]));
+    for (const id of ["notifications", "hooks", "manual"]) expect(pages[id]?.join(" ")).toContain("Not in the demo. On your own Board");
+    expect(pages.computers?.join(" ")).toContain("This one is made up.");
+    expect(pages.computers).not.toContain("Add a computer");
+    expect(walk().first).not.toContain("This is a demo");
+  });
 });
 
 /** A browser's history, which goes back a moment after it is asked to. */
