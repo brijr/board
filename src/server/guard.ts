@@ -11,6 +11,7 @@ import type { AccessKind, AccessState } from "../shared/access";
 import { whyNotName } from "../shared/reserved-names";
 import { type Access, Guesses, isFromLink, type Who } from "./access";
 import type { BoardHub } from "./hub";
+import { Caller, OwnDevices } from "./own-devices";
 import { saysTooBig } from "./images";
 import { rejectCrossSite, rejectOtherName } from "./origin";
 import { OwnNames } from "./own-names";
@@ -40,7 +41,8 @@ interface At {
   secure?: boolean;
 }
 
-export type Handler = (req: Request, server: Server, visit?: Visit) => Promise<Response>;
+/** `caller` says which device of the human's a request is from, if any. */
+export type Handler = (req: Request, server: Server, caller: Caller, visit?: Visit) => Promise<Response>;
 
 export interface GuardOptions {
   hub: BoardHub;
@@ -127,6 +129,8 @@ export interface Helper {
   key: string;
   /** One is from an earlier version and doesn't send it. */
   old: boolean;
+  /** There is one, so whatever else passes somebody on from here doesn't say for certain who it is. */
+  used?: boolean;
 }
 const HELPER_HEADER = "x-board-helper";
 
@@ -156,13 +160,18 @@ export class Guard {
   private connections = new Guesses(100);
   private names: OwnNames;
   private peers: PeerLookup;
+  readonly own: OwnDevices;
 
   constructor(private opts: GuardOptions) {
     this.peers = opts.peers ?? new PeerLookup();
+    this.own = new OwnDevices(opts.access, this.peers, opts.hub);
     this.names = opts.names ?? new OwnNames(this.peers);
     // Also while nobody calls, since alerts and web hooks go out without that
     this.timer = setInterval(() => {
-      if (opts.access.version() !== this.swept) this.sweep();
+      this.own.tick();
+      if (opts.access.version() === this.swept) return;
+      this.sweep();
+      opts.hub.changed();
     }, CHECK_MS);
     this.timer.unref?.();
   }
@@ -172,9 +181,21 @@ export class Guard {
     const answer = async (req: Request, server: Server): Promise<Response> => {
       const socketIp = bareIp(server.requestIP(req)?.address);
       const said = callerAddresses(req, socketIp, isThisComputer);
-      const stranger = await this.stranger(req, said, isThisComputer(socketIp));
+      const fromHere = isThisComputer(socketIp);
+      const { helper } = this.opts;
+      const vouched = fromHere && helper !== undefined && (helper.old || req.headers.get(HELPER_HEADER) === helper.key);
+      req.headers.delete(HELPER_HEADER);
+      const stranger = await this.stranger(said, vouched);
       const from = stranger ?? said[0]!;
-      if (!at.network && stranger === undefined) return this.atHome(req, server, handler, at.scope);
+      if (!at.network && stranger === undefined) {
+        const caller = this.own.caller(req, {
+          ip: said.every((ip) => ip === from) ? from : "",
+          certain: !fromHere || vouched || !helper?.used,
+          here: said.every(isThisComputer),
+          port: server.port ?? 0,
+        });
+        return caller.answer(await this.atHome(req, server, handler, caller, from, socketIp, at.scope));
+      }
       try {
         return await this.fromOutside(req, server, handler, socketIp, from, at);
       } catch (err) {
@@ -188,26 +209,42 @@ export class Guard {
   }
 
   /** The first of these addresses that isn't this computer's or on the tailnet. */
-  private async stranger(req: Request, addresses: string[], fromHere: boolean): Promise<string | undefined> {
-    const { helper } = this.opts;
-    const vouched = fromHere && helper !== undefined && (helper.old || req.headers.get(HELPER_HEADER) === helper.key);
-    req.headers.delete(HELPER_HEADER);
+  private async stranger(addresses: string[], vouched: boolean): Promise<string | undefined> {
     for (const ip of addresses) {
       if (isLoopback(ip) || (isTailnet(ip) && (vouched || (await this.peers.isOnTailnet(ip))))) continue;
       return ip;
     }
   }
 
-  private async atHome(req: Request, server: Server, handler: Handler, scope?: ScopeContext): Promise<Response> {
+  private async atHome(
+    req: Request,
+    server: Server,
+    handler: Handler,
+    caller: Caller,
+    from: string,
+    socketIp: string,
+    scope?: ScopeContext
+  ): Promise<Response> {
     const boardUrl = scope?.boardUrl ?? this.opts.hub.boardUrl;
     const refused = (await rejectOtherName(req, boardUrl, this.names)) ?? rejectCrossSite(req, boardUrl);
     if (refused) return refuse(403, refused);
     const url = new URL(req.url);
-    if (!isAccessPath(url.pathname)) return handler(req, server);
+    // A code from this computer lets a device in here too, when none is left to confirm it on
+    if (url.pathname === "/signin" && req.method === "GET" && !scope) return signInWithCode(200);
+    if (!isAccessPath(url.pathname)) return handler(req, server, caller);
     if (scope) return refuse(403, "Access is only for the primary board.");
     // The same way as everywhere else here: agents' tools don't send these
     const human = req.headers.has("origin") || req.headers.has("sec-fetch-site");
-    return this.manage(req, url, null, human);
+    if (url.pathname === "/api/access/signin") {
+      const typed = await this.readCode(req, from, socketIp);
+      if (typed instanceof Response) return typed;
+      if (!this.opts.access.spend(typed)) return this.wrongCode(typed, from, socketIp);
+      this.codes.forget(from);
+      await caller.admit();
+      this.opts.hub.changed();
+      return json({ ok: true });
+    }
+    return url.pathname.startsWith("/api/devices") ? this.own.handle(req, url.pathname, caller, human) : this.manage(req, url, null, human);
   }
 
   private async fromOutside(
@@ -275,12 +312,13 @@ export class Guard {
     if (!access.isLive(allowed.id)) return this.turnAway(req, url, false, true);
 
     const visit: Visit = { who: allowed, boardUrl, key: sent };
+    const caller = this.own.caller(passed, { ip: "", certain: false, here: false, port: server.port ?? 0, who: allowed });
     const res =
       isAccessPath(url.pathname) && allowed.kind === "person" && !at.scope
-        ? await this.manage(passed, url, allowed.id, true)
+        ? await (url.pathname.startsWith("/api/devices") ? this.own.handle(passed, url.pathname, caller, true) : this.manage(passed, url, allowed.id, true))
         : url.pathname === "/signin" && allowed.kind === "person"
           ? new Response(null, { status: 302, headers: { location: "/" } })
-          : await handler(passed, server, visit);
+          : await handler(passed, server, caller, visit);
 
     // A question can wait a minute for its answer, and the key can be gone by then
     if (!access.isLive(allowed.id)) {
@@ -314,27 +352,35 @@ export class Guard {
     return new Response(HOW_TO_GET_IN, { status: 401, headers: text });
   }
 
-  private async signIn(req: Request, from: string, socketIp: string, cookieName: string, secure: boolean): Promise<Response> {
-    const { access } = this.opts;
+  /** The code somebody typed, or why it isn't even looked at. */
+  private async readCode(req: Request, from: string, socketIp: string): Promise<string | Response> {
     if (req.method !== "POST") return refuse(405, "Send the code with POST.");
     if (Number(req.headers.get("content-length") ?? Infinity) > MAX_CODE_BODY) return refuse(413, "That is no code.");
     const { code } = ((await req.json().catch(() => null)) ?? {}) as { code?: unknown };
     if (typeof code !== "string") return refuse(400, "Body: `code` is required.");
-    // Somebody else at the same address can't keep out who has a link, and only what is short can be guessed
-    const guessable = !isFromLink(code);
+    // Somebody else at the same address can't keep out who has a link, and only what is short can be guessed.
     // From here on nothing else happens in between, so as many as there are at once, they are counted one by one
-    const wait = guessable ? Math.max(this.codes.wait(from), this.connections.wait(socketIp)) : 0;
-    if (wait > 0) return refuse(429, `Too many tries. Wait ${wait} seconds, or use a link.`, { "retry-after": String(wait) });
-    const made = access.redeem(code, deviceName(req.headers.get("user-agent")));
-    if (!made) {
-      if (guessable) {
-        this.codes.missed(from);
-        this.connections.missed(socketIp);
-      }
-      return refuse(401, "That code doesn’t work. It was used already, ran out, or has a typo.");
+    const wait = isFromLink(code) ? 0 : Math.max(this.codes.wait(from), this.connections.wait(socketIp));
+    return wait > 0 ? refuse(429, `Too many tries. Wait ${wait} seconds, or use a link.`, { "retry-after": String(wait) }) : code;
+  }
+
+  private wrongCode(code: string, from: string, socketIp: string): Response {
+    if (!isFromLink(code)) {
+      this.codes.missed(from);
+      this.connections.missed(socketIp);
     }
+    return refuse(401, "That code doesn’t work. It was used already, ran out, or has a typo.");
+  }
+
+  private async signIn(req: Request, from: string, socketIp: string, cookieName: string, secure: boolean): Promise<Response> {
+    const { access } = this.opts;
+    const code = await this.readCode(req, from, socketIp);
+    if (code instanceof Response) return code;
+    const made = access.redeem(code, deviceName(req.headers.get("user-agent")));
+    if (!made) return this.wrongCode(code, from, socketIp);
     this.codes.forget(from);
     access.used(made.id, from);
+    this.own.letInFrom(from, made.id);
     const res = json({ ok: true });
     res.headers.set("set-cookie", cookieOf(cookieName, made.key, secure || req.headers.get("origin")?.startsWith("https:") === true));
     return res;
@@ -468,7 +514,7 @@ async function whole(req: Request, pathname: string): Promise<Request | null> {
   return body && new Request(req.url, { method: req.method, headers: req.headers, body, signal: req.signal });
 }
 
-const isAccessPath = (pathname: string) => pathname === "/api/access" || pathname.startsWith("/api/access/");
+const isAccessPath = (pathname: string) => /^\/api\/(access|devices)(\/|$)/.test(pathname);
 
 /** Scripts can't read it, and other sites can't have it sent along. */
 const cookieOf = (name: string, key: string, secure: boolean) =>

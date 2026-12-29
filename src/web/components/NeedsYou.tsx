@@ -6,7 +6,8 @@ import { rexJumpCommand } from "../../shared/rex";
 import { lastWord, STILL_NEEDED } from "../../shared/tasks";
 import type { NeedsYouItem } from "../../shared/types";
 import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, sendAnswer, setAlwaysYes, t3Action } from "../api";
-import type { Card, Later } from "../cards";
+import { type Card, type Confirm, inOrder, type Later, type Question } from "../cards";
+import type { Said } from "../confirms";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
 import { useDrafts, useReplySheet, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
@@ -36,6 +37,7 @@ import { Gallery } from "./Gallery";
 import { useAnimateLayout, useFollowStack } from "./BoardMotion";
 import { CardActions, ReplyField, quietAction } from "./CardActions";
 import { CardStack, type Move } from "./CardStack";
+import { ConfirmCard } from "./ConfirmCard";
 import { ReplyForm } from "./ReplyForm";
 import { ReplySheet } from "./ReplySheet";
 import { SwipeCard } from "./SwipeCard";
@@ -56,6 +58,11 @@ interface NeedsYouProps {
   items: NeedsYouItem[];
   /** What can wait, under it. */
   later: Later[];
+  /** What to confirm on this device. */
+  confirms: Confirm[];
+  onConfirm: (item: Confirm, what: Said) => void;
+  /** Whether one of those can be seen. */
+  onSight: (id: string, inSight: boolean) => void;
   /** Lists everything that was found, and leaves the stack as it is. */
   searching: boolean;
   /** What is being looked at. Each project has a stack of its own. */
@@ -75,6 +82,8 @@ interface NeedsYouProps {
 export interface CardsHandle {
   /** Brings a card to the top of the stack, if it is one of these. */
   open(id: string): void;
+  /** The same for something to confirm, unless you are in the middle of an answer. */
+  offer(id: string): void;
   /** The same for one that is on its way back. */
   undone(id: string, byKey: boolean): void;
   /** Puts away what you are writing in, to show something else. The draft stays. */
@@ -95,15 +104,33 @@ async function copy(text: string, done: string) {
   say(copied ? done : "Could not copy", !copied);
 }
 
-const about = (item: Card) => aboutWhat(item.repo, plainText(item.message));
+const about = (item: Question) => aboutWhat(item.repo, plainText(item.message));
 
 /** Everything that waits on you, each on a card you answer it from: in a stack, or spread out in a list. */
-export function NeedsYou({ items, later: canWait, searching, scope, live, multiHost, defer, send, singleTaps, acting, ref }: NeedsYouProps) {
-  const cards: Card[] = [...items, ...canWait];
-  const ids = cards.map((i) => i.id);
+export function NeedsYou({
+  items,
+  later: canWait,
+  confirms,
+  onConfirm,
+  onSight,
+  searching,
+  scope,
+  live,
+  multiHost,
+  defer,
+  send,
+  singleTaps,
+  acting,
+  ref,
+}: NeedsYouProps) {
   const [spread, setSpread] = useState(() => readStored(SPREAD_KEY) === "spread");
   // Whatever comes or goes meanwhile, the card you are at looks the same and stays where it is
   const listed = searching || spread;
+  const questions: Question[] = [...items, ...canWait];
+  /** Those to confirm that are ahead of a list. */
+  const [first, setFirst] = useState<readonly string[]>([]);
+  const cards = inOrder(questions, confirms, listed, first);
+  const ids = cards.map((i) => i.id);
 
   const [stacks, setStacks] = useState<Record<string, Stack>>({});
   const stack = fit(stacks[scope] ?? NEW_STACK, ids);
@@ -136,12 +163,22 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
     cards.filter((i) => listed || i.id === stack.top).map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
   );
 
+  /** `yours` is whether you asked for it, so a tap right after it is meant. */
+  function open(id: string, yours = true) {
+    if (!ids.includes(id)) return;
+    if (yours) guard.expect();
+    move.current = "show";
+    animateLayout(() => {
+      setFirst((f) => [...f, id]);
+      change((s) => show(s, id));
+    });
+  }
+
   useImperativeHandle(ref, () => ({
-    open(id) {
-      if (!ids.includes(id)) return;
-      guard.expect();
-      move.current = "show";
-      animateLayout(() => change((s) => show(s, id)));
+    open: (id) => open(id),
+    offer(id) {
+      const at = ids.filter((other) => listed || other === stack.top);
+      if (replying === null && !at.some((other) => drafts[other]?.trim() || picked[other]?.length)) open(id, false);
     },
     undone(id, byKey) {
       setReplying(null);
@@ -165,11 +202,11 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
     root.current?.querySelector<HTMLElement>("[data-stack] > [data-nav-item]")?.focus(options);
   });
 
-  const answering = cards.find((i) => i.id === replying);
+  const answering = questions.find((i) => i.id === replying);
   // Answered somewhere else meanwhile
   if (replying && !answering) setReplying(null);
   /** What the sheet shows, which is still there to see as it goes. */
-  const last = useRef<{ to?: Card; text: string }>({ text: "" });
+  const last = useRef<{ to?: Question; text: string }>({ text: "" });
   if (answering) last.current = { to: answering, text: drafts[answering.id] ?? "" };
   const { to, text: written } = last.current;
   const writingOver = sheet && Boolean(answering);
@@ -199,7 +236,7 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   if (cards.length === 0) return replySheet;
 
   /** Opens a box to write in, and nothing else. */
-  function reply(e: React.MouseEvent<HTMLElement>, item: Card) {
+  function reply(e: React.MouseEvent<HTMLElement>, item: Question) {
     opener.current = e.currentTarget;
     const post = e.currentTarget.closest("[data-nav-item]");
     flushSync(() => setReplying(item.id));
@@ -239,9 +276,9 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   }
 
   // What you just wrote was in front of you too, though the board doesn't have it yet
-  const postTo = (item: Extract<Card, { kind: "post" }>, close = true) =>
+  const postTo = (item: Extract<Question, { kind: "post" }>, close = true) =>
     postTarget({ id: item.postId, replies: item.replies, resolvedAt: null }, close, [...acting.values()].map((a) => a.key));
-  const target = (item: Card, close = true) => (item.kind === "post" ? postTo(item, close) : answerTarget(item));
+  const target = (item: Question, close = true) => (item.kind === "post" ? postTo(item, close) : answerTarget(item));
 
   /** Whether a tap was meant for the card it landed on, and not for one that had just moved away. */
   function meant(e: React.MouseEvent): boolean {
@@ -250,10 +287,10 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   }
 
   /** T3's own approvals and questions are dealt with in T3. That a thread stopped is only news. */
-  const canDismiss = (item: Card) => item.kind === "post" || item.id.startsWith("t3stop:");
+  const canDismiss = (item: Question) => item.kind === "post" || item.id.startsWith("t3stop:");
 
   /** Closes a question without an answer, which its agent is told. */
-  function dismiss(item: Card, byKey = false) {
+  function dismiss(item: Question, byKey = false) {
     leaving(byKey);
     const it = { id: item.id, label: "Dismissed", about: about(item) };
     if (item.kind !== "post") return defer(it.id, it.label, () => dismissItem(item.id), it.about);
@@ -262,13 +299,20 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   }
 
   /** One-tap actions: gone at once, sent after the undo window. */
-  function act(e: React.MouseEvent, item: Card, label: string, run: (key: string) => Promise<void>) {
+  function act(e: React.MouseEvent, item: Question, label: string, run: (key: string) => Promise<void>) {
     if (!meant(e)) return;
     leaving(e.detail === 0);
     defer(item.id, label, run, about(item));
   }
 
-  function answer(e: React.MouseEvent, item: Card, text: string) {
+  /** Not one to take back: the browser that asked goes on at once. */
+  function confirm(e: React.MouseEvent, item: Confirm, what: Said) {
+    if (!meant(e)) return;
+    leaving(e.detail === 0);
+    onConfirm(item, what);
+  }
+
+  function answer(e: React.MouseEvent, item: Question, text: string) {
     if (!meant(e)) return;
     leaving(e.detail === 0);
     send({ id: item.id, label: answeredLabel(text), about: about(item), to: target(item), text });
@@ -293,13 +337,13 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   }
 
   /** Moves a question down to what can wait. */
-  function later(item: Extract<Card, { kind: "post" }>) {
+  function later(item: Extract<Question, { kind: "post" }>) {
     leaving(false);
     change((s) => (s.top === item.id ? putDown(s, ids) : s));
     defer(`later:${item.id}`, "Saved for later", () => deferToTodo(item.postId), about(item));
   }
 
-  function sendDraft(item: Card, enter: boolean) {
+  function sendDraft(item: Question, enter: boolean) {
     const text = (drafts[item.id] || "").trim();
     if (!text) return;
     setReplying(null);
@@ -316,7 +360,7 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
     });
   }
 
-  async function loadThreadPeek(item: Extract<Card, { kind: "post" }>) {
+  async function loadThreadPeek(item: Extract<Question, { kind: "post" }>) {
     if (!item.threadId) return;
     setThreadPeeks((p) => ({
       ...p,
@@ -344,13 +388,18 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
     }
   }
 
-  function toggleThreadPeek(item: Extract<Card, { kind: "post" }>) {
+  function toggleThreadPeek(item: Extract<Question, { kind: "post" }>) {
     const next = !openThreads[item.id];
     animateLayout(() => setOpenThreads((o) => ({ ...o, [item.id]: next })));
     if (next) void loadThreadPeek(item);
   }
 
-  function card(item: Card) {
+  function card(item: Card, up = true) {
+    if (item.kind === "confirm") {
+      return (
+        <ConfirmCard ask={item.ask} up={up} onAnswer={(e, what) => confirm(e, item, what)} onSight={(seen) => onSight(item.id, seen)} />
+      );
+    }
     const task = item.state === "todo" ? item : null;
     const isBlocked = item.state === "blocked";
     const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
@@ -703,7 +752,7 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
         {card(item)}
       </div>
     );
-    if (!canDismiss(item)) return body;
+    if (item.kind === "confirm" || !canDismiss(item)) return body;
     return (
       <SwipeCard
         onLater={item.kind === "post" && item.state !== "todo" ? () => later(item) : undefined}
@@ -768,7 +817,7 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
             under={under(stack, ids).map((id) => byId.get(id)!)}
             move={move}
             onTurn={() => look(1)}
-            onDismiss={canDismiss(top) ? () => dismiss(top) : undefined}
+            onDismiss={top.kind !== "confirm" && canDismiss(top) ? () => dismiss(top) : undefined}
             onSpread={() => setListed(true)}
           >
             {card}

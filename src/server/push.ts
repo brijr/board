@@ -27,7 +27,7 @@ export interface PushOptions {
 export interface PushMessage {
   title: string;
   body: string;
-  /** The Needs You item to open. */
+  /** The card to open. */
   item?: string;
   /** How many questions wait, for the number on the app's icon. */
   count?: number;
@@ -196,9 +196,9 @@ export class PushSender {
 
   /**
    * Returns why the subscription can't be used, or null when it was saved. `device` is the machine it
-   * came from, if the tailnet knows it.
+   * came from, if the tailnet knows it, and `known` which of the human's own devices.
    */
-  subscribe(input: unknown, device: string | null = null, keyId: string | null = null): string | null {
+  subscribe(input: unknown, device: string | null = null, keyId: string | null = null, known: string | null = null): string | null {
     const { endpoint, keys, showQuestion, topic } = (input ?? {}) as {
       endpoint?: unknown;
       keys?: Record<string, unknown>;
@@ -222,7 +222,7 @@ export class PushSender {
       device,
       ...(app && { topic: topic as string }),
       ...(typeof showQuestion === "boolean" && { showQuestion }),
-    }, keyId);
+    }, keyId, known);
     return null;
   }
 
@@ -284,6 +284,19 @@ export class PushSender {
     });
     await Promise.all([...inApp.values(), ...inBrowsers]);
     return [...missed].some((device) => !has.has(device));
+  }
+
+  /** Tells every device but `not` something that isn't a question from an agent, at once. Whoever calls it minds the quiet hours. */
+  async tell(message: Pick<PushMessage, "title" | "body" | "item">, not?: string): Promise<void> {
+    const subs = this.db.listPushSubscriptions().filter((sub) => !not || sub.device !== not);
+    const inApp = subs.filter(isApp).map((sub) => ({ device: sub.device, went: this.send(sub, message).then((refused) => refused === null) }));
+    const inBrowsers = subs.map(async (sub) => {
+      if (isApp(sub)) return;
+      // A phone with the app has the web app too, maybe. Only an alert that arrived there will do, since anybody can sign up an app
+      const there = await Promise.all(inApp.filter((app) => sub.device && app.device === sub.device).map((app) => app.went));
+      if (!there.includes(true)) await this.send(sub, message);
+    });
+    await Promise.all([...inApp.map((app) => app.went), ...inBrowsers]);
   }
 
   /**

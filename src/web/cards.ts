@@ -1,17 +1,43 @@
+import { CONFIRM, type DeviceAsk } from "../shared/devices";
 import { isTask } from "../shared/tasks";
 import type { NeedsYouItem, Post } from "../shared/types";
 import { isUndelivered } from "./fold";
 
-type Question = Extract<NeedsYouItem, { kind: "post" }>;
+type Asked = Extract<NeedsYouItem, { kind: "post" }>;
 
 /** A question that can wait, because its agent said so or you put it off. It has a card like any other. */
-export type Later = Omit<Question, "state"> & {
+export type Later = Omit<Asked, "state"> & {
   state: "todo";
   /** What you wrote on it didn't reach its agent, and can be sent again. */
   notSent?: boolean;
 };
 
-export type Card = NeedsYouItem | Later;
+export type Question = NeedsYouItem | Later;
+
+/** Something to confirm on this device: that a browser is yours. */
+export interface Confirm {
+  id: string;
+  kind: "confirm";
+  state: "needs-you";
+  ask: DeviceAsk;
+}
+
+export type Card = Question | Confirm;
+
+/** The newest first, since that is the one you just started. */
+export const confirmsFrom = (asks: DeviceAsk[]): Confirm[] =>
+  asks
+    .map((ask): Confirm => ({ id: `${CONFIRM}${ask.id}`, kind: "confirm", state: "needs-you", ask }))
+    .sort((a, b) => b.ask.until.localeCompare(a.ask.until));
+
+/**
+ * All cards in the order they wait. What there is to confirm comes next, since it is soon over. In a list it would push
+ * the others away from a finger there, so it goes last, unless it is in `first`.
+ */
+export const inOrder = (questions: Question[], confirms: Confirm[], listed: boolean, first: readonly string[]): Card[] =>
+  listed
+    ? [...confirms.filter((c) => first.includes(c.id)), ...questions, ...confirms.filter((c) => !first.includes(c.id))]
+    : [...confirms, ...questions];
 
 const asLater = (p: Post): Later => ({
   ...p,
@@ -27,7 +53,7 @@ const asLater = (p: Post): Later => ({
 });
 
 /** The questions among what the board has to do, and those put off a moment ago that it doesn't have there yet. The oldest first. */
-export function laterFrom(todos: Post[], putOff: Question[]): Later[] {
+export function laterFrom(todos: Post[], putOff: Asked[]): Later[] {
   const byId = new Map<string, Later>();
   for (const q of putOff) byId.set(q.id, { ...q, state: "todo", alwaysKind: undefined, askedAnyway: undefined });
   for (const p of todos) if (!isTask(p)) byId.set(`post:${p.id}`, asLater(p));

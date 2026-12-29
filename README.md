@@ -282,6 +282,23 @@ What a key can and can't do:
 
 The iPhone app can't sign in with a code yet. Use Safari there.
 
+### Your devices
+
+Board can tell which phones and browsers are yours. **Settings → Your devices** lists them.
+
+- An iPhone or iPad on your Tailscale account counts by itself once it opens Board.
+- A browser counts once you confirm it: it shows a number, and you tap that number on your phone, on a card in the feed. You do that once for each browser, and a restart, an update or a new address changes nothing. A browser whose data you cleared is confirmed again.
+- Without a phone on your Tailscale account, the first browser counts at once. The feed says so, and it confirms the next ones. While Tailscale doesn't answer, Board can't tell whether you have a phone, so only a browser on Board's own computer can be first.
+- A device that you signed in on [another network](#other-private-networks) counts too.
+
+When a device counts that you didn't confirm, the feed says so once, and your other devices get an alert, so you'd notice one that isn't yours. That goes for whatever came in with a link, and for a phone once you have another device. During quiet hours the alert waits until they are over.
+
+Only one browser on each computer can ask at a time, and your phone buzzes at most three times an hour for the same computer. During quiet hours it doesn't buzz at all, and the card is on the board. If something else on your computer asks before your browser does, tap **None of these**. After the second time, that computer can't ask for ten minutes.
+
+**Nothing left to confirm it on?** Run `board access invite` on the computer Board runs on, and open the link on the phone or browser. That always works, also after you removed your last device, when nobody is first again. `board access` lists your devices as well, and `board access remove <name>` ends one. Do that for an old iPad too, even if it never opened Board.
+
+**What Board can't tell apart.** Programs that run as you on Board's own computer: they can change its files, so they can also let themselves in, or make a link that lets in a browser somewhere else. An agent on another computer can get there too, by having Board start an agent on that computer. Whatever comes in with such a link shows up in the feed and in an alert, but Board doesn't stop it. How a phone is recognised depends on the address. With [a tailnet URL of its own](#give-board-its-own-tailnet-url-httpsboardtailnettsnet), Board knows for certain which device a request came from. With `tailscale serve`, which is what `board up` sets up, everything arrives through this computer, and Board has to take a program's word for where it came from. Any program here could then pass for your phone. If agents work on the computer that Board runs on, give Board its own URL.
+
 ### Access
 
 On this computer and your tailnet, whoever can reach the port can use the board, and through it start agents on every joined machine. From anywhere else they need a key. Four things to know:

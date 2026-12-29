@@ -4,7 +4,8 @@ import { ArrowDown, ChevronDown, CircleCheck, Loader2, Plus, Search, Settings, X
 import { cn } from "cn";
 import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
-import { laterFrom, type Card } from "./cards";
+import { laterFrom, type Question } from "./cards";
+import { useConfirmNotice, useConfirms } from "./confirms";
 import { useOlderPosts, withOlder } from "./feed";
 import { type BoardCopy, copyBoard, keepsHistory, slidePages, useSwipeBack } from "./back";
 import { alertText, type AlertText } from "../shared/alert";
@@ -26,6 +27,7 @@ import { readTheme } from "./theme";
 import { ago, formatCount, isActiveT3Status, isFailedT3Status, readStored, writeStored } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
+import { ConfirmBrowser } from "./components/ConfirmBrowser";
 import { Logo } from "./components/Logo";
 import { lightFor } from "../shared/mark";
 import { showInTab } from "./tabIcon";
@@ -60,6 +62,7 @@ import {
   enablePush,
   needsInstall,
   pushSupported,
+  useSignUp,
   setShowsQuestion,
   showsQuestion,
   testPush,
@@ -358,15 +361,10 @@ export function App() {
     return () => clearInterval(id);
   }, []);
 
+  useSignUp(alertsEnabled, () => setPushOn(true));
+
   useEffect(() => {
     if (!pushSupported() || inApp()) return;
-    // Covers alerts turned on before they worked while closed, and expired subscriptions
-    if (alertsEnabled && Notification.permission === "granted") {
-      enablePush().then(
-        () => setPushOn(true),
-        () => {}
-      );
-    }
     const onMessage = (ev: MessageEvent) => {
       if (ev.data?.type !== "open-item") return;
       setPendingItem(String(ev.data.item));
@@ -554,7 +552,22 @@ export function App() {
     return () => document.removeEventListener("visibilitychange", look);
   }, [page, heard, freshTasks, tasks.open]);
 
+  // The state saved from last time is cut short, so it can't say where older posts start
+  const live = state !== initialCachedState;
+  const confirms = useConfirms({
+    stamp: state?.confirm,
+    live,
+    onFirst: (id) => pendingItem === null && cardsRef.current?.offer(id),
+  });
+  /** Those you can see. */
+  const [confirmsSeen, setConfirmsSeen] = useState<readonly string[]>([]);
+  const seeConfirm = (id: string, inSight: boolean) =>
+    setConfirmsSeen((seen) => (seen.includes(id) === inSight ? seen : inSight ? [...seen, id] : seen.filter((other) => other !== id)));
+  useConfirmNotice(confirms.cards.find((c) => !confirmsSeen.includes(c.id)), (id) => openItemRef.current(id));
+
   const needsYouCount = openNeedsYou.length;
+  /** The app's icon has only the questions, which is what alerts count. */
+  const waitingCount = needsYouCount + confirms.cards.length;
   const needsYouIds = openNeedsYou.map((i) => i.id).join("\n");
 
   // One that is back at once, as when a phone wakes up, never shows
@@ -564,11 +577,14 @@ export function App() {
     const timer = setTimeout(() => setLost(true), LOST_AFTER_MS);
     return () => clearTimeout(timer);
   }, [connected]);
-  const light = lightFor(!lost, needsYouCount);
+  const light = lightFor(!lost, waitingCount);
   useEffect(() => showInTab(light), [light]);
 
   useEffect(() => {
-    document.title = needsYouCount > 0 ? `(${needsYouCount}) Board` : "Board";
+    document.title = waitingCount > 0 ? `(${waitingCount}) Board` : "Board";
+  }, [waitingCount]);
+
+  useEffect(() => {
     // A saved board can be older than the last alert, which brought a number of its own
     if (!heard) return;
     const nav = navigator as Navigator & {
@@ -666,8 +682,6 @@ export function App() {
     return map;
   }, [state, openNeedsYou, openLater, orderedNeedsYou]);
 
-  // The state saved from last time is cut short, so it can't say where older posts start
-  const live = state !== initialCachedState;
   const older = useOlderPosts(searchQuery, activeRepo, kind, live ? (state?.stream ?? null) : null, !scrolled && !page);
   // A post can drop off the end of the board while you are reading there, and its link with it
   const linksSeen = useRef<Record<string, LinkPreview>>({});
@@ -735,7 +749,7 @@ export function App() {
         ...said(p.replies)
       );
 
-    const waits = (i: Card) =>
+    const waits = (i: Question) =>
       ((i.kind === "t3-question" && i.repo === null) || matchRepo(i.repo)) &&
       matchText(i.title, i.message, i.actor, i.repo, i.host,
         ...(i.kind === "post"
@@ -744,7 +758,9 @@ export function App() {
     // Asking for one kind of post is asking for the feed
     const needsYou = kind ? [] : openNeedsYou.filter(waits);
     const later = kind ? [] : openLater.filter(waits);
-    const waiting = kind ? [...openNeedsYou, ...openLater].filter(waits).length : needsYou.length + later.length;
+    // Whatever project you look at. Only a search leaves them out
+    const toConfirm = tokens.length > 0 ? [] : confirms.cards;
+    const waiting = toConfirm.length + (kind ? [...openNeedsYou, ...openLater].filter(waits).length : needsYou.length + later.length);
     // They have a page of their own, and are here only when you look for one
     const found = tokens.length > 0 && !kind ? taskList(state, hidden, older.posts) : { open: [], done: [] };
     const isFound = (p: Post) => matchRepo(p.repo) && matchPost(p);
@@ -800,8 +816,8 @@ export function App() {
     const working =
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
-    return { needsYou, later, tasks, waiting, undelivered, t3Threads, agents, stream, working, failed };
-  }, [state, activeRepo, kind, openNeedsYou, openLater, orderedNeedsYou, hidden, searchQuery, older.posts]);
+    return { needsYou, later, toConfirm, tasks, waiting, undelivered, t3Threads, agents, stream, working, failed };
+  }, [state, activeRepo, kind, openNeedsYou, openLater, orderedNeedsYou, hidden, searchQuery, older.posts, confirms.cards]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
   const hasLiveWork = (filtered?.working ?? 0) > 0;
@@ -913,6 +929,7 @@ export function App() {
   /** Brings a question to the top of the stack, and the stack into view. */
   const openItem = (id: string) => {
     if (closePost(() => openItemRef.current(id))) return;
+    confirms.busy();
     cardsRef.current?.putAway();
     if (page) flushSync(closePage);
     const go = () => {
@@ -930,7 +947,10 @@ export function App() {
     };
     if (go()) return;
     // It is filtered out
-    flushSync(showEverything);
+    flushSync(() => {
+      showEverything();
+      clearSearch();
+    });
     go();
   };
 
@@ -944,7 +964,7 @@ export function App() {
   useEffect(() => {
     if (!pendingItem) return;
     const task = [...tasks.open, ...tasks.done].find((p) => `post:${p.id}` === pendingItem);
-    if (!task && ![...openNeedsYou, ...openLater].some((i) => i.id === pendingItem)) return;
+    if (!task && ![...openNeedsYou, ...openLater, ...confirms.cards].some((i) => i.id === pendingItem)) return;
     setPendingItem(null);
     // Outside the effect, where it can switch the page or the repo filter at once
     queueMicrotask(() => {
@@ -955,7 +975,7 @@ export function App() {
       };
       if (!closePost(go)) go();
     });
-  }, [pendingItem, openNeedsYou, openLater, tasks]);
+  }, [pendingItem, openNeedsYou, openLater, confirms.cards, tasks]);
 
   // By what you wrote, since you can write on a task again. "1" is from before that
   const isCleared = (p: Post) => ["1", lastSaid(p)?.id].includes(clearedAnswers[p.id] ?? "");
@@ -1309,7 +1329,7 @@ export function App() {
         <ProjectIconsContext.Provider value={projectIcons}>
         <ProjectLogosContext.Provider value={projectLogos}>
         <PreviewsContext.Provider value={previews}>
-        <WaitingContext.Provider value={needsYouCount}>
+        <WaitingContext.Provider value={waitingCount}>
         <BoardMotion known={known} scope={`${activeRepo} ${kind} ${page}`} onMissed={showMissed}>
           {page === "settings" && state ? (
             <SettingsPage
@@ -1425,6 +1445,9 @@ export function App() {
               ref={cardsRef}
               items={filtered.needsYou}
               later={filtered.later}
+              confirms={filtered.toConfirm}
+              onConfirm={(item, what) => void confirms.answer(item, what)}
+              onSight={seeConfirm}
               searching={hasSearch}
               scope={`${activeRepo ?? ""} ${kind ?? ""}`}
               live={live}
@@ -1498,12 +1521,13 @@ export function App() {
             onCreated={() => void fetchState()}
           />
           <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+          <ConfirmBrowser stamp={state.confirm} />
         </>
       )}
       <p className="sr-only" role="status">
-        {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
+        {state && (waitingCount === 1 ? "1 item needs you" : `${waitingCount} items need you`)}
       </p>
-      {state && <TabBar current={tab} waiting={needsYouCount} tasks={freshTasks} onSelect={selectTab} />}
+      {state && <TabBar current={tab} waiting={waitingCount} tasks={freshTasks} onSelect={selectTab} />}
     </div>
   );
 }

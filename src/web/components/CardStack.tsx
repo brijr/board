@@ -19,7 +19,8 @@ interface CardStackProps {
   /** Missing when there is nothing to dismiss about the top card. */
   onDismiss?: () => void;
   onSpread: () => void;
-  children: (item: Card) => React.ReactNode;
+  /** `up` is whether it is the top one. */
+  children: (item: Card, up: boolean) => React.ReactNode;
 }
 
 /** Cards rendered under the top one: two edges, and a third to take the place of the second. */
@@ -348,7 +349,7 @@ export function CardStack({ top, under, move, onTurn, onDismiss, onSpread, child
           )}
         >
           <div className="stack-surface" />
-          {i <= 1 && <div className={cn("stack-body overflow-clip rounded-2xl p-3", i > 0 && "h-full")}>{children(item)}</div>}
+          {i <= 1 && <div className={cn("stack-body overflow-clip rounded-2xl p-3", i > 0 && "h-full")}>{children(item, i === 0)}</div>}
         </div>
       ))}
       {under.length > 0 && (

@@ -9,6 +9,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { startBoardServer } from "../src/server/index";
 import { whereToListen } from "../src/server/network";
+import { peersIn, PeerLookup } from "../src/server/peers";
 import { inviteLink } from "../src/shared/access";
 import { getTailscaleInfo } from "../src/shared/tailscale";
 import type { CreatePostInput, T3SignInStatus, T3Thread, T3WorkflowQuestion } from "../src/shared/types";
@@ -365,6 +366,8 @@ function startScenario(s: Scenario, port: number): string {
     dbPath: ":memory:",
     hubHost: "studio",
     webDir,
+    // No phone of yours in it, so the first browser counts and can change everything
+    peers: flags.host === "127.0.0.1" ? new PeerLookup(async () => peersIn({})) : undefined,
   });
   const sql = hub.db.db;
   // The sign-in is by port, and here each one is a board of its own

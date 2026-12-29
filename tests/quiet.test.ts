@@ -5,8 +5,10 @@ import { BoardHub } from "../src/server/hub";
 import { PushSender } from "../src/server/push";
 import { isNight, quietAt } from "../src/server/quiet";
 import { alertText, quietText } from "../src/shared/alert";
+import { DEVICE_HEADER, type DevicesState } from "../src/shared/devices";
 import type { NeedsYouItem, QuietHours, T3NodeSyncPayload } from "../src/shared/types";
 import { b64, decrypt, ecdh, text } from "./sealed";
+import { from, PHONE, tailnet } from "./your-devices";
 
 const stops: Array<() => unknown> = [];
 afterEach(() => {
@@ -231,6 +233,35 @@ test("an older Board on the same database alerts what is held, and a newer one d
   expect(b.hub.settings().quietHours!.on).toBe(false);
   await b.go(june("01:05"));
   expect(b.heard).toEqual(["2 questions from the night"]);
+});
+
+test("a browser that says it is yours doesn't buzz in quiet hours, and its card is on the board", async () => {
+  const d = await devices(() => 201);
+  setSystemTime(june("02:00"));
+  const net = tailnet();
+  const b = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", maintenance: false, peers: net.peers, push: { allow: () => true } });
+  stops.push(() => b.stop());
+  b.helper.used = true;
+  b.hub.setQuietHours(NEW_YORK);
+  for (const { endpoint, p256dh, auth, device } of d.db.listPushSubscriptions()) b.hub.push!.subscribe({ endpoint, keys: { p256dh, auth } }, device);
+  const base = `http://127.0.0.1:${b.server.port}`;
+  const send = (path: string, body: object, headers: Record<string, string>) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  await fetch(`${base}/api/devices`, { headers: from(b, PHONE) });
+
+  b.hub.createPost({ agent: "ada", repo: "shop", state: "needs-you", message: "Ship it?" });
+  const asked = await send("/api/devices/ask", {}, from(b, "100.64.0.2"));
+  const { mine } = (await asked.json()) as { mine: { id: string; number: number } };
+  await Bun.sleep(100);
+  expect(d.got).toEqual([]);
+  const known = (await (await fetch(`${base}/api/devices`, { headers: from(b, PHONE) })).json()) as DevicesState;
+  expect(known.asks.map((a) => a.id)).toEqual([mine.id]);
+
+  // In the morning the next one does
+  await send("/api/devices/cancel", {}, { ...from(b, "100.64.0.2"), [DEVICE_HEADER]: asked.headers.get(DEVICE_HEADER)! });
+  setSystemTime(june("12:00"));
+  await send("/api/devices/ask", {}, from(b, "100.64.0.2"));
+  await until(() => d.got.filter((g) => g.title === "Is this you?").length === 2);
 });
 
 /** Two devices whose push service does what `answer` says. */

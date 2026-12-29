@@ -12,7 +12,7 @@ import { callerAddresses, Guard, type GuardOptions, keyMay, type Server } from "
 import type { BoardHub } from "../src/server/hub";
 import { runDailyMaintenance } from "../src/server/maintenance";
 import { namesOfThis, OwnNames } from "../src/server/own-names";
-import { type Peer, PeerLookup, peersIn } from "../src/server/peers";
+import { type Peer, PeerLookup, peersFrom, peersIn } from "../src/server/peers";
 import { sendWebhook, type WebhookPayload } from "../src/server/webhook";
 import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post, PostAnswer } from "../src/shared/types";
@@ -91,6 +91,12 @@ const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: stri
   "/api/access/remove": { agent: [], person: ["POST"] },
   "/api/always-yes": { agent: [], person: ["POST"] },
   "/api/decisions": { agent: ["GET"], person: [] },
+  "/api/devices": { agent: [], person: ["GET"] },
+  "/api/devices/answer": { agent: [], person: ["POST"] },
+  "/api/devices/ask": { agent: [], person: ["POST"] },
+  "/api/devices/cancel": { agent: [], person: ["POST"] },
+  "/api/devices/remove": { agent: [], person: ["POST"] },
+  "/api/devices/restore": { agent: [], person: ["POST"] },
   "/api/events": { agent: ["GET"], person: [] },
   "/api/events/agent": { agent: ["GET"], person: [] },
   "/api/health": { agent: ["GET"], person: [], machine: ["GET"] },
@@ -609,6 +615,20 @@ test("nobody on the tailnet is kept out because the list is old, or because Tail
   // Without names on the tailnet the addresses still count
   const unnamed = new PeerLookup(async () => peersIn({ Self: { TailscaleIPs: ["100.64.0.1"] }, Peer: { a: { DNSName: "", TailscaleIPs: ["100.64.0.2"] } } }));
   expect([await unnamed.isOnTailnet("100.64.0.2"), await unnamed.isOnTailnet("100.64.0.3"), await unnamed.find("100.64.0.2"), await unnamed.hasNamed("")]).toEqual([true, false, null, false]);
+});
+
+test("what Tailscale lists only counts while it is connected", async () => {
+  // It goes on listing what it knew when it is off, and can be on another account by then
+  const list = {
+    Self: { ID: "n1", DNSName: "studio.example.ts.net.", OS: "macOS", UserID: 1, TailscaleIPs: ["100.64.0.1"] },
+    Peer: { a: { ID: "n9", DNSName: "iphone.example.ts.net.", OS: "iOS", UserID: 1, TailscaleIPs: ["100.64.0.9"] } },
+  };
+  let state: string | undefined = "Running";
+  const peers = new PeerLookup(async () => peersFrom(JSON.stringify({ BackendState: state, ...list })), 0);
+  expect([(await peers.phones())?.length, await peers.at("100.64.0.9"), await peers.isOnTailnet("100.64.0.3")]).toMatchObject([1, { name: "iphone", phone: true }, false]);
+  for (state of ["Stopped", "Starting", "NeedsLogin", "NoState", undefined]) {
+    expect([await peers.phones(), await peers.at("100.64.0.9", true), await peers.isOnTailnet("100.64.0.3")]).toEqual([undefined, undefined, true]);
+  }
 });
 
 test("the board's own helper vouches for callers on its tailnet, and nobody can pass for it", async () => {

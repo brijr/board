@@ -9,6 +9,7 @@ export const SETTINGS_PAGES = {
   notifications: "Notifications",
   busy: "When an agent is busy",
   approvals: "Approvals",
+  devices: "Your devices",
   computers: "Computers",
   advanced: "Advanced",
   hooks: "Web hooks",

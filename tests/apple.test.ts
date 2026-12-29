@@ -13,6 +13,7 @@ import { encryptPush } from "../src/server/push";
 import { alertAnswers } from "../src/shared/alert";
 import type { NeedsYouItem } from "../src/shared/types";
 import { b64, decrypt, ecdh, keyPair, text } from "./sealed";
+import { from, PHONE as YOUR_PHONE, tailnet, yourBrowser } from "./your-devices";
 
 const TOPIC = "com.example.board";
 const PHONE = `apple:${"a1".repeat(32)}`;
@@ -67,7 +68,7 @@ async function appleKey(): Promise<{ apple: AppleKey; publicKey: CryptoKey }> {
   return { apple: { key, keyId: "ABC123DEFG", team: "TEAM123456" }, publicKey: pair.publicKey };
 }
 
-async function board(answer?: (sent: Sent) => [number, string?]) {
+async function board(answer?: (sent: Sent) => [number, string?], peers?: PeerLookup) {
   const sent: Sent[] = [];
   const inBrowser: string[] = [];
   const { apple, publicKey } = await appleKey();
@@ -88,7 +89,7 @@ async function board(answer?: (sent: Sent) => [number, string?]) {
     port: 0,
     dbPath: ":memory:",
     hubHost: "studio",
-    peers: new PeerLookup(async () => new Map([
+    peers: peers ?? new PeerLookup(async () => new Map([
       ["100.64.0.1", { name: "iphone", self: false }],
       ["100.64.0.2", { name: "laptop", self: false }],
       ["100.64.0.9", { name: "", self: false }],
@@ -299,6 +300,109 @@ test("a phone gets a new name from Apple and the old one is dropped", async () =
   await b.register({ endpoint: `apple:${"c3".repeat(32)}` }, "100.64.0.9");
   await b.register({ endpoint: `apple:${"d4".repeat(32)}` }, "100.64.0.9");
   expect(b.running.db.listPushSubscriptions().map((s) => s.endpoint)).toEqual([`apple:${"d4".repeat(32)}`]);
+});
+
+test("nobody's sign-ups take away those of your devices, neither the app's nor a browser's", async () => {
+  const net = tailnet();
+  net.nodes.theirs = net.node("nTheirs", "iphone", "iOS", "100.64.1.4", { DNSName: "iphone.other.ts.net.", UserID: 2 });
+  const b = await board(undefined, net.peers);
+  b.running.helper.used = true;
+  const subscribe = async (as: Record<string, string>, over: object) => {
+    const res = await fetch(`http://127.0.0.1:${b.running.server.port}/api/push/subscription`, {
+      method: "POST", headers: { "content-type": "application/json", ...as }, body: JSON.stringify({ ...registration, ...over }),
+    });
+    expect(res.status).toBe(201);
+  };
+  const newKeys = async () => {
+    const pair = (await crypto.subtle.generateKey(ecdh, true, ["deriveBits"])) as CryptoKeyPair;
+    return { p256dh: text(await crypto.subtle.exportKey("raw", pair.publicKey)), auth: sealed.phone.auth };
+  };
+  let keys = await newKeys();
+  const web = (name: string) => ({ endpoint: `${b.browser}/${name}`, topic: undefined, keys });
+  const app = (n: number) => ({ endpoint: `apple:${n.toString(16).padStart(64, "0")}`, keys });
+  const yours = from(b.running, YOUR_PHONE);
+  const kept = () => b.running.db.listPushSubscriptions().map((s) => s.endpoint);
+
+  // From before Board knew whose it was, with the name that Tailscale has for it
+  b.running.db.savePushSubscription({ endpoint: `${b.browser}/before`, ...keys, device: "iphone" });
+  await subscribe(yours, {});
+  await subscribe(yours, web("phone"));
+  await subscribe(yourBrowser(b.running), web("here"));
+  const others = [
+    from(b.running, "100.64.0.2"),
+    // With the same name, on another tailnet
+    from(b.running, "100.64.1.4"),
+    // On Board's own computer, whatever it says
+    {}, { "x-forwarded-for": YOUR_PHONE }, { ...yours, "x-board-helper": "guess" }, { ...yours, "x-real-ip": "100.64.0.2" },
+  ];
+  let n = 0;
+  for (const other of others) {
+    keys = await newKeys();
+    for (let i = 0; i < 7; i++) {
+      await subscribe(other, app(++n));
+      await subscribe(other, web(`made-up-${n}`));
+    }
+  }
+  expect(kept()).toEqual(expect.arrayContaining([PHONE, `${b.browser}/phone`, `${b.browser}/before`, `${b.browser}/here`]));
+  // The laptop's few, and those that can't be told apart
+  expect(kept()).toHaveLength(4 + 5 + 5);
+
+  // A phone still replaces its own, and its browser stays quiet while the app has it
+  await subscribe(yours, { endpoint: `apple:${"b2".repeat(32)}` });
+  expect(kept()).not.toContain(PHONE);
+  b.inBrowser.length = 0;
+  await b.running.hub.push!.tell({ title: "New device", body: "Safari on laptop counts as you now." });
+  expect(b.sent.map((s) => s.path)).toContain(`/3/device/${"b2".repeat(32)}`);
+  expect(b.inBrowser).not.toContain("/phone");
+  // Nor does an app that has its name take its place
+  const mine = b.running.db.listPushSubscriptions().find((s) => s.topic === TOPIC && s.device === "iphone")!;
+  b.running.db.savePushSubscription({ ...mine, endpoint: app(++n).endpoint });
+  expect(kept()).toContain(mine.endpoint);
+  for (let i = 0; i < 7; i++) await subscribe(yours, web(`phone-${i}`));
+  expect(kept().filter((e) => e.includes("/phone"))).toHaveLength(5);
+});
+
+test("a browser only stays quiet when the app beside it had the alert, whatever signs up under its name", async () => {
+  const b = await board(({ path }) => (path.includes("e5e5") ? [400, "BadDeviceToken"] : [200]));
+  const laptop = "100.64.0.2";
+  await b.register({ endpoint: `${b.browser}/laptop`, topic: undefined }, laptop);
+  await b.register({ endpoint: `apple:${"e5".repeat(32)}` }, laptop);
+  const tell = () => b.running.hub.push!.tell({ title: "New device", body: "Safari on laptop counts as you now." });
+  await tell();
+  expect([b.sent.length > 0, b.inBrowser]).toEqual([true, ["/laptop"]]);
+  // Beside an app that has it, one that hasn't changes nothing
+  await b.register({}, "100.64.0.1");
+  await b.register({ endpoint: `${b.browser}/phone`, topic: undefined }, "100.64.0.1");
+  b.running.db.savePushSubscription({ ...registration.keys, endpoint: `apple:${"e5".repeat(32)}`, topic: "com.example.other", device: "iphone" });
+  b.inBrowser.length = 0;
+  await tell();
+  expect(b.inBrowser).toEqual(["/laptop"]);
+});
+
+test("a device of yours stays marked as yours when it signs up again without what Board knows it by", async () => {
+  const b = await board();
+  const base = `http://127.0.0.1:${b.running.server.port}`;
+  const browser = yourBrowser(b.running);
+  const subscribe = async (as: Record<string, string>, endpoint: string) => {
+    const { p256dh } = registration.keys;
+    const res = await fetch(`${base}/api/push/subscription`, {
+      method: "POST", headers: { "content-type": "application/json", ...as }, body: JSON.stringify({ endpoint, keys: { p256dh, auth: sealed.phone.auth } }),
+    });
+    expect(res.status).toBe(201);
+  };
+  await subscribe(browser, `${b.browser}/mine`);
+  await subscribe({ origin: base }, `${b.browser}/mine`);
+  // As many as there is room for from that computer, and more
+  for (let i = 0; i < 9; i++) await subscribe({ origin: base }, `${b.browser}/other-${i}`);
+  expect(b.running.db.listPushSubscriptions().map((s) => s.endpoint)).toContain(`${b.browser}/mine`);
+});
+
+test("a device that is named isn't told", async () => {
+  const b = await board();
+  await b.register();
+  await b.register({ endpoint: `${b.browser}/laptop`, topic: undefined }, "100.64.0.2");
+  await b.running.hub.push!.tell({ title: "New device", body: "iphone counts as you now." }, "iphone");
+  expect([b.sent.length, b.inBrowser]).toEqual([0, ["/laptop"]]);
 });
 
 test("the right one of Apple's servers is found and remembered, and a phone neither knows is dropped", async () => {

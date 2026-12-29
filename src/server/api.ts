@@ -3,7 +3,7 @@ import { noRoomNote } from "../shared/choices";
 import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
-import { keptName } from "../shared/reserved-names";
+import { keptName, whyNotBoards } from "../shared/reserved-names";
 import { linkTitle, readTask } from "../shared/links";
 import { DONE, isOwnTask, isQuestion, isTask, NOT_DONE } from "../shared/tasks";
 import type {
@@ -29,6 +29,7 @@ import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, quietNote, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
+import type { Caller } from "./own-devices";
 import type { Peer } from "./peers";
 import { notPicked } from "./picks";
 import { appQuestion, waitingNow } from "./push";
@@ -119,10 +120,10 @@ const withoutOwn = (state: BoardState): BoardState => ({
   doneTasks: state.doneTasks?.filter((p) => !isOwnTask(p)),
 });
 
-/** The name an agent gives itself. "you" is the human, and only the board itself can say that. */
+/** The name an agent gives itself. "you" is the human, which only a browser on the board can say, and "Board" is Board. */
 function agentName(raw: unknown): string | null {
   const name = typeof raw === "string" ? keptName(raw.replace(/\s+/g, " ")) : "";
-  return name && name.toLowerCase() !== "you" ? name : null;
+  return name && name.toLowerCase() !== "you" && !whyNotBoards(name) ? name : null;
 }
 
 async function readJson<T>(req: Request): Promise<T | null> {
@@ -138,6 +139,7 @@ export async function handleApiRequest(
   url: URL,
   hub: BoardHub,
   peer: () => Promise<Peer | null>,
+  caller: Caller,
   scope?: ScopeContext,
   /** The board as the caller reached it. */
   effectiveBoardUrl = scope ? scope.boardUrl : hub.boardUrl,
@@ -818,6 +820,8 @@ export async function handleApiRequest(
     if (!onBoard) {
       const existing = hub.db.getPost(postId);
       if (!existing || isOwnTask(existing)) return json({ error: "Post not found" }, 404);
+      const notTheirs = whyNotBoards(reply.author ?? "");
+      if (notTheirs) return json({ error: notTheirs }, 403);
       // It is written there, but only its own agent and the human can close it
       if (reply.resolve && whyNotClose(hub, existing, reply.author, who)) reply.resolve = false;
     }
@@ -1000,7 +1004,9 @@ export async function handleApiRequest(
       const body = await readJson<Record<string, unknown>>(req);
       const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
       if (pathname === "/api/push/subscription" && req.method === "POST") {
-        const error = hub.push.subscribe(body, (await peer())?.name, who?.id);
+        // On somebody else's tailnet the same name is another device
+        const at = caller.certain ? await peer() : null;
+        const error = hub.push.subscribe(body, at?.elsewhere ? null : at?.name, who?.id, (await caller.device())?.id);
         return error ? badRequest(error) : json({ ok: true }, 201);
       }
       if (pathname === "/api/push/subscription" && req.method === "DELETE") {

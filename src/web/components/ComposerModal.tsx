@@ -2,9 +2,9 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import React, { useEffect, useId, useMemo, useState } from "react";
 import type { AgentHookSummary, T3NodeSummary, WorkState } from "../../shared/types";
-import { errorText, t3Action } from "../api";
+import { errorText, t3Action, writeNote } from "../api";
 import { useCover } from "../tabs";
-import { parseErrorResponse, readStored, writeStored } from "../utils";
+import { readStored, writeStored } from "../utils";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 import {
@@ -176,20 +176,13 @@ export function ComposerModal({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/posts", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          agent: "you",
-          source: "human",
-          host: hubHost,
-          repo: noteRepo.trim() || null,
-          to: noteTo.trim() || null,
-          state: noteState,
-          message: noteMessage.trim(),
-        }),
+      await writeNote({
+        host: hubHost,
+        repo: noteRepo.trim() || null,
+        to: noteTo.trim() || null,
+        state: noteState,
+        message: noteMessage.trim(),
       });
-      if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not post note"));
       writeStored(MODE_KEY, "note");
       setNoteMessage("");
       setNoteTo("");

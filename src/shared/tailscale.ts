@@ -1,12 +1,15 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
+import { setting } from "./home";
 
 const MACOS_TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 /** Finds the Tailscale CLI, including macOS Tailscale.app when not symlinked on PATH. */
-export const tailscaleBin = (): string => findTailscale() ?? "tailscale";
+export const tailscaleBin = (): string => setting("TAILSCALE_BIN") ?? findTailscale() ?? "tailscale";
 
 function findTailscale(): string | null {
+  const said = setting("TAILSCALE_BIN");
+  if (said) return existsSync(said) ? said : null;
   const onPath = Bun.which("tailscale");
   if (onPath) return onPath;
   return process.platform === "darwin" && existsSync(MACOS_TAILSCALE_APP) ? MACOS_TAILSCALE_APP : null;

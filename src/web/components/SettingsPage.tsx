@@ -1,9 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
+import type { DevicesState } from "../../shared/devices";
 import { setupPrompt } from "../../shared/prompt";
 import type { BoardSettings, BoardState } from "../../shared/types";
 import { useAccess } from "../access";
 import { changeSettings, errorText } from "../api";
+import { useDevices } from "../device";
 import { haptic } from "../haptics";
 import { say } from "../notices";
 import { inApp, tellApp } from "../native";
@@ -20,6 +22,7 @@ import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { Kbd } from "./ui/kbd";
 import { Webhooks } from "./Webhooks";
+import { YourDevices } from "./YourDevices";
 
 export interface TestHint {
   text: string;
@@ -115,6 +118,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const refresh = () => void onRefresh();
   const offersApp = useOffersApp();
   const { access, refresh: refreshAccess } = useAccess();
+  const { devices, refresh: refreshDevices } = useDevices(state.confirm);
   // From another network the lines without a key don't work
   const needsKey = Boolean(access?.you);
 
@@ -145,6 +149,7 @@ export function SettingsPage(props: SettingsPageProps) {
     ),
     busy: <WhenBusy {...computers} onChange={(whenBusy) => void change({ whenBusy })} onOpen={onOpen} />,
     approvals: <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={refresh} />,
+    devices: devices && <YourDevices devices={devices} onRefresh={refreshDevices} />,
     computers: (
       <Computers {...computers} joinUrl={needsKey ? null : boardUrl} onRefresh={onRefresh} onOpen={onOpen} />
     ),
@@ -184,7 +189,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {id ? (
               pages[id]
             ) : (
-              <FirstPage {...props} settings={settings} prompt={needsKey ? null : prompt} onChange={(pick) => void change(pick)} />
+              <FirstPage {...props} devices={devices} settings={settings} prompt={needsKey ? null : prompt} onChange={(pick) => void change(pick)} />
             )}
           </Level>
         );
@@ -233,17 +238,20 @@ function useFocusOnPage(root: React.RefObject<HTMLElement | null>, path: readonl
 }
 
 interface FirstPageProps extends SettingsPageProps {
+  /** Null on a board that doesn't say. */
+  devices: DevicesState | null;
   settings: Partial<BoardSettings>;
   /** The line for an agent, or null where one needs a key. */
   prompt: string | null;
   onChange: (pick: Partial<BoardSettings>) => void;
 }
 
-function FirstPage({ state, settings, prompt, onChange, onOpen, onShortcuts, alertsEnabled }: FirstPageProps) {
+function FirstPage({ state, devices, settings, prompt, onChange, onOpen, onShortcuts, alertsEnabled }: FirstPageProps) {
   const { agentsWake, whenBusy } = settings;
   const { nodes } = state;
   const online = nodes.filter((n) => n.online).length;
   const always = state.alwaysYes?.length ?? 0;
+  const known = devices?.devices.filter((d) => !d.off).length ?? 0;
   // Only while it makes a difference
   const over = whenBusy === "now" ? nodes.filter(ranOut) : [];
   const waitsForYou = whenBusy === "now" && over.length === 0 && !nodes.some(isAllowed);
@@ -316,6 +324,9 @@ function FirstPage({ state, settings, prompt, onChange, onOpen, onShortcuts, ale
       </SettingGroup>
 
       <SettingGroup>
+        {devices && (
+          <SettingLink to="devices" value={!devices.you && known > 0 ? "Confirm this browser" : String(known || "None yet")} onOpen={onOpen} />
+        )}
         <SettingLink
           to="computers"
           value={nodes.length === 0 ? "None yet" : online > 0 ? `${online} online` : "All asleep"}

@@ -77,8 +77,8 @@ describe("what is where", () => {
     has("advanced", "Web hooks", "Set up an agent by hand", "Link previews", "Version", "1.2.3");
     has("hooks", "ops-agent", "Test", "Edit", "Remove", "Add a web hook");
     has("manual", "MCP URL", "https://board.example.ts.net/mcp", "Claude Code", "Wake a terminal agent");
-    // Which of them there are depends on what the board says about access, and nothing leads to an empty page
-    expect(Object.keys(pages).sort()).toEqual(["first", ...Object.keys(SETTINGS_PAGES).filter((id) => id !== "networks")].sort());
+    // Two of them depend on what the board says about access and devices, and nothing leads to an empty page
+    expect(Object.keys(pages).sort()).toEqual(["first", ...Object.keys(SETTINGS_PAGES).filter((id) => id !== "networks" && id !== "devices")].sort());
   });
 
   test("a page has its name on top and says where back goes", () => {

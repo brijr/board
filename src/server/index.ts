@@ -91,7 +91,7 @@ function createFetchHandler(
   web: WebFiles,
   scope?: ScopeContext
 ): Handler {
-  return async (req, server, visit) => {
+  return async (req, server, caller, visit) => {
     const effectiveBoardUrl = scope?.boardUrl ?? visit?.boardUrl ?? hub.boardUrl;
     if (req.method === "OPTIONS") return new Response(null, { status: 204 });
 
@@ -122,7 +122,7 @@ function createFetchHandler(
     }
 
     if (url.pathname.startsWith("/api/")) {
-      const apiRes = await handleApiRequest(req, url, hub, peer, scope, effectiveBoardUrl, visit?.who);
+      const apiRes = await handleApiRequest(req, url, hub, peer, caller, scope, effectiveBoardUrl, visit?.who);
       if (apiRes) return apiRes;
       return Response.json(
         { error: `No ${req.method} endpoint at ${url.pathname}.`, help: `${effectiveBoardUrl}/llms.txt` },

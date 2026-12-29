@@ -249,6 +249,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
   // Tailscale can have given it another name than it was asked for
   const isAt = (url: string) => running.names.add(new URL(url).hostname);
   const startNode = async (opts: Omit<TsnetProxyOptions, "key">) => {
+    // From now on, what other programs here pass on doesn't say for certain who it is
+    running.helper.used = true;
     const node = await startTsnetProxy({ ...opts, key: running.helper.key });
     running.helper.old ||= node.old === true;
     return node;

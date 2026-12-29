@@ -1,6 +1,7 @@
 import type { AlwaysKind } from "../shared/always";
 import { postTarget, type AnswerTarget, type DismissTarget, type PostTarget, type TaskTarget } from "../shared/answer";
-import type { AgentHookSummary, BoardSettings, HookEvent, Post, PostLink, SeenCard, T3ActionRequest } from "../shared/types";
+import type { AgentHookSummary, BoardSettings, CreatePostInput, HookEvent, Post, PostLink, SeenCard, T3ActionRequest } from "../shared/types";
+import { asMe, confirmBrowser, lacksDevice } from "./device";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
 
@@ -44,16 +45,18 @@ export const post = (
     relays
   );
 
-async function call(path: string, init: RequestInit, fallback: string, relays = false): Promise<Response> {
+async function call(path: string, init: RequestInit, fallback: string, relays = false, again = false): Promise<Response> {
   let res: Response;
   const limit = AbortSignal.timeout(relays ? RELAY_WAIT_MS : ANSWER_WAIT_MS);
   const signal = init.signal && ("any" in AbortSignal ? AbortSignal.any([init.signal, limit]) : limit);
   try {
-    res = await fetch(path, { ...init, signal });
+    res = await asMe(path, { ...init, signal });
   } catch {
     throw new Unreachable("Could not reach Board.");
   }
   if (res.ok) return res;
+  // It waits here meanwhile, and goes out once the human said on another device that this browser is theirs
+  if (!again && (await lacksDevice(res)) && !init.signal?.aborted && (await confirmBrowser())) return call(path, init, fallback, relays, true);
   // Board says 502 when the machine it passes something on to fails, with the reason in the body.
   // From anything else it means Board itself is not there
   const json = res.headers.get("content-type")?.includes("application/json");
@@ -152,6 +155,11 @@ export async function t3Action(
   return json.output;
 }
 
+/** Something you leave for yourself or for an agent. */
+export async function writeNote(note: Pick<CreatePostInput, "host" | "repo" | "to" | "state" | "message">): Promise<void> {
+  await post("/api/posts", { ...note, agent: "you", source: "human" }, "Could not post note");
+}
+
 /** Null when Board doesn't have it, or not for you. */
 export async function fetchPost(postId: string, signal?: AbortSignal): Promise<Post | null> {
   const res = await fetch(`/api/posts/${encodeURIComponent(postId)}`, { cache: "no-store", signal });
@@ -231,11 +239,7 @@ export async function saveAgentHook(input: {
 }
 
 export async function deleteAgentHook(agent: string): Promise<void> {
-  const res = await fetch(`/api/hooks/${encodeURIComponent(agent)}`, {
-    method: "DELETE",
-    keepalive: true,
-  });
-  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not remove the web hook"));
+  await post(`/api/hooks/${encodeURIComponent(agent)}`, {}, "Could not remove the web hook", false, undefined, "DELETE");
 }
 
 export async function testAgentHook(

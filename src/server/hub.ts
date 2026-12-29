@@ -67,7 +67,7 @@ import { executeLocalT3Action, t3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
 import { notPicked } from "./picks";
-import { isNight, QuietHeld, type Reach } from "./quiet";
+import { isNight, quietAt, QuietHeld, type Reach } from "./quiet";
 import {
   isAnswerTo,
   isClosingNote,
@@ -123,6 +123,9 @@ const CONVERSATION_GRACE_MS = 15 * 60 * 1000;
 
 /** The computer Board runs on and its open pages, among those who are told what came in during quiet hours. */
 const HERE = "here";
+
+/** Who Board's own posts are from. */
+export const BOARD = "Board";
 
 export interface HubEvent {
   type: "state" | "needs_you" | "quiet_over" | "post" | "reply" | "resolved" | "t3_sync" | "agent_event";
@@ -292,6 +295,8 @@ export class BoardHub {
   /** What a key is for. The server says, since the hub doesn't keep them. */
   keyKind: (id: string) => AccessKind | null = () => null;
   readonly signIns = new SignIns(this);
+  /** Another one each time that what waits to be confirmed changes. The guard says, since it knows the devices. */
+  openAsks: () => string = () => "";
   /**
    * Answers that were typed on the board. Agents can write as anyone, and Board answers some
    * questions itself. After a restart those that are left just wait their turn.
@@ -719,7 +724,7 @@ export class BoardHub {
       stream,
       undelivered,
       nodes,
-      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: this.settings() }),
+      ...(scope ? {} : { hooks: this.db.listAgentHooks(), alwaysYes: this.db.listAlwaysYes(), settings: this.settings(), confirm: this.openAsks() || undefined }),
     };
   }
 
@@ -1097,6 +1102,11 @@ export class BoardHub {
   setQuietHours(hours: QuietHours): void {
     this.quiet.set(hours);
     this.broadcastStateAndAlerts();
+  }
+
+  /** Whether the human wants no sound right now. */
+  wantsQuiet(): boolean {
+    return quietAt(this.quiet.hours(), Date.now()).now !== null;
   }
 
   /** How long quiet hours still keep this question from the human (ms), or null when they have heard about it. */
@@ -1832,7 +1842,17 @@ export class BoardHub {
 
   /** Broadcasts updated state after hook CRUD. */
   notifyHooksChanged(): void {
-    this.broadcastStateAndAlerts();
+    this.changed();
+  }
+
+  /** Something that isn't in the database changed. */
+  changed(): void {
+    if (!this.stopped) this.broadcastStateAndAlerts();
+  }
+
+  /** Board says something itself, quietly in the feed. */
+  announce(message: string, more: Pick<CreatePostInput, "details" | "repo" | "topic"> = {}): Post {
+    return this.createPost({ ...more, agent: BOARD, host: this.hubHost, state: "note", source: "http", message });
   }
 
   private emitAgentEvent(ev: Omit<AgentEvent, "seq">): void {

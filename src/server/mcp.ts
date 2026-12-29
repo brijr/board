@@ -1,6 +1,7 @@
 import { isAlwaysYes } from "../shared/always";
 import { noRoomNote } from "../shared/choices";
 import { keyLines, withKey } from "../shared/key-lines";
+import { whyNotBoards } from "../shared/reserved-names";
 import { sameRexBlock } from "../shared/rex";
 import { LINK_LIMITS } from "../shared/links";
 import { isOwnTask, isTask, lastWord, STILL_NEEDED, TASK_LIMITS } from "../shared/tasks";
@@ -659,6 +660,8 @@ async function callTool(
     sawResultsByRead(hub, opts, scope);
     return ok(summary);
   }
+  const notTheirs = whyNotBoards(str("agent") ?? str("author") ?? "");
+  if (notTheirs) return fail(`${name}: ${notTheirs}`);
 
   if (name === "board_ask") {
     const rawChoices = ((args.choices as string[] | undefined) ?? [])
@@ -712,7 +715,7 @@ async function callTool(
         ? hub.db
             .listActivePresence(240)
             .filter((p) => !scope || scope.policy.allowsPresence(p, hub.db.getPost(p.postId)))
-            .find((p) => p.threadId === input.threadId && !SHARED_NAME.test(p.agent))
+            .find((p) => p.threadId === input.threadId && !SHARED_NAME.test(p.agent) && !whyNotBoards(p.agent))
         : null;
       input.agent =
         existingPresence?.agent ?? (input.repo ? `${input.repo}-agent` : "assistant");

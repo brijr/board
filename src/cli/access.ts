@@ -2,8 +2,10 @@ import path from "node:path";
 import { ACCESS_FILE } from "../server";
 import { Access, CODE_MINUTES } from "../server/access";
 import { defaultDbPath } from "../server/db";
+import { PeerLookup } from "../server/peers";
 import { privateAddresses, readCertificate, whereToListen, type NetworkOptions } from "../server/network";
 import { type AccessState, inviteLink } from "../shared/access";
+import { deviceLabel, type KnownDevice } from "../shared/devices";
 import { easiest, joinLine, keyLines, plainest } from "../shared/key-lines";
 import { getTailscaleInfo } from "../shared/tailscale";
 import { loadConfig, saveConfig } from "./config";
@@ -105,6 +107,12 @@ export async function runAccess(
     return stop("Board isn't open to other networks right now. See `board network`.");
   };
 
+  /** Phones on your Tailscale account that would count, but haven't opened Board yet. */
+  const newPhones = async () => {
+    const known = new Set(access.devices.phones().map((d) => d.node));
+    return ((await new PeerLookup().phones()) ?? []).filter(({ node }) => !known.has(node) && !access.devices.isOff(node));
+  };
+
   switch (sub) {
     case undefined:
     case "list": {
@@ -115,6 +123,14 @@ export async function runAccess(
         const used = e.usedAt ? `used ${when(e.usedAt)} from ${e.usedFrom}` : `made ${when(e.createdAt)}, not used yet`;
         console.log(`  ${ansi.bold(e.name.padEnd(wide))}  ${e.kind.padEnd(7)}  ${ansi.dim(`${e.id}  ${used}`)}`);
       }
+      const devices = access.devices.list();
+      const phones = await newPhones();
+      if (devices.length + phones.length > 0) console.log("\nYour devices:");
+      for (const d of devices) {
+        const used = d.usedAt ? `used ${when(d.usedAt)}` : `since ${when(d.createdAt)}`;
+        console.log(`  ${ansi.bold(deviceLabel(d))}  ${ansi.dim(`${d.id}  ${d.off ? "removed" : used}`)}`);
+      }
+      for (const { name } of phones) console.log(`  ${ansi.bold(name)}  ${ansi.dim("counts once it opens Board")}`);
       break;
     }
 
@@ -151,17 +167,21 @@ export async function runAccess(
     }
 
     case "invite": {
-      const open = await addresses();
+      // Also while it is closed to other networks: a device of yours that Board doesn't know gets in this way
+      const home = loadConfig().url ?? `http://127.0.0.1:${opts.port}`;
+      const isOpen = opts.url || loadConfig().network || (await openAt(opts.port))?.length;
+      const open = isOpen ? await addresses() : [home];
       const made = access.invite();
       const url = easiest(open);
       if (!tty) {
         console.log(inviteLink(url, made));
         break;
       }
-      console.log(`\nOpen this on the device. It works once, for ${CODE_MINUTES} minutes.\n`);
+      console.log(`\nOpen this on the device. It works once, for ${CODE_MINUTES} minutes, and the device counts as yours from then on.\n`);
       console.log(`  ${ansi.cyan(inviteLink(url, made))}\n`);
-      console.log(`Or open ${ansi.bold(url)} there and type ${ansi.bold(made.code)}`);
+      console.log(`Or open ${ansi.bold(`${url}/signin`)} there and type ${ansi.bold(made.code)}`);
       if (plainest(open) !== url) console.log(ansi.dim(`If that name doesn't open, use ${plainest(open)}`));
+      if (isOpen && !opts.url) console.log(ansi.dim(`On your tailnet: ${inviteLink(home, made)}`));
       console.log("");
       break;
     }
@@ -171,6 +191,24 @@ export async function runAccess(
       const entries = access.list();
       const found = entries.filter((e) => e.id === what);
       if (found.length === 0) found.push(...entries.filter((e) => e.name.toLowerCase() === what.toLowerCase()));
+      const devices: KnownDevice[] = access.devices.list().filter((d) => !d.off && (d.id === what || deviceLabel(d).toLowerCase() === what.toLowerCase()));
+      if (found.length + devices.length === 0) {
+        // It has to be known before it can be marked as not yours
+        for (const { node, name, addresses } of await newPhones()) {
+          const phone = name.toLowerCase() === what.toLowerCase() && access.devices.phone(node, name, addresses);
+          if (phone) devices.push(phone.device);
+        }
+      }
+      if (found.length === 0 && devices.length === 1) {
+        access.devices.remove(devices[0]!.id);
+        console.log(`${ansi.green("✓")} ${deviceLabel(devices[0]!)} no longer counts as yours.`);
+        const left = access.devices.list().some((d) => !d.off) || access.list().some((e) => e.kind === "person") || (await newPhones()).length > 0;
+        if (!left) console.log(`  No device of yours is left. Let one in with ${ansi.bold("board access invite")}.`);
+        break;
+      }
+      if (found.length === 0 && devices.length > 1) {
+        stop(`There are ${devices.length} called "${what}". Remove one by its ID:\n${devices.map((d) => `  board access remove ${d.id}`).join("\n")}`);
+      }
       if (found.length === 0) stop(`Nobody here is called "${what}". See \`board access\`.`);
       if (found.length > 1) {
         stop(`There are ${found.length} called "${what}". Remove one by its ID:\n${found.map((e) => `  board access remove ${e.id}   ${e.kind}, ${e.usedFrom ? `last used from ${e.usedFrom}` : "not used yet"}`).join("\n")}`);

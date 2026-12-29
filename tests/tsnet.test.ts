@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { startBoardServer } from "../src/server";
 import { PeerLookup } from "../src/server/peers";
+import type { DevicesState } from "../src/shared/devices";
 import { ensureTsnetBinary, startTsnetProxy, tsnetSourceDir } from "../src/shared/tsnet";
 import "./loopback";
 
@@ -101,13 +102,13 @@ test("a helper that a killed board left behind is ended, and nothing else is", a
 }, 15_000);
 
 /** Starts Board as the service does, with stand-ins for Tailscale and the helper. `board` is up once `approved` is there. */
-async function startUp(names: string, url: string) {
+async function startUp(names: string, url: string, phone?: string) {
   const dir = tempDir();
   const script = (file: string, text: string) => writeFileSync(path.join(dir, file), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
   mkdirSync(path.join(dir, "bin"));
   mkdirSync(path.join(dir, "tools"));
   script("bin/board-tsnet", `[ "$2" = board ] && while [ ! -f "${dir}/approved" ]; do /bin/sleep 0.05; done\necho "READY https://$2.tail-a.ts.net"\nexec /bin/sleep 60`);
-  script("tools/tailscale", `echo '{"BackendState":"Running","MagicDNSSuffix":"tail-a.ts.net","Self":{"DNSName":"studio.tail-a.ts.net.","HostName":"studio","TailscaleIPs":["100.64.0.1"]}}'`);
+  script("tools/tailscale", `echo '{"BackendState":"Running","MagicDNSSuffix":"tail-a.ts.net","Self":{"DNSName":"studio.tail-a.ts.net.","HostName":"studio","UserID":1,"TailscaleIPs":["100.64.0.1"]},"Peer":{"p":{"ID":"nPhone","DNSName":"iphone.tail-a.ts.net.","OS":"iOS","UserID":1,"TailscaleIPs":["${phone ?? "100.64.0.9"}"]}}}'`);
   const config = path.join(dir, "config.json");
   writeFileSync(config, JSON.stringify({ url }));
   const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
@@ -128,7 +129,7 @@ async function startUp(names: string, url: string) {
     for (let tries = 0; tries < 100 && !Bun.deepEquals(await at(), want); tries++) await Bun.sleep(50);
     expect(await at()).toEqual(want);
   };
-  return { until, approve: () => writeFileSync(path.join(dir, "approved"), ""), stop: async () => (proc.kill(), await proc.exited) };
+  return { base: `http://127.0.0.1:${port}`, until, approve: () => writeFileSync(path.join(dir, "approved"), ""), stop: async () => (proc.kill(), await proc.exited) };
 }
 
 test("a new name counts once it is approved, and the one from before until then", async () => {
@@ -146,6 +147,20 @@ test("a new name counts once it is approved, and the one from before until then"
     }
   }
 }, 30_000);
+
+test("once Board has its own helper, no other program here can say that it passes on the phone", async () => {
+  const board = await startUp("board", "http://127.0.0.1:3333", "100.64.0.9");
+  try {
+    board.approve();
+    await board.until("board");
+    const as = async (headers: Record<string, string>) =>
+      ((await (await fetch(`${board.base}/api/devices`, { headers })).json()) as DevicesState).you;
+    expect(await as({ "x-forwarded-for": "100.64.0.9" })).toBeNull();
+    expect(await as({ "x-forwarded-for": "100.64.0.9", "x-board-helper": "guess" })).toBeNull();
+  } finally {
+    await board.stop();
+  }
+}, 15_000);
 
 /** Sends requests through the helper's own proxy, from addresses of our choosing. */
 const TRY = `package main

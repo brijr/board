@@ -152,13 +152,13 @@ test("a question reaches subscribed devices, encrypted, with what each wants to 
     await call("DELETE", "/api/push/subscription", { endpoint: sub.endpoint });
     expect(running.db.listPushSubscriptions()).toHaveLength(0);
 
-    // Oldest devices make room
-    for (let i = 0; i < 22; i++) {
+    // The oldest make room, on each computer
+    for (let i = 0; i < 7; i++) {
       running.db.savePushSubscription({ endpoint: `${origin}/${i}`, p256dh, auth: text(auth) });
     }
     const kept = running.db.listPushSubscriptions().map((x) => x.endpoint);
-    expect(kept).toHaveLength(20);
-    expect(kept).not.toContain(`${origin}/0`);
+    expect(kept).toHaveLength(5);
+    expect(kept).not.toContain(`${origin}/1`);
   } finally {
     running.stop();
     service.stop(true);

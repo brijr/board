@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { DEVICE_HEADER, DEVICE_KEY } from "../shared/devices";
 import { drawing, type Circle } from "../shared/mark";
 import { CODE_MINUTES } from "./access";
 
@@ -19,7 +20,7 @@ const MARK = `<svg viewBox="2 3 28 26" aria-hidden="true">${dots.map((dot) => ci
  * Where a person gets in from another network. It stands at whatever address was asked for, and opens
  * that once the code is right. All in one, since nothing else is given out before that.
  */
-export function signInWithCode(): Response {
+export function signInWithCode(status = 401): Response {
   const nonce = randomBytes(16).toString("base64");
   const html = `<!doctype html>
 <html lang="en">
@@ -79,6 +80,8 @@ export function signInWithCode(): Response {
     button.disabled = true;
     try {
       const res = await fetch("/api/access/signin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
+      const key = res.headers.get("${DEVICE_HEADER}");
+      if (key) try { localStorage.setItem("${DEVICE_KEY}", key); } catch {}
       if (res.ok) return location.replace(location.pathname === "/signin" ? "/" : location.pathname + location.search);
       say((await res.json()).error);
       field.select();
@@ -96,7 +99,7 @@ export function signInWithCode(): Response {
 </body>
 </html>`;
   return new Response(html, {
-    status: 401,
+    status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",

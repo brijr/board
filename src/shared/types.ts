@@ -459,6 +459,8 @@ export interface BoardState {
   settings?: BoardSettings;
   /** What is behind the links in `stream`, by address. Not for agents. */
   previews?: Record<string, LinkPreview>;
+  /** Another one each time that something waits for the human to confirm it. Gone while nothing does. Primary board only. */
+  confirm?: string;
 }
 
 export interface BoardSettings {

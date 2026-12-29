@@ -43,6 +43,12 @@ export const isHumansName = (name: string): boolean => {
   return taken.has(plain) || plain.startsWith(atAGlance(REPLACED));
 };
 
+const BOARDS_OWN = atAGlance("Board");
+
+/** Why nobody but Board itself can go by a name, wherever they are, or null. Its cards ask for more than an answer. */
+export const whyNotBoards = (name: string): string | null =>
+  atAGlance(name) === BOARDS_OWN ? `"${keptName(name)}" is what Board itself goes by. Use your own name, like board-agent.` : null;
+
 /** How the board keeps a name. */
 export const keptName = (name: string): string => name.trim().slice(0, 80);
 

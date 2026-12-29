@@ -23,6 +23,10 @@ export function usePicked() {
   return [picked, toggle] as const;
 }
 
+/** One answer to tap, on a line of its own. */
+export const choiceClass =
+  "h-auto min-h-10 w-full justify-start rounded-xl py-2 text-left text-[15px] leading-5 font-semibold whitespace-normal max-sm:min-h-11";
+
 interface AnswerBoxProps {
   choices: string[];
   recommended?: string | null;
@@ -68,7 +72,7 @@ export function AnswerBox({
               data-choice=""
               aria-pressed={multi ? chosen.includes(c) : undefined}
               className={cn(
-                "h-auto min-h-10 w-full justify-start rounded-xl py-2 text-left text-[15px] leading-5 font-semibold whitespace-normal max-sm:min-h-11",
+                choiceClass,
                 multi &&
                   chosen.includes(c) &&
                   "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"

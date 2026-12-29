@@ -21,7 +21,7 @@ import type {
 } from "../shared/types";
 import { boardHomeDir, ownFile } from "../shared/home";
 import { webUrl } from "../shared/links";
-import { keptName } from "../shared/reserved-names";
+import { keptName, whyNotBoards } from "../shared/reserved-names";
 import type { LinkPreview } from "../shared/previews";
 import { DONE, isOwnTask, isTask } from "../shared/tasks";
 import { failedAfter, type Delivery } from "./delivery";
@@ -33,6 +33,9 @@ import type { ScopePolicy } from "./scope";
 import type { ReplyWake, WakeReply } from "./thread-replies";
 import type { Notice, NoticeItem, Wait, Waited } from "./waits";
 import { validateWebhookUrl } from "./webhook";
+
+/** Browsers and apps with alerts, for each device. */
+const MAX_PUSH_EACH = 5;
 
 export interface PushSubscriptionKeys {
   endpoint: string;
@@ -527,6 +530,8 @@ export class BoardDb {
       `ALTER TABLE push_subscriptions ADD COLUMN key_id TEXT;`,
       `ALTER TABLE posts ADD COLUMN key_id TEXT;`,
       `ALTER TABLE posts ADD COLUMN links_json TEXT;`,
+      // Which of the human's devices it was, in the access file
+      `ALTER TABLE push_subscriptions ADD COLUMN known TEXT;`,
       `ALTER TABLE replies ADD COLUMN dismissed INTEGER;`,
       // 1 for a repo the human can write to. NULL for any other, and when that isn't known
       `ALTER TABLE link_previews ADD COLUMN own INTEGER;`,
@@ -2223,30 +2228,39 @@ export class BoardDb {
     }));
   }
 
-  /** `keyId` is what the device got in with, if it needed that. */
-  savePushSubscription(sub: PushSubscriptionKeys, keyId: string | null = null, keep = 20): void {
+  /**
+   * `keyId` is what the device got in with, if it needed that, and `known` which of the human's own it is. Each
+   * computer has room for a few, and a device of the human's for a few of its own, so nobody takes another's away.
+   */
+  savePushSubscription(sub: PushSubscriptionKeys, keyId: string | null = null, known: string | null = null): void {
     this.db
       .query(
-        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question, device, topic, key_id)
-         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1), ?6, ?7, ?8)
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, show_question, device, topic, key_id, known)
+         VALUES (?1, ?2, ?3, ?4, coalesce(?5, 1), ?6, ?7, ?8, ?9)
          ON CONFLICT(endpoint) DO UPDATE SET
            p256dh = excluded.p256dh, auth = excluded.auth, created_at = excluded.created_at,
            show_question = coalesce(?5, show_question), device = coalesce(?6, device), topic = excluded.topic,
-           key_id = excluded.key_id`
+           key_id = excluded.key_id, known = coalesce(excluded.known, known)`
       )
-      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null, sub.device ?? null, sub.topic ?? null, keyId);
+      .run(sub.endpoint, sub.p256dh, sub.auth, new Date().toISOString(), sub.showQuestion ?? null, sub.device ?? null, sub.topic ?? null, keyId, known);
     // Apple gives a phone a new name now and then, and the old one goes on working for a while
     if (sub.topic) {
       this.db
-        .query(`DELETE FROM push_subscriptions WHERE topic = ?1 AND endpoint != ?2 AND (device = ?3 OR p256dh = ?4)`)
-        .run(sub.topic, sub.endpoint, sub.device ?? null, sub.p256dh);
+        .query(
+          `DELETE FROM push_subscriptions WHERE topic = ?1 AND endpoint != ?2 AND (device = ?3 OR p256dh = ?4) AND (known IS NULL OR known = ?5)`
+        )
+        .run(sub.topic, sub.endpoint, sub.device ?? null, sub.p256dh, known);
     }
     this.db
       .query(
-        `DELETE FROM push_subscriptions WHERE rowid NOT IN
-           (SELECT rowid FROM push_subscriptions ORDER BY created_at DESC, rowid DESC LIMIT ?1)`
+        `DELETE FROM push_subscriptions WHERE rowid IN (
+           SELECT rowid FROM (
+             SELECT rowid, row_number() OVER (
+               PARTITION BY coalesce('known ' || known, 'from ' || coalesce(device, key_id, '')) ORDER BY created_at DESC, rowid DESC
+             ) AS nth FROM push_subscriptions)
+           WHERE nth > ?1)`
       )
-      .run(keep);
+      .run(MAX_PUSH_EACH);
   }
 
   setPushSandbox(endpoint: string, sandbox: boolean): void {
@@ -2422,6 +2436,8 @@ export class BoardDb {
    * posting, so a bad one posts nothing.
    */
   checkPost(input: CreatePostInput, policy?: ScopePolicy): string | null {
+    const notTheirs = whyNotBoards(input.agent ?? "");
+    if (notTheirs) return notTheirs;
     try {
       this.findImages(input.images ?? [], policy);
     } catch (err) {

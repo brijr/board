@@ -9,6 +9,7 @@ import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { AccessEntry, AccessKind, Invite } from "../shared/access";
 import { v6 } from "../shared/addresses";
+import { Devices } from "./devices";
 
 const MINUTE = 60_000;
 /** How long a code to sign in with works. */
@@ -17,8 +18,8 @@ const MAX_CODES = 5;
 
 /** No letters that look like a digit or like each other. 32 of them, so five random bits pick one. */
 const LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
-const random = (length: number) => Array.from(randomBytes(length), (byte) => LETTERS[byte & 31]).join("");
-const hash = (secret: string) => createHash("sha256").update(secret).digest();
+export const random = (length: number) => Array.from(randomBytes(length), (byte) => LETTERS[byte & 31]).join("");
+export const hash = (secret: string) => createHash("sha256").update(secret).digest();
 const NOBODY = hash("");
 
 /** Someone who came in with a key. */
@@ -41,6 +42,8 @@ export const isFromLink = (typed: string) => readCode(typed).length > CODE_LENGT
 
 export class Access {
   private db: Database;
+  /** The human's own phones and browsers. In the same file, so an older version of Board leaves them alone. */
+  readonly devices: Devices;
   /** When each key's last use was written down, which is enough once a minute. */
   private noted = new Map<string, number>();
   private removed = 0;
@@ -64,6 +67,7 @@ export class Access {
       -- key_id is the device that made it, when that needed a key itself
       CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, link BLOB NOT NULL, until INTEGER NOT NULL, key_id TEXT);
     `);
+    this.devices = new Devices(this.db);
   }
 
   /** Makes a key. This is the only time it can be read. */
@@ -105,7 +109,11 @@ export class Access {
     const now = Date.now();
     if (now - (this.noted.get(id) ?? 0) < MINUTE) return false;
     this.noted.set(id, now);
-    this.db.query(`UPDATE keys SET used_at = ?, used_from = ? WHERE id = ?`).run(new Date(now).toISOString(), from, id);
+    try {
+      this.db.query(`UPDATE keys SET used_at = ?, used_from = ? WHERE id = ?`).run(new Date(now).toISOString(), from, id);
+    } catch {
+      // It is only for the list, and no reason to keep out who has a key
+    }
     return true;
   }
 
@@ -130,7 +138,7 @@ export class Access {
   /** Another one each time that somebody, here or on the command line, may have been removed. */
   version(): string {
     const { data_version } = this.db.query(`PRAGMA data_version`).get() as { data_version: number };
-    return `${data_version}.${this.removed}`;
+    return `${data_version}.${this.removed}.${this.devices.changes}`;
   }
 
   /**
@@ -150,12 +158,16 @@ export class Access {
 
   /** Trades a code, or what a link has, for a key of one's own. */
   redeem(typed: string, name: string): { id: string; key: string } | null {
+    return this.spend(typed) ? this.add("person", name) : null;
+  }
+
+  /** Uses a code up. Says whether it was good. */
+  spend(typed: string): boolean {
     const guess = hash(readCode(typed));
     const open = this.db.query(`SELECT hash, link FROM codes WHERE until >= ?`).all(Date.now()) as { hash: Uint8Array; link: Uint8Array }[];
     const match = open.filter((row) => timingSafeEqual(isFromLink(typed) ? row.link : row.hash, guess))[0];
     // Whoever deletes it has it, so two at once can't both get in
-    if (!match || this.db.query(`DELETE FROM codes WHERE hash = ?`).run(match.hash).changes === 0) return null;
-    return this.add("person", name);
+    return match !== undefined && this.db.query(`DELETE FROM codes WHERE hash = ?`).run(match.hash).changes > 0;
   }
 
   /** Every key that works. */
@@ -168,31 +180,47 @@ export class Access {
   }
 }
 
+/** Something that lasts for a time, by this computer's clock. */
+export interface Lasting {
+  since: number;
+  until: number;
+}
+
+/** When the clock was ahead and is set right, it still lasts as long as it was meant to. */
+export function keepLength(it: Lasting, now: number): void {
+  if (now >= it.since) return;
+  it.until -= it.since - now;
+  it.since = now;
+}
+
 /** Slows down whoever keeps getting it wrong, one address at a time. */
 export class Guesses {
-  private wrong = new Map<string, { count: number; until: number; at: number }>();
+  private wrong = new Map<string, Lasting & { count: number }>();
 
   constructor(
     private free = 5,
     private most = 10_000,
-    private now: () => number = Date.now
+    private now: () => number = Date.now,
+    private longest = 15 * MINUTE
   ) {}
 
   /** Seconds until this address may try again, or 0. */
   wait(from: string): number {
     const known = this.wrong.get(this.whose(from));
-    return known ? Math.max(0, Math.ceil((known.until - this.now()) / 1000)) : 0;
+    if (!known) return 0;
+    keepLength(known, this.now());
+    return Math.max(0, Math.ceil((known.until - this.now()) / 1000));
   }
 
-  /** The first few are free, then 5 seconds, 10, 20 and so on up to 15 minutes. An hour without one clears it. */
+  /** The first few are free, then 5 seconds, 10, 20 and so on up to the longest. An hour without one clears it. */
   missed(from: string): void {
     const who = this.whose(from);
     const now = this.now();
     const known = this.wrong.get(who);
-    const count = known && now - known.at < 60 * MINUTE ? known.count + 1 : 1;
-    const until = count <= this.free ? 0 : now + Math.min(15 * MINUTE, 5000 * 2 ** Math.min(count - this.free - 1, 20));
+    const count = known && now - known.since < 60 * MINUTE ? known.count + 1 : 1;
+    const until = count <= this.free ? now : now + Math.min(this.longest, 5000 * 2 ** Math.min(count - this.free - 1, 20));
     this.wrong.delete(who);
-    this.wrong.set(who, { count, until, at: now });
+    this.wrong.set(who, { count, until, since: now });
     // The oldest goes, or it could be made to fill the memory
     if (this.wrong.size > this.most) this.wrong.delete(this.wrong.keys().next().value!);
   }

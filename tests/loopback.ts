@@ -1,3 +1,6 @@
+// What Tailscale says on the computer the tests run on must not change them
+process.env.BOARD_TAILSCALE_BIN ??= "/nowhere/tailscale";
+
 // Some sandboxes deny even ephemeral loopback listeners. Keep running the same
 // request handlers, bodies, streams and abort signals in-process in that case.
 const serve = Bun.serve;
