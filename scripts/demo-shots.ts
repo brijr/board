@@ -68,3 +68,11 @@ export function phoneShot(accent: string, seed = 0): Uint8Array {
   boxes.push({ x: 24, y: H - 96, w: W - 48, h: 52, c: a });
   return draw(W, H, hex("#ffffff"), boxes);
 }
+
+/** Logos for the projects that have no icon in T3. */
+export const logos: Record<string, string> = {
+  // An open book
+  docs: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#4f46e5"/><path d="M30 23c-4-3-9-4-15-4v24c6 0 11 1 15 4zM34 23c4-3 9-4 15-4v24c-6 0-11 1-15 4z" fill="#fff"/></svg>`,
+  // Two leaves of one plant
+  mobile: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M30 60C12 60 4 46 4 26c18 0 26 12 26 34z" fill="#0d9488"/><path d="M34 60c0-30 8-46 26-56 2 32-6 52-26 56z" fill="#14b8a6"/></svg>`,
+};
