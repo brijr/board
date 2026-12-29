@@ -1,4 +1,5 @@
 import type { T3Run } from "../shared/types";
+import type { ReplyWake } from "./thread-replies";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -35,6 +36,8 @@ export interface Delivery {
   threadId: string;
   /** What a handoff says. Null for answers, which are put together when they are sent. */
   message: string | null;
+  /** Replies for somebody else in the thread. They are put together when sent too, and `postId` is this message's own ID. */
+  wake?: ReplyWake;
   byHuman: boolean;
   /** Tries that came to nothing since the human last wrote. */
   fails: number;

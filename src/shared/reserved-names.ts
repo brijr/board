@@ -37,6 +37,12 @@ const ALONGSIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Scrip
 /** Small capitals and other letters for writing down sounds, and signs that turn a text around. No name needs them. */
 const ODD = /[\u0250-\u02af\u1d00-\u1dbf\ua730\ua731\ua7ae\ua7af\u2c60-\u2c7f\u202a-\u202e\u2066-\u2069]/u;
 
+/** Whether a name says that it is the human or Board itself. */
+export const isHumansName = (name: string): boolean => {
+  const plain = atAGlance(name);
+  return taken.has(plain) || plain.startsWith(atAGlance(REPLACED));
+};
+
 /** How the board keeps a name. */
 export const keptName = (name: string): string => name.trim().slice(0, 80);
 
@@ -45,8 +51,7 @@ export const whyNotName = (name: string): string | null =>
   whyNot(keptName(name)) ?? whyNot(keptName(name.replace(/\s+/g, " ")));
 
 function whyNot(name: string): string | null {
-  const plain = atAGlance(name);
-  if (taken.has(plain) || plain.startsWith(atAGlance(REPLACED))) {
+  if (isHumansName(name)) {
     return `"${name}" says that it is the human or Board itself, and this is an agent's key. Use your own name.`;
   }
   const mixed = name.normalize("NFKC").split(/[^\p{L}\p{M}\p{N}]+/u).some((word) => {

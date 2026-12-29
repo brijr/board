@@ -25,6 +25,7 @@ import type { AgentSession } from "./handoffs";
 import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
 import type { ScopePolicy } from "./scope";
+import type { ReplyWake, WakeReply } from "./thread-replies";
 import { validateWebhookUrl } from "./webhook";
 
 export interface PushSubscriptionKeys {
@@ -297,6 +298,25 @@ export class BoardDb {
         next_at INTEGER,
         runs_json TEXT NOT NULL,
         gave_up_at TEXT
+      );
+
+      -- Replies on their way to the other agents in a thread, a row for each message. Earlier versions
+      -- leave these alone. One that was told stays for a while, for how often agents wake each other
+      CREATE TABLE IF NOT EXISTS reply_wakes (
+        id TEXT PRIMARY KEY,
+        post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        agent TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        replies_json TEXT NOT NULL,
+        board_url TEXT NOT NULL,
+        -- Empty when it goes to a webhook
+        host TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        fails INTEGER NOT NULL DEFAULT 0,
+        next_at INTEGER,
+        runs_json TEXT NOT NULL DEFAULT '[]',
+        woken_at TEXT,
+        over INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -939,7 +959,7 @@ export class BoardDb {
 
   listDeliveries(): Delivery[] {
     const rows = this.db.query(`SELECT * FROM deliveries ORDER BY next_at, rowid`).all() as Record<string, unknown>[];
-    return rows.map((r) => ({
+    const answers = rows.map((r) => ({
       postId: String(r.post_id),
       host: String(r.host),
       threadId: String(r.thread_id),
@@ -950,6 +970,69 @@ export class BoardDb {
       runs: JSON.parse(String(r.runs_json)),
       gaveUpAt: r.gave_up_at === null ? null : String(r.gave_up_at),
     }));
+    return [...answers, ...this.listReplyWakes()];
+  }
+
+  private listReplyWakes(): Delivery[] {
+    const rows = this.db.query(`SELECT * FROM reply_wakes WHERE over = 0 ORDER BY next_at, rowid`).all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      postId: String(r.id),
+      host: String(r.host),
+      threadId: String(r.thread_id),
+      message: "",
+      wake: {
+        postId: String(r.post_id),
+        agent: String(r.agent),
+        createdAt: String(r.created_at),
+        replies: JSON.parse(String(r.replies_json)) as WakeReply[],
+        boardUrl: String(r.board_url),
+      },
+      // Never put into a running turn, whoever wrote it
+      byHuman: false,
+      fails: Number(r.fails),
+      nextAt: r.next_at === null ? null : Number(r.next_at),
+      runs: JSON.parse(String(r.runs_json)),
+      gaveUpAt: null,
+    }));
+  }
+
+  /** Starts a message about replies in a thread. */
+  addReplyWake(wake: ReplyWake, to: Pick<Delivery, "host" | "threadId">, nextAt: number): void {
+    this.db.query(`DELETE FROM reply_wakes WHERE over = 1 AND created_at < ?1`).run(daysAgo(1));
+    this.db
+      .query(
+        `INSERT INTO reply_wakes (id, post_id, agent, created_at, replies_json, board_url, host, thread_id, next_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+      )
+      .run(makeId("wake"), wake.postId, wake.agent, wake.createdAt, JSON.stringify(wake.replies), wake.boardUrl, to.host, to.threadId, nextAt);
+  }
+
+  private saveReplyWake({ wake, ...d }: Delivery & { wake: ReplyWake }): void {
+    this.db
+      .query(
+        `UPDATE reply_wakes SET replies_json = ?2, board_url = ?3, host = ?4, thread_id = ?5, fails = ?6, next_at = ?7, runs_json = ?8
+         WHERE id = ?1`
+      )
+      .run(d.postId, JSON.stringify(wake.replies), wake.boardUrl, d.host, d.threadId, d.fails, d.nextAt, JSON.stringify(d.runs));
+  }
+
+  /** How often something `from` wrote in a thread woke `to` since `since`, or is about to. */
+  countReplyWakes(from: string, to: string, since: string): number {
+    const row = this.db
+      .query(
+        `SELECT count(*) AS n FROM reply_wakes w
+         WHERE lower(w.agent) = lower(?2) AND w.created_at > ?3
+           AND EXISTS (SELECT 1 FROM json_each(w.replies_json) j JOIN replies r ON r.id = json_extract(j.value, '$.id')
+                       WHERE lower(r.author) = lower(?1) AND NOT json_extract(j.value, '$.byHuman'))`
+      )
+      .get(from, to, since) as { n: number };
+    return row.n;
+  }
+
+  /** Who took a handoff, also once it is finished. */
+  takenBy(postId: string): string | null {
+    const row = this.db.query(`SELECT taken_by FROM posts WHERE id = ?1`).get(postId) as { taken_by: string | null } | null;
+    return row?.taken_by || null;
   }
 
   getDelivery(postId: string): Delivery | null {
@@ -957,6 +1040,7 @@ export class BoardDb {
   }
 
   saveDelivery(d: Delivery): void {
+    if (d.wake) return this.saveReplyWake({ ...d, wake: d.wake });
     this.db
       .query(
         `INSERT INTO deliveries (post_id, host, thread_id, message, by_human, fails, next_at, runs_json, gave_up_at)
@@ -971,6 +1055,8 @@ export class BoardDb {
 
   dropDelivery(postId: string): void {
     this.db.query(`DELETE FROM deliveries WHERE post_id = ?1`).run(postId);
+    this.db.query(`DELETE FROM reply_wakes WHERE id = ?1 AND woken_at IS NULL`).run(postId);
+    this.db.query(`UPDATE reply_wakes SET over = 1 WHERE id = ?1`).run(postId);
   }
 
   /**
@@ -1210,6 +1296,7 @@ export class BoardDb {
   markWoken(postId: string): void {
     const now = new Date().toISOString();
     this.db.query(`UPDATE posts SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
+    this.db.query(`UPDATE reply_wakes SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
     this.markResultsSeen([postId], now);
   }
 
@@ -1221,6 +1308,7 @@ export class BoardDb {
          WHERE id = ?1`
       )
       .run(postId);
+    this.db.query(`UPDATE reply_wakes SET woken_at = NULL WHERE id = ?1`).run(postId);
   }
 
   /** Records that the agent a finished update was for has seen it. */
@@ -1266,6 +1354,13 @@ export class BoardDb {
       .get(agent) as { thread_id: string | null; rex_block: string | null } | null;
     if (!row) return null;
     return row.rex_block ? "rex" : row.thread_id ? "t3" : "elsewhere";
+  }
+
+  /** What an agent's last post says about where it is, for what it may see. */
+  lastPlace(agent: string): Pick<Post, "scope" | "host" | "repo"> | null {
+    return this.db
+      .query(`SELECT scope, host, repo FROM posts WHERE lower(agent) = lower(?1) ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+      .get(agent) as Pick<Post, "scope" | "host" | "repo"> | null;
   }
 
   /** Who has posted from a T3 thread since `since`, the latest first, and how often. */
@@ -2207,8 +2302,10 @@ export class BoardDb {
   }): AgentHookSummary {
     const agent = hookName(input.agent);
     const now = new Date().toISOString();
-    const events = normalizeHookEvents(input.events);
     const existing = this.getAgentHook(agent);
+    // Settings changes the address without a list, which shouldn't turn replies in threads off
+    const kept: HookEvent[] = !input.events && existing?.events.includes("thread_reply") ? ["thread_reply"] : [];
+    const events = [...normalizeHookEvents(input.events), ...kept];
     // Preserve saved secret if caller omits `secret`; empty string or null clears it.
     const nextSecret =
       input.secret === undefined
@@ -2319,12 +2416,13 @@ export class BoardDb {
 /** Whose web hook it is, written the same way whoever asks. Twice is the same as once. */
 const hookName = (agent: string) => keptName(agent.replace(/^[@\s]+/, "")).trimEnd();
 
-const VALID_HOOK_EVENTS: readonly HookEvent[] = ["reply", "handoff", "todo_done"];
+/** What a hook hears about when nobody says. */
+const DEFAULT_HOOK_EVENTS: readonly HookEvent[] = ["reply", "handoff", "todo_done"];
+export const VALID_HOOK_EVENTS: readonly HookEvent[] = [...DEFAULT_HOOK_EVENTS, "thread_reply"];
 
 export function normalizeHookEvents(raw?: readonly string[] | null): HookEvent[] {
-  if (!raw || raw.length === 0) return ["reply", "handoff", "todo_done"];
-  const picked = VALID_HOOK_EVENTS.filter((e) => raw.includes(e));
-  return picked.length > 0 ? picked : ["reply", "handoff", "todo_done"];
+  const picked = VALID_HOOK_EVENTS.filter((e) => raw?.includes(e));
+  return picked.length > 0 ? picked : [...DEFAULT_HOOK_EVENTS];
 }
 
 /** An image ID in a post that the hub doesn't have. Its message is shown to the agent. */

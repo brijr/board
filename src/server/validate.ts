@@ -136,7 +136,7 @@ export const replyArgs: Spec = {
     description: "'reply' if `message`, else 'read'. 'take' a handoff before starting on it, 'resolve' it when finished.",
   },
   message: { type: "string" },
-  author: { type: "string", description: "Your agent name (for reply, take, resolve)." },
+  author: { type: "string", description: "Your agent name (for reply, take, resolve). On a read, it keeps you from being woken for what you just read." },
   resolve: { type: "boolean", description: "Also close the question, task or handoff." },
   wait_seconds: { type: "number", description: "Block up to 55s for reply/close." },
   after_reply_count: { type: "number", description: "Wait past N replies." },

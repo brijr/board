@@ -17,12 +17,12 @@ import type {
   SeenPost,
   T3ActionRequest,
 } from "../shared/types";
-import { normalizeHookEvents } from "./db";
+import { normalizeHookEvents, VALID_HOOK_EVENTS } from "./db";
 import { taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
-import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead } from "./mcp";
+import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
@@ -226,6 +226,7 @@ export async function handleApiRequest(
     if (!fromBrowser(req)) {
       hub.pickedUp(seen);
       sawResultsByRead(hub, opts, scope);
+      hub.sawReplies(opts.for, showsReply(summary));
     }
     return new Response(summary + "\n", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
@@ -414,10 +415,10 @@ export async function handleApiRequest(
     let events: HookEvent[] | undefined;
     if (checked.value.events !== undefined) {
       const rawEvents = checked.value.events as string[];
-      const allowed = new Set<string>(["reply", "handoff", "todo_done"]);
+      const allowed = new Set<string>(VALID_HOOK_EVENTS);
       const invalid = rawEvents.find((e) => !allowed.has(e));
       if (invalid) {
-        return badRequest(`Body: unknown hook event "${invalid}". Allowed: reply, handoff, todo_done.`);
+        return badRequest(`Body: unknown hook event "${invalid}". Allowed: ${VALID_HOOK_EVENTS.join(", ")}.`);
       }
       events = normalizeHookEvents(rawEvents);
     }
@@ -571,6 +572,7 @@ export async function handleApiRequest(
     const extra = hints.length > 0 ? { hints } : {};
     if (answered.length === 0) return json({ ...post, ...extra }, 201);
     hub.pickedUp(pickedUpByPost(answered, post));
+    hub.sawReplies(post.agent, (r) => answered.some((p) => p.id === r.postId));
     const answers: PostAnswer[] = answered.map((p) => {
       const inFlight = hub.inFlightReplyIds(p.id);
       return {
@@ -609,6 +611,7 @@ export async function handleApiRequest(
     const afterParam = url.searchParams.get("after");
     const waitSec = waitParam ? Number(waitParam) : 0;
     const afterCount = afterParam !== null ? Number(afterParam) : undefined;
+    const before = hub.db.getPost(postId)?.replies.length ?? 0;
     const post =
       waitSec > 0
         ? await hub.waitForReply(postId, waitSec, afterCount, req.signal)
@@ -618,6 +621,7 @@ export async function handleApiRequest(
     const inFlight = !browser ? hub.inFlightReplyIds(postId) : null;
     const delivering = Boolean(inFlight && post.replies.some((r) => inFlight.has(r.id)));
     if (!browser && !req.signal.aborted) hub.pickedUp([postId]);
+    if (!browser && !req.signal.aborted && waitSec > 0) hub.sawWhileWaiting(post, Math.min(before, afterCount ?? before));
     if (delivering) {
       return json({
         ...post,
@@ -664,10 +668,11 @@ export async function handleApiRequest(
       },
       // Agents can write as anyone; only what was typed on the primary board speaks for the human in T3
       onBoard,
-      via
+      via,
+      scope
     );
     if (!result) return json({ error: "Post not found" }, 404);
-    return json(result.post, 201);
+    return json({ ...result.post, ...(result.wake && !onBoard && { hints: [result.wake] }) }, 201);
   }
 
   const arrivedMatch = pathname.match(/^\/api\/sent\/([a-z0-9]+)$/);

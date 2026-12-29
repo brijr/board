@@ -5,7 +5,7 @@ import { networkInterfaces } from "node:os";
 import { isLinkLocal, isLoopback, isPrivate, isTailnet, isUnspecified, reaches } from "../shared/addresses";
 import type { Post, PostSource, Reply, WorkState } from "../shared/types";
 
-export type WebhookEventType = "reply" | "handoff" | "todo_done" | "test";
+export type WebhookEventType = "reply" | "handoff" | "todo_done" | "thread_reply" | "test";
 
 export interface WebhookPayload {
   event: WebhookEventType;
@@ -32,6 +32,8 @@ export interface WebhookPayload {
     source: PostSource;
     message: string;
     createdAt: string;
+    /** An agent wrote it as it closed the thread. Only with `thread_reply`. */
+    closing?: true;
   };
   replies?: Array<{
     id: string;
@@ -39,6 +41,7 @@ export interface WebhookPayload {
     source: PostSource;
     message: string;
     createdAt: string;
+    closing?: true;
   }>;
 }
 

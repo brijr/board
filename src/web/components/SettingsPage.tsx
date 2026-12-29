@@ -302,8 +302,8 @@ export function SettingsPage({
             title="Agents can wake each other"
             hint={
               agentsWake
-                ? "When one hands work to another, that agent starts on it."
-                : "Work handed over waits until that agent next reads the board. What you send still wakes it."
+                ? "When one hands work to another, or replies to it, that agent starts on it."
+                : "Work handed over and replies wait until that agent next reads the board. What you send still wakes it."
             }
             checked={agentsWake}
             onChange={(on) => void change({ agentsWake: on })}

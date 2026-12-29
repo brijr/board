@@ -56,6 +56,19 @@ import { SignIns } from "./signins";
 import { executeLocalT3Action, t3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
+import {
+  isAnswerTo,
+  isClosingNote,
+  MORE_COMING,
+  MORE_COMING_MOST,
+  participants,
+  STALE_MS,
+  threadReplySummaries,
+  threadReplyText,
+  threadWakeNote,
+  type ReplyWake,
+  type WakeReply,
+} from "./thread-replies";
 import { closingAsk, refersToBoard, splitQuestion } from "./waiting";
 import {
   sendWebhook,
@@ -146,6 +159,8 @@ const CHECK_IN_TRIES = 3;
 const GAVE_UP_SHOWN_MS = 2 * 24 * 60 * 60 * 1000;
 /** The setting that says whether agents may wake each other. */
 const AGENTS_WAKE = "agents-wake";
+/** Said of an agent on the other side of a scoped board too, so nobody learns there is one. */
+const UNKNOWN_AGENT = "no T3 thread or webhook is known for that name";
 /** The setting that says what a busy agent does with what the human writes. */
 const WHEN_BUSY = "when-busy";
 
@@ -243,7 +258,10 @@ export class BoardHub {
     // Go on with what the last process left. What it was sending just then may not have got there
     const left = this.db.listDeliveries();
     for (const d of left) {
-      if (d.nextAt === null && d.runs.length === 0 && !d.gaveUpAt) this.db.saveDelivery({ ...d, nextAt: Date.now() });
+      if (d.nextAt !== null || d.runs.length > 0 || d.gaveUpAt) continue;
+      // An answer has to arrive. A reply in a thread is told once at most, and stays on the board
+      if (d.wake) this.db.dropDelivery(d.postId);
+      else this.db.saveDelivery({ ...d, nextAt: Date.now() });
     }
     if (left.length > 0) this.pumpTimer = setTimeout(() => this.pump(), this.deliveryGraceMs);
   }
@@ -936,6 +954,8 @@ export class BoardHub {
 
   setAgentsWake(on: boolean): void {
     this.db.setSetting(AGENTS_WAKE, on ? "on" : "off");
+    // Drops what is waiting, also when it is turned on again right away
+    this.pump();
     this.broadcastStateAndAlerts();
   }
 
@@ -1007,13 +1027,13 @@ export class BoardHub {
     const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
     if (repeats) return none("this repeats an update it already has");
     if (SHARED_NAME.test(to)) return none("several agents go by that name, so use the one it posts under");
-    if (!ctx.byHuman && this.db.countDirected(post.agent, to, ago(60 * 60_000)) > WAKES_PER_HOUR) {
+    if (!ctx.byHuman && this.wakesLately(post.agent, to) > WAKES_PER_HOUR) {
       return none(`you left it more than ${WAKES_PER_HOUR} things in the last hour`);
     }
 
     // Each side has to be able to see the other: a scoped board is closed both ways
     const policy = ctx.scope?.policy;
-    const unknown = "no T3 thread or webhook is known for that name";
+    const unknown = UNKNOWN_AGENT;
     const place = this.db.lastPostedFrom(to);
     if (place === "rex" || place === "elsewhere") {
       if (policy) return none(unknown);
@@ -1038,6 +1058,169 @@ export class BoardHub {
     if (!host || (policy && !policy.allowsHost(host))) return none("its machine can't be reached");
     const boardUrl = (session.scope && this.scopes.get(session.scope)?.boardUrl) || this.boardUrl;
     return { route: { kind: "t3", host, threadId: session.threadId }, boardUrl };
+  }
+
+  /** How often one agent woke another in the last hour, with what it left for them and with replies. */
+  private wakesLately(from: string, to: string): number {
+    const since = new Date(Date.now() - 60 * 60_000).toISOString();
+    return this.db.countDirected(from, to, since) + this.db.countReplyWakes(from, to, since);
+  }
+
+  /** Tells the other agents in a thread about a reply. Returns what to tell whoever wrote it. */
+  private wakeThread(
+    was: Post,
+    post: Post,
+    reply: Reply,
+    ctx: { byHuman: boolean; resolve: boolean; scope?: ScopeContext }
+  ): string | null {
+    const { byHuman } = ctx;
+    const closing = !byHuman && isClosingNote(was, reply.author, ctx.resolve);
+    const others = participants(post, this.db.takenBy(post.id)).filter(
+      (agent) => agent.toLowerCase() !== reply.author.toLowerCase() && !isAnswerTo(post, agent, reply)
+    );
+    const told = others.map((agent) => {
+      const [waiting] = this.waitingWakes(post.id, agent);
+      const { route, boardUrl } = this.findParticipant(agent, post, reply, { byHuman, scope: ctx.scope, closing, joins: Boolean(waiting) });
+      if (route.kind !== "none") this.queueReply({ id: reply.id, byHuman, closing }, { post, agent, route, boardUrl, waiting });
+      return { agent, route };
+    });
+    if (told.some((t) => t.route.kind !== "none")) this.pump();
+    return threadWakeNote(told);
+  }
+
+  /** Where somebody in a thread is told about a reply, by the same rules as a handoff. `joins` goes along with one that waits. */
+  private findParticipant(
+    agent: string,
+    post: Post,
+    reply: Reply,
+    ctx: { byHuman: boolean; closing: boolean; joins: boolean; scope?: ScopeContext }
+  ): { route: WakeRoute; boardUrl: string } {
+    const to = (route: WakeRoute) => ({ route, boardUrl: this.boardUrl });
+    const none = (why: string) => to({ kind: "none", why });
+    if (!ctx.byHuman && !this.agentsWake()) return none("the human turned off agents waking each other");
+    if (SHARED_NAME.test(agent)) return none("several agents go by that name");
+    const hook = this.db.getAgentHook(agent);
+    const sees = !hook || this.hookSees(agent, post, ctx.scope);
+    const asks = hook?.events.includes("thread_reply");
+    if (ctx.closing && !ctx.joins && !(sees && asks)) return none("a closing note wakes nobody");
+    if (!sees) return none(UNKNOWN_AGENT);
+    if (hook && !asks) return none("its webhook doesn't ask for replies");
+    if (!ctx.byHuman && !ctx.joins && this.wakesLately(reply.author, agent) >= WAKES_PER_HOUR) {
+      return none(`you woke it ${WAKES_PER_HOUR} times in the last hour`);
+    }
+    if (hook) return to({ kind: "webhook" });
+    const since = new Date(Date.now() - SESSION_DAYS * 24 * 60 * 60_000).toISOString();
+    const from = ctx.byHuman ? null : (this.db.listAgentSessions(reply.author, since)[0]?.threadId ?? null);
+    // As if it was left for them. The limit was looked at above
+    return this.findRecipient({ ...post, to: agent, agent: reply.author, threadId: from }, { scope: ctx.scope, byHuman: true }, false);
+  }
+
+  /** Whether an agent with a webhook could open this post, and somebody on a scoped board could see that agent. */
+  private hookSees(agent: string, post: Post, scope?: ScopeContext): boolean {
+    const place = this.db.lastPlace(agent);
+    if (place?.scope && !this.scopes.get(place.scope)?.policy.allowsPost(post)) return false;
+    return !scope || (place !== null && scope.policy.allowsPost(place));
+  }
+
+  /** What still waits to tell an agent about a thread: one, or two after one that was refused. */
+  private waitingWakes(postId: string, agent: string): Delivery[] {
+    const forIt = ({ wake }: Delivery) => wake?.postId === postId && wake.agent.toLowerCase() === agent.toLowerCase();
+    return this.db.listDeliveries().filter((d) => forIt(d) && this.isWaitingWake(d));
+  }
+
+  private isWaitingWake(d: Delivery): boolean {
+    return d.wake !== undefined && d.nextAt !== null && d.runs.length === 0 && !this.sending.has(d.postId);
+  }
+
+  /** Puts a reply on its way, in one message with others from the same thread that come in soon or are held up. */
+  private queueReply(
+    reply: WakeReply,
+    to: { post: Post; agent: string; route: WakeRoute; boardUrl: string; waiting?: Delivery }
+  ): void {
+    const { post, agent, route, boardUrl, waiting } = to;
+    const place = route.kind === "t3" ? { host: route.host, threadId: route.threadId } : { host: "", threadId: `webhook:${agent.toLowerCase()}` };
+    const now = Date.now();
+    const soon = now + this.deliveryGraceMs * MORE_COMING;
+    if (!waiting?.wake) {
+      const createdAt = new Date(now).toISOString();
+      return this.db.addReplyWake({ postId: post.id, agent, createdAt, replies: [reply], boardUrl }, place, soon);
+    }
+    const most = Date.parse(waiting.wake.createdAt) + this.deliveryGraceMs * MORE_COMING_MOST;
+    // One that was refused has a time of its own
+    const nextAt = waiting.fails > 0 ? waiting.nextAt! : Math.max(waiting.nextAt!, Math.min(soon, most));
+    this.db.saveDelivery({ ...waiting, ...place, nextAt, wake: { ...waiting.wake, boardUrl, replies: [...waiting.wake.replies, reply] } });
+  }
+
+  private async sendWake(d: Delivery): Promise<void> {
+    const row = this.db.getDelivery(d.postId);
+    const post = row?.wake && this.db.getPost(row.wake.postId);
+    // It may have gone along with another a moment ago
+    if (!row?.wake || !post || !this.isWaitingWake(row)) return;
+    const wake = { ...row.wake };
+    for (const more of this.waitingWakes(post.id, wake.agent)) {
+      if (more.postId === d.postId) continue;
+      wake.replies = [...wake.replies, ...more.wake!.replies];
+      this.forget(more);
+    }
+    const text = threadReplyText(post, wake, this.db.takenBy(post.id));
+    if (d.host) await this.sendToT3({ ...row, wake }, text, [], null, post.scope ? this.scopes.get(post.scope) : undefined);
+    else await this.sendWakeToHook({ ...row, wake }, wake, post, text);
+    if (this.stopped) return;
+    this.pump();
+    this.broadcastStateAndAlerts();
+  }
+
+  /** Once, like a handoff: whoever set up the webhook sees in Settings that it failed. */
+  private async sendWakeToHook(d: Delivery, wake: ReplyWake, post: Post, text: string): Promise<void> {
+    const hook = this.db.getAgentHook(wake.agent);
+    if (!hook?.events.includes("thread_reply")) return this.forget(d);
+    const replies = threadReplySummaries(post, wake);
+    this.sending.set(d.postId, d.threadId);
+    this.db.saveDelivery({ ...d, nextAt: null });
+    this.db.markWoken(d.postId);
+    const payload = { event: "thread_reply" as const, boardUrl: this.boardUrl, agent: hook.agent, text, post: summarizePost(post), reply: replies.at(-1), replies };
+    await this.deliverWebhookToHook(hook, payload).catch(() => null);
+    this.sending.delete(d.postId);
+    if (!this.stopped) this.forget(d);
+  }
+
+  /** Drops what an agent was told, or no longer needs to be. */
+  private isWakeOver(d: Delivery, wake: ReplyWake): boolean {
+    if (d.runs.length > 0) return false;
+    // What the human wrote still arrives when agents may not wake each other
+    const replies = this.agentsWake() ? wake.replies : wake.replies.filter((r) => r.byHuman);
+    const worthIt = replies.some((r) => !d.host || !r.closing) && Date.now() - Date.parse(wake.createdAt) < STALE_MS;
+    if (d.nextAt === null || !worthIt) {
+      this.forget(d);
+      return true;
+    }
+    if (replies.length < wake.replies.length) this.db.saveDelivery(Object.assign(d, { wake: { ...wake, replies } }));
+    return false;
+  }
+
+  /** An agent has seen some replies another way, so it isn't woken for those any more. */
+  sawReplies(agent: string | undefined, saw: (reply: Reply) => boolean): void {
+    const me = agent?.trim().replace(/^@/, "").toLowerCase();
+    if (!me) return;
+    for (const d of this.db.listDeliveries()) {
+      if (d.wake?.agent.toLowerCase() !== me || !this.isWaitingWake(d)) continue;
+      const seen = new Set(this.db.getPost(d.wake.postId)?.replies.filter(saw).map((r) => r.id));
+      const replies = d.wake.replies.filter((r) => !seen.has(r.id));
+      if (replies.length === 0) this.forget(d);
+      else if (replies.length < d.wake.replies.length) this.db.saveDelivery({ ...d, wake: { ...d.wake, replies } });
+    }
+  }
+
+  /**
+   * Somebody waited and was given the replies after the first `before`. Those without a name are only
+   * known when the reply's author has one other agent in the thread.
+   */
+  sawWhileWaiting(post: Post, before: number): void {
+    const agents = participants(post, this.db.takenBy(post.id));
+    for (const reply of post.replies.slice(before)) {
+      const others = agents.filter((agent) => agent.toLowerCase() !== reply.author.toLowerCase());
+      if (others.length === 1) this.sawReplies(others[0], (r) => r.id === reply.id);
+    }
   }
 
   /** Someone starts on a handoff. Returns null when the post isn't one. */
@@ -1098,8 +1281,8 @@ export class BoardHub {
     return post.state === "todo" ? "This task is already done." : null;
   }
 
-  /** `deliver` sends an answer on to the destination that asked. */
-  createReply(input: CreateReplyInput, deliver = false, via?: string): { post: Post } | null {
+  /** `deliver` sends an answer on to the destination that asked. `wake` says which others in the thread are told. */
+  createReply(input: CreateReplyInput, deliver = false, via?: string, scope?: ScopeContext): { post: Post; wake: string | null } | null {
     const existing = this.db.getPost(input.postId);
     if (!existing) return null;
     const keepWorking =
@@ -1129,10 +1312,12 @@ export class BoardHub {
       });
     }
     if (deliver && input.author !== ALWAYS_AUTHOR) this.typed.add(res.reply.id);
-    if (deliver && res.reply.source === "human") this.scheduleDelivery(res.post);
+    const typed = deliver && res.reply.source === "human";
+    if (typed) this.scheduleDelivery(res.post);
+    const wake = this.wakeThread(existing, res.post, res.reply, { byHuman: typed, resolve: input.resolve === true, scope });
     this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
-    return { post: res.post };
+    return { post: res.post, wake };
   }
 
   dismissItem(id: string): void {
@@ -1321,7 +1506,10 @@ export class BoardHub {
       }
     }
     const busy = this.busyThreads();
-    for (const d of nextUp(rows.filter((d) => !this.sending.has(d.postId)), now, unsure, busy)) void this.send(d);
+    // T3 would hold these for a busy agent, and what is written meanwhile couldn't go along any more
+    const occupied = this.busyThreads(true);
+    const ready = rows.filter((d) => !this.sending.has(d.postId) && !(d.wake && occupied.has(d.threadId)));
+    for (const d of nextUp(ready, now, unsure, busy)) void this.send(d);
 
     // Whatever is held back is looked at again when something changes, and now and then in case nothing says so
     const later = now + this.deliveryGraceMs * 4;
@@ -1336,20 +1524,24 @@ export class BoardHub {
     this.pumpTimer = setTimeout(() => this.pump(), wait);
   }
 
-  /** Threads on a turn right now. One that waits on the human there isn't getting anywhere, so it doesn't count. */
-  private busyThreads(): Set<string> {
+  /**
+   * Threads on a turn right now. One that waits on the human there isn't getting anywhere, so it doesn't
+   * count, nor does one that takes what they write while it works. Unless `any` is asked for.
+   */
+  private busyThreads(any = false): Set<string> {
     const since = Date.now() - this.nodeOnlineTtlSeconds * 1000;
     return new Set(
       this.db
         .listT3Nodes()
-        .filter((n) => Date.parse(n.syncedAt) >= since && !this.steers(n.host))
-        .flatMap((n) => n.payload.threads.filter((t) => t.runStatus !== "waiting" && ACTIVE_RUN_STATUSES.has(t.runStatus)))
+        .filter((n) => Date.parse(n.syncedAt) >= since && (any || !this.steers(n.host)))
+        .flatMap((n) => n.payload.threads.filter((t) => (any || t.runStatus !== "waiting") && ACTIVE_RUN_STATUSES.has(t.runStatus)))
         .map((t) => t.id)
     );
   }
 
   /** Drops a delivery whose agent has it, or no longer needs it. */
   private isOver(d: Delivery): boolean {
+    if (d.wake) return this.isWakeOver(d, d.wake);
     const now = Date.now();
     const post = this.db.getPost(d.postId);
     const by = post?.resolvedBy?.toLowerCase();
@@ -1380,10 +1572,12 @@ export class BoardHub {
 
   /** For the log of the board's own machine: never what was asked or answered. */
   private log(d: Delivery, what: string): void {
-    console.log(`${d.message === null ? "Answer" : "Handoff"} to post:${d.postId} for T3 thread ${d.threadId} ${what}.`);
+    const kind = d.wake ? "Reply" : d.message === null ? "Answer" : "Handoff";
+    console.log(`${kind} to post:${d.wake?.postId ?? d.postId} for T3 thread ${d.threadId} ${what}.`);
   }
 
   private async send(d: Delivery): Promise<void> {
+    if (d.wake) return this.sendWake(d);
     const post = this.db.getPost(d.postId)!;
     if (d.message !== null) {
       await this.sendToT3(d, d.message, [], null, post.scope ? this.scopes.get(post.scope) : undefined);
@@ -1518,9 +1712,9 @@ export class BoardHub {
   /** It didn't get to its agent. `d` is without the run it was in. */
   private refused(d: Delivery, why: string): void {
     const now = Date.now();
-    const post = this.db.getPost(d.postId);
+    const post = this.db.getPost(d.wake?.postId ?? d.postId);
     if (!post) return;
-    const since = Date.parse((d.message === null && post.replies.findLast(byHuman)?.createdAt) || post.createdAt);
+    const since = Date.parse(d.wake?.createdAt || (d.message === null && post.replies.findLast(byHuman)?.createdAt) || post.createdAt);
     const at = nextTry(d.fails + 1, now, since, this.deliveryGaps);
     // A later answer goes when it was going to, and takes this one along
     if (at === null && d.nextAt === null) return this.gaveUp({ ...d, fails: d.fails + 1 });
@@ -1535,6 +1729,7 @@ export class BoardHub {
 
   private gaveUp(d: Delivery): void {
     this.log(d, "was given up");
+    if (d.wake) return this.forget(d);
     this.db.saveDelivery({ ...d, nextAt: null, gaveUpAt: new Date().toISOString() });
   }
 
