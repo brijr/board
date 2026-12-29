@@ -64,7 +64,8 @@ struct SetupView: View {
         }
         .onAppear {
             address = app.offered ?? (inDemo ? nil : current?.absoluteString) ?? ""
-            typing = address.isEmpty
+            // Not on the first screen, where the keyboard would cover what Board is and the demo
+            typing = current != nil && address.isEmpty
         }
         .onChange(of: app.offered) { _, offered in address = offered ?? address }
         .onChange(of: address) { problem = nil }
