@@ -66,6 +66,25 @@ export interface Refusal {
   };
 }
 
+/** Board only counts what isn't from a device of the human's, or also says so, or turns it away. */
+export const CHECKS = ["count", "watch", "on"] as const;
+export type Check = (typeof CHECKS)[number];
+
+/** What only the human does. `card` is hiding one from T3, `workflow` answering one there, and `message` writing to a thread. */
+export type Act = "answer" | "dismiss" | "task" | "post" | "later" | "card" | "nudge" | "workflow" | "message";
+
+/** How often something was done in the human's name, and by what. */
+export interface Counted {
+  act: Act;
+  /** "Safari on studio" */
+  sender: string;
+  yours: boolean;
+  n: number;
+}
+
+/** On an answer that isn't from one of them. */
+export const NOT_YOURS = "Not from a device of yours";
+
 export interface DevicesState {
   /** The device this very request came from. Null while Board doesn't know it. */
   you: KnownDevice | null;
@@ -77,6 +96,9 @@ export interface DevicesState {
   changes: ChangeAsk[];
   /** How it stands with this browser, when it asked to be confirmed. */
   mine?: MyAsk;
+  check: Check;
+  /** The last week. */
+  counted: Counted[];
 }
 
 /** What a browser sends its key in when the address it is on isn't Board's alone. */

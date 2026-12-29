@@ -11,7 +11,7 @@ import type { AccessKind, AccessState } from "../shared/access";
 import { whyNotName } from "../shared/reserved-names";
 import { type Access, Guesses, isFromLink, type Who } from "./access";
 import type { BoardHub } from "./hub";
-import { Caller, OwnDevices } from "./own-devices";
+import { Caller, fromPage, OwnDevices } from "./own-devices";
 import { saysTooBig } from "./images";
 import { rejectCrossSite, rejectOtherName } from "./origin";
 import { OwnNames } from "./own-names";
@@ -169,6 +169,7 @@ export class Guard {
     // Also while nobody calls, since alerts and web hooks go out without that
     this.timer = setInterval(() => {
       this.own.tick();
+      this.own.followCheck();
       if (opts.access.version() === this.swept) return;
       this.sweep();
       opts.hub.changed();
@@ -192,6 +193,7 @@ export class Guard {
           ip: said.every((ip) => ip === from) ? from : "",
           certain: !fromHere || vouched || !helper?.used,
           here: said.every(isThisComputer),
+          scoped: at.scope !== undefined,
           port: server.port ?? 0,
         });
         return caller.answer(await this.atHome(req, server, handler, caller, from, socketIp, at.scope));
@@ -234,7 +236,7 @@ export class Guard {
     if (!isAccessPath(url.pathname)) return handler(req, server, caller);
     if (scope) return refuse(403, "Access is only for the primary board.");
     // The same way as everywhere else here: agents' tools don't send these
-    const human = req.headers.has("origin") || req.headers.has("sec-fetch-site");
+    const human = fromPage(req);
     if (url.pathname === "/api/access/signin") {
       const typed = await this.readCode(req, from, socketIp);
       if (typed instanceof Response) return typed;
@@ -312,7 +314,7 @@ export class Guard {
     if (!access.isLive(allowed.id)) return this.turnAway(req, url, false, true);
 
     const visit: Visit = { who: allowed, boardUrl, key: sent };
-    const caller = this.own.caller(passed, { ip: "", certain: false, here: false, port: server.port ?? 0, who: allowed });
+    const caller = this.own.caller(passed, { ip: "", certain: false, here: false, scoped: at.scope !== undefined, port: server.port ?? 0, who: allowed });
     const res =
       isAccessPath(url.pathname) && allowed.kind === "person" && !at.scope
         ? await (url.pathname.startsWith("/api/devices") ? this.own.handle(passed, url.pathname, caller, true) : this.manage(passed, url, allowed.id, true, caller))

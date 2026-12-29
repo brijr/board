@@ -237,6 +237,8 @@ export class BoardDb {
   readonly db: Database;
   /** Where pictures are kept. A board in memory has no folder and keeps them in the database. */
   private readonly imageFiles: ImageFiles | null = null;
+  /** From when on to say so of what is written as the human, but not on a device of theirs. Null for never. */
+  marksSince: string | null = null;
 
   constructor(dbPath = defaultDbPath()) {
     if (dbPath !== ":memory:") {
@@ -535,6 +537,9 @@ export class BoardDb {
       `ALTER TABLE replies ADD COLUMN dismissed INTEGER;`,
       // 1 for a repo the human can write to. NULL for any other, and when that isn't known
       `ALTER TABLE link_previews ADD COLUMN own INTEGER;`,
+      // Which device of the human's it is from, or '' for none of theirs. NULL on what isn't written as them
+      `ALTER TABLE replies ADD COLUMN device TEXT;`,
+      `ALTER TABLE posts ADD COLUMN device TEXT;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -549,7 +554,7 @@ export class BoardDb {
     `);
   }
 
-  createPost(input: CreatePostInput, fallbackHost: string, keyId: string | null = null): Post {
+  createPost(input: CreatePostInput, fallbackHost: string, keyId: string | null = null, device: string | null = null): Post {
     const id = input.id ?? makeId("post");
     const createdAt = new Date().toISOString();
     const agent = keptName(input.agent || "agent");
@@ -628,8 +633,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, scope, key_id, links_json, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, scope, key_id, links_json, device, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, NULL)`
       )
       .run(
         id,
@@ -659,7 +664,8 @@ export class BoardDb {
         rexSession,
         scope,
         keyId,
-        linksJson(links)
+        linksJson(links),
+        device
       );
 
     if (input.supersedes) {
@@ -795,6 +801,7 @@ export class BoardDb {
       scope,
       handoff: state === "note" && to ? { status: "open", by: null, at: createdAt, wokenAt: null } : null,
       ...(state === "todo" && choices.length > 0 && { deferred: true }),
+      ...this.markOf(device, createdAt),
       replies: [],
     };
   }
@@ -1910,9 +1917,9 @@ export class BoardDb {
   }
 
   /** The human closes a question without answering it. */
-  dismissPost(postId: string, opts: { id?: string; keepWorking?: boolean }): { reply: Reply; post: Post } | null {
+  dismissPost(postId: string, opts: { id?: string; keepWorking?: boolean; device?: string }): { reply: Reply; post: Post } | null {
     return this.createReply(
-      { postId, id: opts.id, message: DISMISSED_ROW, author: "you", source: "human", resolve: true },
+      { postId, id: opts.id, device: opts.device, message: DISMISSED_ROW, author: "you", source: "human", resolve: true },
       { keepWorking: opts.keepWorking, dismissed: true }
     );
   }
@@ -1932,10 +1939,10 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO replies (id, post_id, created_at, author, source, message, dismissed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+        `INSERT INTO replies (id, post_id, created_at, author, source, message, dismissed, device)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
       )
-      .run(id, input.postId, createdAt, author, source, message, opts?.dismissed ? 1 : null);
+      .run(id, input.postId, createdAt, author, source, message, opts?.dismissed ? 1 : null, input.device ?? null);
 
     const isAttention = existing.state === "needs-you" || existing.state === "blocked";
     const byHuman = source === "human" || source === "cli";
@@ -1976,7 +1983,7 @@ export class BoardDb {
 
     const updated = this.getPost(input.postId)!;
     return {
-      reply: { id, postId: input.postId, createdAt, author, source, message },
+      reply: { id, postId: input.postId, createdAt, author, source, message, ...this.markOf(input.device, createdAt) },
       post: updated,
     };
   }
@@ -2334,6 +2341,10 @@ export class BoardDb {
     return new Set(rows.map((r) => String(r.id)));
   }
 
+  private markOf(device: unknown, createdAt: unknown): { unknownDevice?: true } {
+    return device === "" && this.marksSince !== null && String(createdAt) >= this.marksSince ? { unknownDevice: true } : {};
+  }
+
   private listRepliesForPosts(postIds: string[]): Map<string, StoredReply[]> {
     const map = new Map<string, StoredReply[]>();
     if (postIds.length === 0) return map;
@@ -2355,6 +2366,7 @@ export class BoardDb {
         source: String(r.source) as PostSource,
         message: String(r.message),
         ...(r.dismissed === 1 && { dismissed: true }),
+        ...this.markOf(r.device, r.created_at),
       });
       map.set(postId, list);
     }
@@ -2418,6 +2430,7 @@ export class BoardDb {
       // From before this was kept, one with answers to pick from can only have been a question
       ...(isTask && (row.deferred_at || choices.length > 0) && { deferred: true }),
       ...(dismissed && { dismissed: true }),
+      ...this.markOf(row.device, row.created_at),
       replies: stored.filter((r) => !r.dismissed),
     };
     const [meaning] = notPicked(post);
@@ -2519,7 +2532,7 @@ export class BoardDb {
       ...(p.meaning && { meaning: p.meaning }),
       answers: p.replies
         .filter((r) => r.source === "human" || r.source === "cli")
-        .map((r) => ({ message: r.message, author: r.author, source: r.source, at: r.createdAt })),
+        .map((r) => ({ message: r.message, author: r.author, source: r.source, at: r.createdAt, ...(r.unknownDevice && { unknownDevice: true as const }) })),
     }));
   }
 

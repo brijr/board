@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { ticketFor } from "../shared/ticket";
 import type { SignInStep, StepResult } from "../t3/signin";
 import type { BoardHub } from "./hub";
+import type { ScopeContext } from "./scope";
 
 const MINUTE = 60_000;
 /** Where T3 sends the human back to. */
@@ -15,7 +16,7 @@ export class SignIns {
   /** Requests the human has open in T3, by the word T3 sends back with the answer. */
   private open = new Map<string, { host: string; until: number }>();
   /** What was just sent to another machine, for it to check that it came from here. */
-  private tickets = new Map<string, { is: string; until: number }>();
+  private tickets = new Map<string, { is: string; until: number; host: string; signIn: boolean }>();
 
   constructor(private hub: BoardHub) {}
 
@@ -24,13 +25,14 @@ export class SignIns {
     const now = Date.now();
     for (const [old, { until }] of this.tickets) if (until < now) this.tickets.delete(old);
     const ticket = randomBytes(32).toString("base64url");
-    this.tickets.set(ticket, { is: ticketFor(host, request), until: now + 2 * MINUTE });
+    this.tickets.set(ticket, { is: ticketFor(host, request), until: now + 2 * MINUTE, host, signIn: "step" in request });
     return ticket;
   }
 
-  confirm(ticket: unknown, is: unknown): boolean {
+  /** `scope` is the board that the machine joined, when that isn't the primary one. It has no part in sign-ins. */
+  confirm(ticket: unknown, is: unknown, scope?: ScopeContext): boolean {
     const known = typeof ticket === "string" ? this.tickets.get(ticket) : undefined;
-    if (!known) return false;
+    if (!known || (scope && (known.signIn || !scope.policy.allowsHost(known.host)))) return false;
     this.tickets.delete(ticket as string);
     return known.is === is && known.until >= Date.now();
   }

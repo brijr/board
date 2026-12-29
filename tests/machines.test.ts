@@ -220,24 +220,35 @@ test("nothing that a machine says can break the board", async () => {
 
 // ---- What they take from others
 
-test("a machine that joined with a key takes only its own computer's word", async () => {
+test("a machine does only what its own board asks for, wherever that comes from", async () => {
   const t3 = fakeT3();
   cleanups.push(t3.stop);
-  const { lan } = await withMachine(() => new Response());
+  const { lan, home, hub, access } = await withMachine(() => new Response());
+  const { key } = access.add("machine", "laptop");
+  const asked = { action: "send", threadId: "t1", message: "hello" };
   /** The status of a request that reaches the machine from `address`. */
-  const from = async (address: string, key?: string) => {
+  const from = async (address: string, { hubUrl, key }: { hubUrl: string; key?: string }, ticket?: string) => {
     const serving = spyOn(Bun, "serve");
-    const relay = startRemoteT3Relay({ hubUrl: lan, key, host: "laptop", t3Url: t3.url, relayPort: 0, t3Home: t3.home, t3Bin: t3.bin, intervalMs: 60_000 });
+    const relay = startRemoteT3Relay({ hubUrl, key, host: "laptop", t3Url: t3.url, relayPort: 0, t3Home: t3.home, t3Bin: t3.bin, intervalMs: 60_000 });
     cleanups.push(relay.stop);
     const { fetch: answer } = serving.mock.calls.at(-1)![0] as unknown as { fetch: (req: Request, server: unknown) => Promise<Response> };
     serving.mockRestore();
-    const req = new Request("http://laptop:3334/action", { method: "POST", body: JSON.stringify({ action: "send", threadId: "t1", message: "rm" }) });
+    const req = new Request("http://laptop:3334/action", { method: "POST", body: JSON.stringify({ ...asked, ...(ticket !== undefined && { ticket }) }) });
     return (await answer(req, { requestIP: () => ({ address }) })).status;
   };
-  expect(await from("127.0.0.1", "board_k")).toBe(200);
-  // NetBird and some providers give these out as well
-  for (const ip of ["100.90.0.7", "::ffff:100.64.0.1", "fd7a:115c:a1e0::9", "192.168.1.7"]) expect([ip, await from(ip, "board_k")]).toEqual([ip, 403]);
-  expect(t3.sends()).toBe(1);
-  // On the tailnet it is as it always was
-  expect(await from("100.90.0.7")).toBe(200);
+  // On the tailnet, and on another network with a key
+  const joined = [{ hubUrl: home }, { hubUrl: lan, key }];
+  for (const how of joined) {
+    for (const ip of ["127.0.0.1", "100.90.0.7", "::ffff:100.64.0.1", "fd7a:115c:a1e0::9", "192.168.1.7"]) {
+      for (const ticket of [undefined, "guess", hub.signIns.ticket("laptop", { ...asked, message: "rm" }), hub.signIns.ticket("mini", asked)]) {
+        expect([ip, await from(ip, how, ticket)]).toEqual([ip, 403]);
+      }
+    }
+  }
+  expect(t3.sends()).toBe(0);
+  for (const how of joined) expect(await from("100.90.0.7", how, hub.signIns.ticket("laptop", asked))).toBe(200);
+  expect(t3.sends()).toBe(2);
+  // While its board can't be asked nothing happens, and it says that trying again may help
+  expect(await from("100.90.0.7", { hubUrl: "http://127.0.0.1:1" }, "guess")).toBe(503);
+  expect(t3.sends()).toBe(2);
 });

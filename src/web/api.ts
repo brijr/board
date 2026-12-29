@@ -1,7 +1,7 @@
 import type { AlwaysKind } from "../shared/always";
 import { postTarget, type AnswerTarget, type DismissTarget, type PostTarget, type TaskTarget } from "../shared/answer";
 import type { AgentHookSummary, BoardSettings, CreatePostInput, HookEvent, Post, PostLink, SeenCard, T3ActionRequest } from "../shared/types";
-import { asMe, confirmBrowser, untilAllowed, whatItLacks } from "./device";
+import { asMe, confirmBrowser, offerToConfirm, untilAllowed, whatItLacks } from "./device";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
 
@@ -201,7 +201,9 @@ async function writeOn(
     sending
   );
   // It arrived, also when the rest of the answer gets lost
-  return (res.json() as Promise<Post>).catch(() => undefined);
+  const now = await (res.json() as Promise<Post>).catch(() => undefined);
+  if (now?.replies?.some((r) => r.id === `rep_${key}` && r.unknownDevice)) offerToConfirm();
+  return now;
 }
 
 const dismissPost = ({ postId, seen }: DismissTarget, key?: string, sending?: Sending): Promise<Response> =>

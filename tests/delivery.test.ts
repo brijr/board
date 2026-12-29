@@ -935,7 +935,8 @@ test("board_read and /api/read return compact output by default and full output 
     expect(fullMcp).toContain("Old finished thread");
     expect(fullMcp).toContain("[thread:t-recent]");
     expect(fullMcp).toContain("T3 HOSTS: studio (online");
-    expect(fullMcp).toContain("RECENT STREAM (13):");
+    // With the note that the browser they answered in is theirs now
+    expect(fullMcp).toContain("RECENT STREAM (14):");
     expect(fullMcp).toContain("[thread:t-stream-10]");
     expect(fullMcp).not.toContain("Compact view.");
 
@@ -949,7 +950,7 @@ test("board_read and /api/read return compact output by default and full output 
     const fullHttp = await (await fetch(`${b.base}/api/read?full=true`)).text();
     expect(fullHttp).toContain("RECENT T3 THREADS (1):");
     expect(fullHttp).toContain("T3 HOSTS: studio (online");
-    expect(fullHttp).toContain("RECENT STREAM (13):");
+    expect(fullHttp).toContain("RECENT STREAM (14):");
     expect(fullHttp).toContain("[thread:t-stream-10]");
     expect(fullHttp).not.toContain("Compact view.");
   } finally {
@@ -1230,7 +1231,7 @@ test("Rex delivery is private, requires a matching receipt and permits retry aft
     await ack(latest, true);
     expect(b.post(id)).toMatchObject({ pickup: "picked-up", nudgedAt: expect.any(String) });
     expect((await ack(latest, true)).error).toBeTruthy();
-    expect(b.hub.getState().stream[0]?.rexConnected).toBe(true);
+    expect(b.hub.getState().stream.find((p) => p.id === id)?.rexConnected).toBe(true);
   } finally {
     ctrl.abort();
     b.stop();

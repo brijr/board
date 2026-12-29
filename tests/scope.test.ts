@@ -75,19 +75,26 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       for (const path of ["/api/t3/signin?host=mbp-16", "/api/t3/signin/back?state=s&code=c"]) {
         expect((await fetch(`${work}${path}`, { headers: opened, redirect: "manual" })).status).toBe(403);
       }
-      const ticket = running.hub.signIns.ticket("mbp-16", { action: "send" });
       for (const [path, body] of [
         ["/api/t3/signin/remove", { host: "mbp-16" }],
-        ["/api/t3/confirm", { ticket, is: ticketFor("mbp-16", { action: "send" }) }],
         ["/api/settings", { whenBusy: "now" }],
       ] as const) {
         expect([path, (await post(`${work}${path}`, body, { origin: work })).status]).toEqual([path, 403]);
       }
       expect((await post(`${work}/api/t3/action`, { action: "send", host: "mbp-16", threadId: "t1", message: "Now", mode: "steer" })).status).toBe(400);
       expect(running.hub.whenBusy()).toBe("wait");
-      // And it wasn't used up by asking here
-      expect(running.hub.signIns.confirm(ticket, ticketFor("mbp-16", { action: "send" }))).toBe(true);
-      expect(running.hub.signIns.confirm(ticket, ticketFor("mbp-16", { action: "send" }))).toBe(false);
+
+      // A machine that joined here can only make sure of what goes to its own threads, once. Asking for more uses nothing up
+      const confirm = async (host: string, request: object, ticket: string) =>
+        ((await (await post(`${work}/api/t3/confirm`, { ticket, is: ticketFor(host, request) })).json()) as { ok: boolean }).ok;
+      const { signIns } = running.hub;
+      const send = signIns.ticket("mbp-16", { action: "send" });
+      expect([await confirm("mbp-16", { action: "send" }, send), await confirm("mbp-16", { action: "send" }, send)]).toEqual([true, false]);
+      for (const [host, request] of [["mbp-16", { step: "remove" }], ["home-mac", { action: "send" }]] as const) {
+        const ticket = signIns.ticket(host, request);
+        expect(await confirm(host, request, ticket)).toBe(false);
+        expect(signIns.confirm(ticket, ticketFor(host, request))).toBe(true);
+      }
     } finally {
       running.stop();
     }

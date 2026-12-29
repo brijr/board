@@ -26,6 +26,8 @@ export interface Under {
   text: string;
   /** Your answer to a question, or what Board answers for you. Anything else is a comment. */
   answer?: "yours" | "always";
+  /** Says it is from you, and Board can't tell. */
+  unknownDevice?: true;
 }
 
 /**
@@ -36,7 +38,8 @@ export function lastBetweenYou(posts: Post[]): Under | null {
   const yours = posts.flatMap((p) => p.replies.filter(byHuman).map((r) => ({ p, r })));
   const { p, r } = yours.reduce<(typeof yours)[number] | undefined>((last, x) => (!last || x.r.createdAt >= last.r.createdAt ? x : last), undefined) ?? {};
   if (!p || !r) return null;
-  if (isQuestion(p)) return { by: null, text: r.message, answer: isAlwaysYes(r) ? "always" : "yours" };
+  const mark = (of: Reply) => of.unknownDevice && { unknownDevice: of.unknownDevice };
+  if (isQuestion(p)) return { by: null, text: r.message, answer: isAlwaysYes(r) ? "always" : "yours", ...mark(r) };
   const last = p.replies.at(-1)!;
-  return { by: byHuman(last) ? null : last.author, text: last.message };
+  return { by: byHuman(last) ? null : last.author, text: last.message, ...mark(last) };
 }

@@ -18,6 +18,8 @@ export interface Reply {
   message: string;
   /** Caller device/client summary for hub audit logs (not stored in SQLite). */
   via?: string;
+  /** Written as the human, but not on a device that Board knows as theirs. Only on a board that watches for that. */
+  unknownDevice?: true;
 }
 
 /** A picture attached to a post, served at `/api/images/<id>`. */
@@ -111,6 +113,8 @@ export interface Post extends RexContext {
   dismissed?: true;
   /** What the human's pick from several says about the choices they left out. Stays however much is written after it. */
   meaning?: string;
+  /** The same as on a reply, for what the human posts. */
+  unknownDevice?: true;
   /** Nothing can wake its agent with what the human writes here. On open tasks, and on a post they have just written on. Added by the hub. */
   unreachable?: boolean;
   /** Set on a note for another agent. Null on anything else, and on notes from before this was kept. */
@@ -142,7 +146,7 @@ export interface Decision {
   askedAt: string;
   /** What their pick from several says about the choices they left out. */
   meaning?: string;
-  answers: Array<{ message: string; author: string; source: PostSource; at: string }>;
+  answers: Array<{ message: string; author: string; source: PostSource; at: string; unknownDevice?: true }>;
 }
 
 /** Replies to an agent's earlier posts, handed over when it posts again. */
@@ -150,7 +154,7 @@ export interface PostAnswer {
   postId: string;
   question: string;
   /** By `source`: "human" and "cli" are the human, whatever the name says. */
-  replies: Array<{ author: string; source: PostSource; message: string }>;
+  replies: Array<{ author: string; source: PostSource; message: string; unknownDevice?: true }>;
   /** The human dismissed the question instead of answering it. */
   dismissed?: true;
   /** What the human's words on it mean: on a task, on a question that was dismissed, and for choices they left out. */
@@ -459,6 +463,11 @@ export interface BoardState {
   settings?: BoardSettings;
   /** What is behind the links in `stream`, by address. Not for agents. */
   previews?: Record<string, LinkPreview>;
+  /**
+   * What GitHub said about some of them is left out there, since that is only for the human's own devices. It has
+   * another value each time that changes, and `/api/previews` gives it to one of those.
+   */
+  heldPreviews?: string;
   /** Another one each time that something waits for the human to confirm it. Gone while nothing does. Primary board only. */
   confirm?: string;
 }
@@ -534,6 +543,8 @@ export interface CreateReplyInput {
   author?: string;
   source?: PostSource;
   resolve?: boolean;
+  /** The device of the human's it is from, or "" for none of theirs. Said by the server, and never by who sends it. */
+  device?: string;
   /** Puts a finished task back on the human's list. Only the board itself can. */
   reopen?: boolean;
 }

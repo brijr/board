@@ -1,8 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { ALWAYS_AUTHOR } from "../src/shared/always";
+import { NOT_YOURS } from "../src/shared/devices";
 import type { Post, Reply } from "../src/shared/types";
-import { commentsOn, lastBetweenYou } from "../src/web/comments";
+import { commentsOn, lastBetweenYou, type Under } from "../src/web/comments";
 import { cleanUp, QUIET, receiver, start } from "./agent-board";
+
+// How the page moves is worked out as it loads, which takes a browser
+Object.assign(globalThis, { CSS: { supports: () => false } });
+const { FeedRow } = await import("../src/web/components/Row");
 
 afterEach(cleanUp);
 
@@ -51,6 +58,16 @@ test("under a post is the end of what you and its agent said, and never what age
   expect(lastBetweenYou([post({ replies: [says("tester", "Works"), says("lead", "Good")] })])).toBeNull();
   expect(lastBetweenYou([post({ replies: [says("you", "Love it")] })])).toEqual({ by: null, text: "Love it" });
   expect(lastBetweenYou([post({ replies: [says("you", "Video too?"), says("lead", "Next week")] })])).toEqual({ by: "lead", text: "Next week" });
+});
+
+test("what Board can't tell is yours says so there too, and what its agent wrote after it doesn't", () => {
+  const other = { ...says("you", "Ship it"), unknownDevice: true as const };
+  expect(lastBetweenYou([post({ replies: [other] })])).toEqual({ by: null, text: "Ship it", unknownDevice: true });
+  expect(lastBetweenYou([post({ state: "needs-you", replies: [other] })])).toEqual({ by: null, text: "Ship it", answer: "yours", unknownDevice: true });
+  expect(lastBetweenYou([post({ replies: [other, says("lead", "On it")] })])).toEqual({ by: "lead", text: "On it" });
+  const row = (under: Under | null) => renderToString(createElement(FeedRow, { motionId: "p", label: "Done", name: "shop", time: "now", text: "Cards are live", under, open: false, onOpenChange: () => {} }));
+  expect(row(lastBetweenYou([post({ replies: [other] })]))).toContain(NOT_YOURS);
+  expect(row(lastBetweenYou([post({ replies: [says("you", "Ship it")] })]))).not.toContain(NOT_YOURS);
 });
 
 test("an answer folded into the update shows as before, until you write on the update itself", () => {

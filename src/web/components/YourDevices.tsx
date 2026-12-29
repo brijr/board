@@ -1,16 +1,16 @@
 import React, { useState } from "react";
 import { cn } from "cn";
-import { deviceLabel, type DevicesState, type KnownDevice } from "../../shared/devices";
+import { type Counted, deviceLabel, type DevicesState, type KnownDevice } from "../../shared/devices";
 import { errorText, post } from "../api";
 import { confirmBrowser } from "../device";
 import { haptic } from "../haptics";
 import { say } from "../notices";
 import { ago } from "../utils";
-import { SettingGroup, settingLine, settingNote, SettingRow } from "./SettingRow";
+import { SettingGroup, settingLine, settingNote, SettingRow, SettingSwitch } from "./SettingRow";
 import { Button } from "./ui/button";
 
 /** Which phones and browsers Board takes for the human, and the way to add or remove one. */
-export function YourDevices({ devices: { you, confirmOn, devices }, onRefresh }: { devices: DevicesState; onRefresh: () => Promise<void> }) {
+export function YourDevices({ devices: { you, confirmOn, devices, check, counted }, onRefresh }: { devices: DevicesState; onRefresh: () => Promise<void> }) {
   // One from another network has a key, and is on the page about those
   const elsewhere = you !== null && !devices.some((d) => d.id === you.id);
   return (
@@ -42,8 +42,35 @@ export function YourDevices({ devices: { you, confirmOn, devices }, onRefresh }:
           </ul>
         </SettingGroup>
       )}
+      <SettingGroup>
+        <SettingSwitch
+          title="Only these can answer"
+          hint={
+            check === "on"
+              ? "Board turns away what anything else sends as you. The question stays open."
+              : ["Answers count wherever they come from.", whatElse(counted)].filter(Boolean).join(" ")
+          }
+          checked={check === "on"}
+          onChange={(on) =>
+            void post("/api/devices/check", { on }, "Couldn't change that")
+              .catch((err) => say(`Nothing changed. ${errorText(err)}`, true))
+              .finally(onRefresh)
+          }
+        />
+      </SettingGroup>
     </>
   );
+}
+
+/** What was done as the human this week, and not on a device of theirs. */
+function whatElse(counted: Counted[]): string {
+  const sum = (some: Counted[]) => some.reduce((n, c) => n + c.n, 0);
+  const others = counted.filter((c) => !c.yours);
+  if (counted.length === 0) return "";
+  if (others.length === 0) return "This week they all came from these.";
+  const senders = [...new Set(others.map((c) => c.sender.replace(/^A program/, "a program")))];
+  const from = senders.length > 3 ? `${senders.slice(0, 2).join(", ")} and ${senders.length - 2} more` : senders.join(", ");
+  return `This week ${sum(others)} of ${sum(counted)} came from something else: ${from}.`;
 }
 
 function Device({ device, isYou, onRefresh }: { device: KnownDevice; isYou: boolean; onRefresh: () => Promise<void> }) {

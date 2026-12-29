@@ -43,6 +43,7 @@ import { ReplySheet } from "./ReplySheet";
 import { SwipeCard } from "./SwipeCard";
 import { ProjectAvatar } from "./Icons";
 import { PostHeader, avatarColumn, cardGalleryBleed, galleryBleed, postGrid, postText } from "./Post";
+import { NotYours } from "./PostParts";
 import { RowDivider, ThreadLine, listClass } from "./Row";
 import { AgentAvatar, Thread, ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
@@ -693,6 +694,7 @@ export function NeedsYou({
               return (
                 <ThreadPost key={r.id} you={you} name={you ? "You" : r.author} time={timeAgo(r.createdAt)}>
                   <Markdown text={r.message} className={postText} />
+                  <NotYours of={r} />
                 </ThreadPost>
               );
             })}

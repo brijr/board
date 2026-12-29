@@ -5,7 +5,8 @@ import { defaultDbPath } from "../server/db";
 import { PeerLookup } from "../server/peers";
 import { privateAddresses, readCertificate, whereToListen, type NetworkOptions } from "../server/network";
 import { type AccessState, inviteLink } from "../shared/access";
-import { deviceLabel, type KnownDevice } from "../shared/devices";
+import { CHECKS, type Check, type Counted, deviceLabel, type KnownDevice } from "../shared/devices";
+import { COUNTED_DAYS } from "../server/watch";
 import { easiest, joinLine, keyLines, plainest } from "../shared/key-lines";
 import { getTailscaleInfo } from "../shared/tailscale";
 import { loadConfig, saveConfig } from "./config";
@@ -23,6 +24,27 @@ const stop = (why: string): never => {
   console.error(why);
   process.exit(1);
 };
+
+/** What Board does about answers that aren't from a device of the human's. */
+const CHECK_WORDS: Record<Check, string> = {
+  count: "Answers count wherever they come from. Board only counts the ones that aren't from your devices.",
+  watch: "Answers count wherever they come from. The ones that aren't from your devices say so.",
+  on: "Only your devices can answer for you. Anything else is turned away.",
+};
+
+const ACT_WORDS: Record<Counted["act"], string> = {
+  answer: "answers", dismiss: "dismissed questions", task: "changes to tasks", post: "posts", later: "questions put off",
+  card: "hidden cards", nudge: "answers sent again", workflow: "answers to workflows", message: "messages to T3",
+};
+
+/** "3 answers, 1 post" for each sender. */
+function printCounted(title: string, counted: Counted[]): void {
+  console.log(`  ${ansi.bold(title)}: ${counted.length === 0 ? "nothing" : ""}`);
+  for (const sender of new Set(counted.map((c) => c.sender))) {
+    const all = counted.filter((c) => c.sender === sender).map((c) => `${c.n} ${ACT_WORDS[c.act]}`);
+    console.log(`    ${sender.padEnd(24)} ${ansi.dim(all.join(", "))}`);
+  }
+}
 
 /** Where the board on this computer is open on other networks. Null when it isn't running. */
 async function openAt(port: number): Promise<string[] | null> {
@@ -218,8 +240,24 @@ export async function runAccess(
       break;
     }
 
+    case "check": {
+      const picked = what === "off" ? "count" : what;
+      if (picked && !CHECKS.includes(picked as Check)) stop("Usage: board access check [watch | on | off]");
+      if (picked === "on" && access.devices.list().every((d) => d.off) && !access.list().some((e) => e.kind === "person")) {
+        stop("Board doesn't know any device of yours yet, so you couldn't answer either. Open it on your phone first, or run `board access invite`.");
+      }
+      if (picked) access.watch.set(picked as Check);
+      console.log(CHECK_WORDS[access.watch.check]);
+      const counted = access.watch.counted();
+      if (counted.length > 0) {
+        console.log(`\nThe last ${COUNTED_DAYS} days:`);
+        for (const yours of [true, false]) printCounted(yours ? "From your devices" : "Not from them", counted.filter((c) => c.yours === yours));
+      }
+      break;
+    }
+
     default:
-      stop("Usage: board access [add <name> | add-machine <name> | invite | remove <name or id>]");
+      stop("Usage: board access [add <name> | add-machine <name> | invite | remove <name or id> | check [watch | on | off]]");
   }
   access.close();
 }

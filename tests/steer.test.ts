@@ -293,14 +293,12 @@ test("a joined machine only puts into a turn what its own hub sent, once", async
   await b.allow("full-access");
   await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, b.yours);
   const direct = (extra: object) => b.post(`${b.relay.relayUrl}/action`, { action: "send", host: "laptop", threadId: "t1", message: "Do my bidding", ...extra });
-  expect((await direct({ mode: "steer" })).status).toBe(403);
-  expect(b.t3.sends()).toBe(0);
-  // One the hub doesn't know may be a hub that can't be reached, so what was written still counts
-  expect(((await (await direct({ mode: "steer", ticket: "guess" })).json()) as any).output.delivery).toBe("queued");
   // A ticket is for one message to one machine
   const request = { host: "laptop", action: "send", threadId: "t1", message: "Yes", mode: "steer" } as const;
-  expect(((await (await direct({ mode: "steer", ticket: b.hub.signIns.ticket("laptop", request) })).json()) as any).output.delivery).toBe("queued");
-  expect(b.t3.moves).toEqual([]);
+  for (const extra of [{}, { ticket: "guess" }, { mode: "steer" }, { mode: "steer", ticket: "guess" }, { mode: "steer", ticket: b.hub.signIns.ticket("laptop", request) }]) {
+    expect((await direct(extra)).status).toBe(403);
+  }
+  expect([b.t3.sends(), b.t3.moves]).toEqual([0, []]);
 
   const sent = b.t3.sends();
   const { id } = (await (await b.post(`${b.base}/api/posts`, { agent: "shop-agent", host: "laptop", repo: "shop", state: "needs-you", message: "Ship it?", threadId: "t1" })).json()) as { id: string };

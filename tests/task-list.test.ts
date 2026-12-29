@@ -145,7 +145,7 @@ describe("a todo from an agent that doesn't know the new tool", () => {
     // Done, only the task is in the list of those
     for (const p of todos) await b.check(p.id);
     expect(b.done()).toEqual(["Send the photos"]);
-    expect(b.hub.getState().stream.map((p) => p.message)).toEqual(["Which domain?"]);
+    expect(b.hub.getState().stream.filter((p) => p.agent !== "Board").map((p) => p.message)).toEqual(["Which domain?"]);
     const feed = (await b.call("GET", "/api/posts?kind=answered")).body.posts;
     expect(feed.map((p: Post) => p.message)).toEqual(["Which domain?"]);
     // Looked for by name it is found

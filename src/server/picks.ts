@@ -5,11 +5,11 @@ import { oneLine } from "./handoffs";
 /**
  * What the human left out when they last picked from several, as a line for an agent, or nothing. It stays
  * with that answer however much is written after it, until they pick again. An answer in words of their own
- * says it itself.
+ * says it itself, and one that Board can't tell is theirs picks nothing for them.
  */
 export function notPicked({ choices, multiSelect, dismissed, replies }: Pick<Post, "choices" | "multiSelect" | "dismissed" | "replies">): string[] {
   if (!multiSelect || dismissed) return [];
-  const last = replies.findLast((r) => (r.source === "human" || r.source === "cli") && ticks(choices, r.message).length > 0);
+  const last = replies.findLast((r) => (r.source === "human" || r.source === "cli") && !r.unknownDevice && ticks(choices, r.message).length > 0);
   const [picked, other] = last ? ticks(choices, last.message) : [];
   // Two ways to read it, and nobody knows which one they meant
   if (!picked || other) return [];

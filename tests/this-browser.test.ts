@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { DEVICE_HEADER, DEVICE_KEY } from "../src/shared/devices";
+import type { LinkPreview } from "../src/shared/previews";
+import { type Post, STREAM_LIMIT } from "../src/shared/types";
 import { changeSettings, sendAnswer, setAlwaysYes, writeNote } from "../src/web/api";
 import { useConfirms } from "../src/web/confirms";
 import { asMe, confirmBrowser, doneConfirming, useConfirming, useOnPhone } from "../src/web/device";
+import { useOlderPosts } from "../src/web/feed";
 import { allNotices, dropNotice } from "../src/web/notices";
+import { useHeldPreviews } from "../src/web/previews";
 import { useSignUp } from "../src/web/push";
 import { runHook } from "./page";
 
@@ -189,4 +193,78 @@ test("alerts are signed up for with what Board knows the browser by, and again o
   await page.end();
   Object.assign(globalThis, before);
   Reflect.deleteProperty(navigator, "serviceWorker");
+});
+
+const TITLE: LinkPreview = { postId: "p", title: "Buy them out", state: "open", own: true, image: null };
+const PULL = "https://github.com/acme/secret/pull/7";
+
+test("what the live board holds back is asked for with this browser's key, and says when that isn't known", async () => {
+  const { fetch: board } = globalThis;
+  let away = false;
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    const res = await board(path, init);
+    if (away) throw new TypeError("Load failed");
+    return res.ok ? Response.json({ previews: { [PULL]: TITLE } }) : res;
+  }) as typeof fetch;
+  kept.set(DEVICE_KEY, "device_old");
+  let held: string | undefined;
+  let got = {};
+  const page = await runHook(() => (got = useHeldPreviews(held)));
+  await settled();
+  expect([sent, got]).toEqual([[], { mine: {}, missing: false }]);
+  held = "1";
+  await page.again();
+  await act(settled);
+  expect([sent.map((s) => [s.path, s.key]), got]).toEqual([[["/api/previews", "device_old"]], { mine: {}, missing: true }]);
+  // Confirmed, and nothing else had to change
+  known = "device_now";
+  kept.set(DEVICE_KEY, "device_now");
+  await act(async () => void (confirmBrowser(), doneConfirming(true)));
+  await act(settled);
+  expect(got).toEqual({ mine: { [PULL]: TITLE }, missing: false });
+  // The same isn't asked twice
+  await page.again();
+  await act(settled);
+  expect(sent).toHaveLength(2);
+  // Board away for a moment is no reason to say anything, or to stop trying
+  away = true;
+  held = "2";
+  jest.useFakeTimers();
+  await page.again();
+  await act(async () => void (await Promise.resolve()));
+  away = false;
+  await act(async () => void jest.advanceTimersByTime(5001));
+  jest.useRealTimers();
+  await act(settled);
+  expect([sent.length, got]).toEqual([4, { mine: { [PULL]: TITLE }, missing: false }]);
+  // Nothing is held back any more, for example since the human turned that off
+  known = null;
+  held = "3";
+  await page.again();
+  await act(settled);
+  expect(got).toEqual({ mine: {}, missing: true });
+  held = undefined;
+  await page.again();
+  expect(got).toEqual({ mine: {}, missing: false });
+  await page.end();
+});
+
+test("older posts are asked for the same way, and again once this browser is confirmed", async () => {
+  const older = { id: "p", createdAt: "2026-01-01T00:00:00.000Z", message: "Cards are live" } as Post;
+  globalThis.fetch = (async (_: string, init: RequestInit) => {
+    const isKnown = new Headers(init.headers).get(DEVICE_HEADER) === known;
+    return Response.json({ posts: [older], next: null, ...(isKnown ? { previews: { [PULL]: TITLE } } : { previews: {}, held: "1" }) });
+  }) as typeof fetch;
+  known = "device_now";
+  const stream = Array.from({ length: STREAM_LIMIT }, (_, i) => ({ id: `s${i}`, createdAt: `2026-02-01T00:00:${String(59 - (i % 60)).padStart(2, "0")}.000Z` }) as Post);
+  let got!: ReturnType<typeof useOlderPosts>;
+  const page = await runHook(() => (got = useOlderPosts("", null, null, stream, false)));
+  await act(async () => got.load());
+  await act(settled);
+  expect([got.posts.map((p) => p.id), got.previews, got.held]).toEqual([["p"], {}, true]);
+  kept.set(DEVICE_KEY, "device_now");
+  await act(async () => void (confirmBrowser(), doneConfirming(true)));
+  await act(settled);
+  expect([got.posts.map((p) => p.id), got.previews, got.held]).toEqual([["p"], { [PULL]: TITLE }, false]);
+  await page.end();
 });

@@ -4,6 +4,7 @@ import type { Under } from "../comments";
 import { ProjectAvatar } from "./Icons";
 import { plainText } from "./Markdown";
 import { PostHeader, avatarColumn, postGrid, postText, type RowStatus } from "./Post";
+import { NotYours } from "./PostParts";
 // The bare panel opens at full size; BoardMotion animates what that moves
 import { CollapsiblePanel } from "@ui-sdk/react/collapsible";
 import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
@@ -126,10 +127,13 @@ export function FeedRow({
               <ThreadLine className="h-1.5 flex-none rounded-t-none" />
               <span className="mt-1.5 size-1.5 rounded-full bg-foreground/40" />
             </span>
-            <p className="pointer-events-none relative min-w-0 truncate pb-3 text-[13px] leading-5 text-muted-foreground">
-              {said.answer === "always" ? "Always yes: " : said.answer ? "You said " : <span className="mr-1.5">{said.by ?? "You"}</span>}
-              <span className="text-foreground">{said.answer === "yours" ? `“${plainText(said.text)}”` : plainText(said.text)}</span>
-            </p>
+            <div className="pointer-events-none relative min-w-0 pb-3">
+              <p className="truncate text-[13px] leading-5 text-muted-foreground">
+                {said.answer === "always" ? "Always yes: " : said.answer ? "You said " : <span className="mr-1.5">{said.by ?? "You"}</span>}
+                <span className="text-foreground">{said.answer === "yours" ? `“${plainText(said.text)}”` : plainText(said.text)}</span>
+              </p>
+              <NotYours of={said} />
+            </div>
           </>
         )}
       </div>

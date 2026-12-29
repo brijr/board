@@ -10,6 +10,7 @@ import path from "node:path";
 import type { AccessEntry, AccessKind, Invite } from "../shared/access";
 import { v6 } from "../shared/addresses";
 import { Devices } from "./devices";
+import { Watch } from "./watch";
 
 const MINUTE = 60_000;
 /** How long a code to sign in with works. */
@@ -30,8 +31,8 @@ export interface Who {
 }
 
 /** A workflow in T3 waits for the human, so an agent's key can't be the one that answers it. */
-export const whyNotSignal = (who?: Who): string | null =>
-  who?.kind === "agent" ? "Only the human can answer a workflow's question, on the board or in T3." : null;
+export const whyNotSignal = (who?: Who, anybody = false): string | null =>
+  anybody || who?.kind === "agent" ? "Only the human can answer a workflow's question, on the board or in T3." : null;
 
 /** As typed, with or without the dash, in capitals or not. */
 const readCode = (typed: string) => typed.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/o/g, "0").replace(/[il]/g, "1");
@@ -44,6 +45,7 @@ export class Access {
   private db: Database;
   /** The human's own phones and browsers. In the same file, so an older version of Board leaves them alone. */
   readonly devices: Devices;
+  readonly watch: Watch;
   /** When each key's last use was written down, which is enough once a minute. */
   private noted = new Map<string, number>();
   private removed = 0;
@@ -68,6 +70,7 @@ export class Access {
       CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, link BLOB NOT NULL, until INTEGER NOT NULL, key_id TEXT);
     `);
     this.devices = new Devices(this.db);
+    this.watch = new Watch(this.db, this.devices);
   }
 
   /** Makes a key. This is the only time it can be read. */

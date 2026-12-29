@@ -15,7 +15,8 @@ export type Change =
   | { kind: "always-yes"; repo: string; act: AlwaysKind }
   | { kind: "invite" }
   | { kind: "agent" | "machine"; name: string }
-  | { kind: "t3"; host: string };
+  | { kind: "t3"; host: string }
+  | { kind: "answers-from-anywhere" };
 
 /** A name in a sentence that decides something, without what could make it read as another one. */
 const quoted = (name: string) => `“${name.replace(/[\p{C}\p{Z}“”"]+/gu, " ").trim().slice(0, 60)}”`;
@@ -33,6 +34,8 @@ export function inWords(change: Change): string {
       return `A key to Board for a computer called ${quoted(change.name)}`;
     case "t3":
       return `Letting Board into T3 on ${quoted(change.host)}`;
+    case "answers-from-anywhere":
+      return "Answers that aren’t from your devices";
   }
 }
 

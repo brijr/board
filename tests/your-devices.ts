@@ -63,9 +63,10 @@ export function boards(cleanup: (fn: () => void) => void) {
     return dir;
   }
 
-  function start({ net = tailnet(), dir = null as string | null, helper = true } = {}) {
+  function start({ net = tailnet(), dir = null as string | null, helper = true, second = null as { repos: string[]; hosts: string[] } | null } = {}) {
     const running = startBoardServer({
       port: 0, dbPath: dir ? path.join(dir, "board.sqlite") : ":memory:", hubHost: "studio", maintenance: false, peers: net.peers,
+      scopedListeners: second ? [{ name: "team", port: 0, hostname: "127.0.0.1", ...second }] : [],
     });
     running.helper.used = helper;
     let stopped = false;

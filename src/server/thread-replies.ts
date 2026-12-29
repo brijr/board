@@ -76,7 +76,7 @@ export function threadReplyText(post: Post, wake: ReplyWake, takenBy: string | n
   const whose = mine ? "your post" : forIt ? "a handoff you have" : isHumansName(name) ? `a post signed "${name}"` : `${name}'s post`;
   const human = replies.filter((r) => flags.get(r.id)!.byHuman).length;
   const agents = new Set(replies.filter((r) => !flags.get(r.id)!.byHuman).map((r) => r.author.toLowerCase())).size;
-  const who = (r: Reply) => (flags.get(r.id)!.byHuman ? "The human" : `${oneLine(r.author)}, an agent,`);
+  const who = (r: Reply) => (flags.get(r.id)!.byHuman ? (r.unknownDevice ? "The human, from a device that Board doesn't know," : "The human") : `${oneLine(r.author)}, an agent,`);
   const where = [post.repo, post.branch].filter((x): x is string => Boolean(x)).map(oneLine).join(", ");
   const what =
     replies.length > 1 ? `There are ${replies.length} new replies on` : `${who(replies[0]!)} ${human && !forIt ? "answered" : "replied on"}`;

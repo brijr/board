@@ -1,6 +1,7 @@
-import { createContext, useContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { hasPreview, type LinkPreview } from "../shared/previews";
 import type { Post } from "../shared/types";
+import { asMe, useConfirmed, whatItLacks } from "./device";
 
 export interface Previews {
   /** Where the board is, which says what its own network is called. */
@@ -9,6 +10,35 @@ export interface Previews {
   found: Record<string, LinkPreview>;
 }
 export const PreviewsContext = createContext<Previews>({ found: {} });
+
+const TRY_AGAIN_MS = 5000;
+/**
+ * Gets what the board's live state holds back, which can't say which browser it goes to. `held` is what it says about
+ * that. `missing` is whether Board has to know this browser first.
+ */
+export function useHeldPreviews(held: string | undefined): { mine: Record<string, LinkPreview>; missing: boolean } {
+  const confirmed = useConfirmed();
+  const [got, setGot] = useState<{ mine: Record<string, LinkPreview>; missing: boolean }>({ mine: {}, missing: false });
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!held) return;
+    let over = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const res = await asMe("/api/previews", { cache: "no-store" });
+      const missing = (await whatItLacks(res))?.missing === "device";
+      if (!res.ok && !missing) throw new Error(`Board said ${res.status}`);
+      const mine = missing ? {} : ((await res.json()) as { previews: Record<string, LinkPreview> }).previews;
+      if (!over) setGot({ mine, missing });
+    };
+    ask().catch(() => over || (again = setTimeout(() => setTries((n) => n + 1), TRY_AGAIN_MS)));
+    return () => {
+      over = true;
+      clearTimeout(again);
+    };
+  }, [held, confirmed, tries]);
+  return { mine: got.mine, missing: held !== undefined && got.missing };
+}
 
 /**
  * Whether each post had its link's picture when it was first drawn here. One that comes later would

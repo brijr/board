@@ -3,6 +3,7 @@ import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
 import type { LinkPreview } from "../shared/previews";
 import { STREAM_LIMIT, type Post } from "../shared/types";
+import { asMe, useConfirmed } from "./device";
 import { parseErrorResponse } from "./utils";
 
 /** Long enough that a word being typed is one search, not one for every letter. */
@@ -24,6 +25,8 @@ interface Page {
   /** Where the next one starts, or null when this was the last. */
   next: string | null;
   previews?: Record<string, LinkPreview>;
+  /** Some of those were left out, since Board doesn't know this browser. */
+  held?: string;
 }
 
 /** "more" has another page to load, and "end" has none. */
@@ -34,7 +37,7 @@ async function fetchPage({ words, repo, kind }: FeedFilter, cursor: string, limi
   if (words.length > 0) params.set("q", words.join(" "));
   if (repo) params.set("repo", repo);
   if (kind) params.set("kind", kind);
-  const res = await fetch(`/api/posts?${params}`, { cache: "no-store", signal });
+  const res = await asMe(`/api/posts?${params}`, { cache: "no-store", signal });
   if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not load older posts"));
   return (await res.json()) as Page;
 }
@@ -91,6 +94,11 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
   const filter = useMemo<FeedFilter>(() => ({ words, repo, kind }), [key]);
   const [older, setOlder] = useState<(Page & { filter: FeedFilter }) | null>(null);
   const [previews, setPreviews] = useState<Record<string, LinkPreview>>({});
+  const [held, setHeld] = useState(false);
+  const takePreviews = (page: Page) => {
+    setPreviews((known) => ({ ...known, ...page.previews }));
+    if (page.held) setHeld(true);
+  };
   const [request, setRequest] = useState<{ stop: AbortController; failed?: boolean } | null>(null);
 
   // While you type, the search is still changing
@@ -124,7 +132,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
       (page) => {
         if (stop.signal.aborted) return;
         setOlder((o) => ({ filter, posts: [...(o && goesOn(o.filter) ? o.posts : []), ...page.posts], next: page.next }));
-        setPreviews((known) => ({ ...known, ...page.previews }));
+        takePreviews(page);
         setRequest(null);
       },
       () => !stop.signal.aborted && setRequest({ stop, failed: true })
@@ -143,7 +151,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
       while (cursor) {
         const page: Page = await fetchPage(filter, cursor, MAX_PAGE);
         posts.push(...page.posts);
-        setPreviews((known) => ({ ...known, ...page.previews }));
+        takePreviews(page);
         cursor = page.next;
         if ((posts.at(-1)?.createdAt ?? "") <= (latest.current.known?.posts.at(-1)?.createdAt ?? "")) break;
       }
@@ -155,6 +163,14 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
     board.current.gap = false;
     setOlder({ filter, posts, next: cursor });
   };
+
+  const confirmed = useConfirmed();
+  useEffect(() => {
+    if (confirmed === 0) return;
+    setHeld(false);
+    void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [confirmed]);
 
   useEffect(() => {
     if (atTop && !request && (older?.posts.length ?? 0) + board.current.dropped.length > KEEP) {
@@ -170,8 +186,9 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
     status,
     load,
     refresh,
-    /** What is behind the links in them. */
+    /** What is behind the links in them, and whether this browser has to be confirmed for some of that. */
     previews,
+    held,
     /** Changes with what is being looked for. */
     key,
     posts: useMemo(() => [...(known?.posts ?? []), ...board.current.dropped], [known, stream]),

@@ -144,6 +144,18 @@ export function doneConfirming(ok: boolean): void {
   tell();
 }
 
+const OFFER_MS = 30_000;
+let offered = false;
+/** After an answer that Board took, but couldn't tell was the human's. Said once, in the header, and gone by itself. */
+export function offerToConfirm(): void {
+  if (offered) return;
+  offered = true;
+  const over = () => (clearTimeout(timer), dropNotice(notice));
+  const run = () => (over(), void confirmBrowser());
+  const notice = addNotice({ kind: "browser", text: "Is this you?", action: { label: "Confirm", run } });
+  const timer = setTimeout(over, OFFER_MS);
+}
+
 export const useConfirming = (): boolean => useSyncExternalStore(listen, () => waiting.length > 0);
 /** What a dialog is open about, and not what only the header says. */
 export const useOnPhone = () => useSyncExternalStore(listen, () => (onPhone?.notice === null ? onPhone : null));

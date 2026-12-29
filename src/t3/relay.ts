@@ -104,8 +104,8 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
   // It would take the key along
   const redirect = opts.key ? "error" : "follow";
 
-  /** Whether the hub really asked for this just now. Any agent on the tailnet can call here too. */
-  const fromHub = async (request: object, ticket: unknown): Promise<boolean> => {
+  /** Whether the hub really asked for this just now, or null while it can't be asked. Any agent on the tailnet can call here too. */
+  const fromHub = async (request: object, ticket: unknown): Promise<boolean | null> => {
     if (typeof ticket !== "string") return false;
     try {
       const res = await fetch(`${hubBase}/api/t3/confirm`, {
@@ -115,9 +115,10 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
         body: JSON.stringify({ ticket, is: ticketFor(opts.host, request) }),
         signal: AbortSignal.timeout(8_000),
       });
+      if (res.status >= 500) return null;
       return res.ok && ((await res.json()) as { ok?: unknown }).ok === true;
     } catch {
-      return false;
+      return null;
     }
   };
 
@@ -130,8 +131,7 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
         return Response.json({ ok: false, error: "Browser requests are not allowed." }, { status: 403 });
       }
       const url = new URL(req.url);
-      // From another network being able to call isn't enough, so the hub has to say that it did. Others
-      // use Tailscale's addresses too, so where a key is needed they mean nothing
+      // Others use Tailscale's addresses too, so where a key is needed they mean nothing
       const caller = bareIp(server.requestIP(req)?.address);
       const known = isLoopback(caller) || (!opts.key && isTailnet(caller));
       if (url.pathname === "/health" && req.method === "GET" && known) {
@@ -140,14 +140,11 @@ export function startRemoteT3Relay(opts: RemoteT3RelayOptions): { stop: () => vo
       if (url.pathname === "/action" && req.method === "POST") {
         try {
           const { ticket, ...body } = (await req.json()) as T3ActionRequest & { ticket?: unknown };
-          const sure = (!known || body.mode !== undefined) && (await fromHub(body, ticket));
-          if (!known && !sure) {
+          // Being able to call isn't enough: only its hub knows who said what, and marks it
+          const sure = await fromHub(body, ticket);
+          if (sure === null) return Response.json({ ok: false, error: `${opts.host} couldn't check this with Board just now. Try again.` }, { status: 503 });
+          if (!sure) {
             return Response.json({ ok: false, error: "Only its own board can ask for this. If it did, update Board there." }, { status: 403 });
-          }
-          if (body.mode !== undefined && !sure) {
-            // Without a ticket it isn't from a hub at all. With one, the message still counts, and waits its turn
-            if (ticket === undefined) return Response.json({ ok: false, error: "`mode` is not something you can ask for." }, { status: 403 });
-            delete body.mode;
           }
           const res = await executeLocalT3Action(body, opts.t3Home, opts.t3Bin, signIn);
           // Immediately sync updated state back to hub. Asking about a run changes nothing

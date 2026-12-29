@@ -1,5 +1,6 @@
 /** What agents may do with the human's task list: add to it, and see, finish or take back their own. */
 import { linksOf } from "../shared/links";
+import { isHumansName } from "../shared/reserved-names";
 import { DONE, isOwnTask, isTask } from "../shared/tasks";
 import type { CreatePostInput, Post, PostLink, PostSource } from "../shared/types";
 import type { Who } from "./access";
@@ -58,8 +59,9 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const isTheirs = (hub: BoardHub, post: Post, { agent, who }: TaskAgent) =>
   same(post.agent, agent) && (who?.kind !== "agent" || hub.db.keyOf(post.id) === who.id);
 
-/** Why an agent can't close this post, when it is a task somebody else left, or null. */
+/** Why an agent can't close this post, when it is a task somebody else left or it uses the human's name, or null. */
 export function whyNotClose(hub: BoardHub, post: Post, agent: string | null | undefined, who?: Who): string | null {
+  if (hub.watch.refuses && agent && isHumansName(agent)) return "Only the human closes things under that name. Use your own agent name.";
   if (!isTask(post)) return null;
   if (!agent) return "Only the agent that left a task can close it, so say who you are: send your agent name as `author`.";
   return isTheirs(hub, post, { agent, who }) ? null : `This is ${post.agent}'s task. Only they and the human can close it.`;

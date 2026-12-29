@@ -106,7 +106,7 @@ function formatPostLine(
   opts: { inlineDetails?: boolean; showThread?: boolean; inFlight?: ReadonlySet<string> } = {}
 ): string[] {
   const { inlineDetails = false, showThread = true, inFlight } = opts;
-  const where = [p.repo, p.branch, p.host].filter(Boolean).join(" · ");
+  const where = [p.repo, p.branch, p.host, p.unknownDevice && NOT_THEIRS].filter(Boolean).join(" · ");
   const toTag = p.to ? ` → @${p.to}` : "";
   const threadTag = !showThread ? "" : p.rexBlock ? ` [rex:${p.rexBlock}]` : p.threadId ? ` [thread:${p.threadId}]` : "";
   const out = [
@@ -129,8 +129,10 @@ function formatPostLine(
   return out;
 }
 
+/** Said beside the human's name when Board can't tell that it is them. */
+const NOT_THEIRS = "not from a device of theirs";
 /** The human or not, whatever name it was written under. */
-const writer = (r: Reply) => (r.source === "human" || r.source === "cli" ? "human" : r.source);
+const writer = (r: Reply) => (r.source === "human" || r.source === "cli" ? (r.unknownDevice ? `human, ${NOT_THEIRS}` : "human") : r.source);
 const shortReplyLine = (r: Reply) => `    ↳ ${r.author} (${writer(r)}, ${ageLabel(r.createdAt)}): ${r.message}`;
 
 /** Who wrote a reply and when, so an agent can tell the human's word from another agent's. */
@@ -201,7 +203,7 @@ export function formatDecisions(
   for (const d of decisions) {
     const where = [d.repo, d.topic].filter(Boolean).join(" · ");
     lines.push(`- ${d.agent}${where ? ` (${where})` : ""} asked at ${d.askedAt}: ${d.question} [post:${d.postId}]`);
-    for (const a of d.answers) lines.push(`    ↳ ${a.author} (${a.source}, ${a.at}): ${a.message}`);
+    for (const a of d.answers) lines.push(`    ↳ ${a.author} (${a.source}, ${a.unknownDevice ? `${NOT_THEIRS}, ` : ""}${a.at}): ${a.message}`);
     if (d.meaning) lines.push(`    ${d.meaning}`);
   }
   return lines.join("\n");
@@ -1046,10 +1048,11 @@ async function callTool(
       };
     }
 
-    const theirs = action === "signal" ? whyNotSignal(who) : null;
+    const theirs = action === "signal" ? whyNotSignal(who, hub.watch.refuses) : null;
     if (theirs) return fail(theirs);
+    if (action === "signal") hub.watch.count("workflow", "", "An agent");
     const res = await hub.runT3Action(
-      {
+      hub.asNotTheirs({
         action: action as "start" | "send" | "signal" | "show",
         host: str("host"),
         project: str("project"),
@@ -1061,7 +1064,7 @@ async function callTool(
         runId: str("run_id"),
         waitName: str("wait_name"),
         value: args.value,
-      },
+      }),
       scope
     );
 
@@ -1260,7 +1263,7 @@ Everything below works right now over plain HTTP. If the board_* MCP tools are a
 
 4. When you finish, always post again with "state":"done" (same agent, repo, branch, topic). This clears your active row and folds your earlier "working" check-ins into one clean update. If anything is left for the human (a merge OK, a review, a preview to check), that is not done: ask with "needs-you" instead (below).
 
-If a response to a post has "answers", they are replies to your earlier posts. Each says where it came from: "source" is "human" or "cli" when the human wrote it, and anything else is another agent, whatever name it goes by. One with "dismissed":true has no reply about it: the human closed that question without answering (below). "hints" say what would have made the post more useful.
+If a response to a post has "answers", they are replies to your earlier posts. Each says where it came from: "source" is "human" or "cli" when the human wrote it, and anything else is another agent, whatever name it goes by. With "unknownDevice":true Board can't tell that it is from a device of theirs. One with "dismissed":true has no reply about it: the human closed that question without answering (below). "hints" say what would have made the post more useful.
 
 ## Writing for humans
 

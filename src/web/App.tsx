@@ -19,7 +19,7 @@ import { errorText } from "./api";
 import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
 import { addNotice, say, seeLost } from "./notices";
-import { PreviewsContext } from "./previews";
+import { PreviewsContext, useHeldPreviews } from "./previews";
 import { savedAs, toggleSaved } from "./saved";
 import { type Tab, tabTap, TABS } from "./tabs";
 import { isTaskAction, lastFromAgents, newTasks, taskList } from "./taskList";
@@ -34,6 +34,7 @@ import { showInTab } from "./tabIcon";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
 import { HeaderLine } from "./components/HeaderLine";
+import { HeldPreviews } from "./components/HeldPreviews";
 import { ProjectIconsContext, ProjectLogosContext } from "./components/Icons";
 import { NeedsYou, type CardsHandle } from "./components/NeedsYou";
 import { BoardMotion, pageBottom, showStackStart } from "./components/BoardMotion";
@@ -683,12 +684,13 @@ export function App() {
   }, [state, openNeedsYou, openLater, orderedNeedsYou]);
 
   const older = useOlderPosts(searchQuery, activeRepo, kind, live ? (state?.stream ?? null) : null, !scrolled && !page);
+  const held = useHeldPreviews(live ? state?.heldPreviews : undefined);
   // A post can drop off the end of the board while you are reading there, and its link with it
   const linksSeen = useRef<Record<string, LinkPreview>>({});
   const previews = useMemo(() => {
-    const found = state?.settings?.linkPreviews === false ? {} : (linksSeen.current = { ...linksSeen.current, ...older.previews, ...state?.previews });
+    const found = state?.settings?.linkPreviews === false ? {} : (linksSeen.current = { ...linksSeen.current, ...older.previews, ...held.mine, ...state?.previews });
     return { boardUrl: state?.boardUrl, found };
-  }, [state?.previews, state?.settings?.linkPreviews, state?.boardUrl, older.previews]);
+  }, [state?.previews, state?.settings?.linkPreviews, state?.boardUrl, older.previews, held.mine]);
   olderRef.current = (changed) => {
     if (older.posts.some((p) => p.id === changed)) void older.refresh();
   };
@@ -1465,6 +1467,7 @@ export function App() {
               onClear={(p) => setClearedAnswer(p.id, lastSaid(p)?.id ?? "1")}
               onRefresh={() => void fetchState()}
             />
+            {(held.missing || older.held) && <HeldPreviews />}
             {hasSearch && <Tasks searching {...filtered.tasks} {...taskView} />}
             {(!kind || showRunning) && (
               <NowSection

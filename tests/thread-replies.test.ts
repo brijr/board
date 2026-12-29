@@ -5,6 +5,7 @@ import { WAKES_PER_HOUR } from "../src/server/handoffs";
 import { isDirectHumanMessage } from "../src/t3/reader";
 import type { HookEvent } from "../src/shared/types";
 import { cleanUp, GRACE, MIN, QUIET, receiver, start, tempDb } from "./agent-board";
+import { yourBrowser } from "./your-devices";
 
 afterEach(() => {
   setSystemTime();
@@ -474,7 +475,7 @@ test("with agents waking each other off, only what the human writes arrives, and
   setSystemTime(Date.now());
   await b.reply(id, "builder", "from an agent");
   await b.human(id, "from the human");
-  await b.http("POST", "/api/settings", { agentsWake: false }, { origin: b.base });
+  await b.http("POST", "/api/settings", { agentsWake: false }, yourBrowser(b));
   expect(b.hub.agentsWake()).toBe(false);
   expect(await b.reply(id, "builder", "while it is off")).toContain(
     "Not woken: @lead, @watcher (the human turned off agents waking each other). The reply stays on the board for them."

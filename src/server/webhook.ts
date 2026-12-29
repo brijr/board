@@ -156,6 +156,7 @@ export function summarizeReply(reply: Reply): NonNullable<WebhookPayload["reply"
     source: reply.source,
     message: reply.message,
     createdAt: reply.createdAt,
+    ...(reply.unknownDevice && { unknownDevice: true as const }),
   };
 }
 

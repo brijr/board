@@ -1,5 +1,6 @@
 import { ALWAYS_KINDS, isAlwaysYes } from "../shared/always";
 import { noRoomNote } from "../shared/choices";
+import type { Act } from "../shared/devices";
 import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
@@ -29,7 +30,7 @@ import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, quietNote, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
-import type { Caller } from "./own-devices";
+import { type Caller, fromPage } from "./own-devices";
 import type { Peer } from "./peers";
 import { notPicked } from "./picks";
 import { appQuestion, waitingNow } from "./push";
@@ -70,12 +71,12 @@ function badRequest(error: string): Response {
 }
 
 /** Browsers send one of these with every write, and agents' tools don't. */
-function writtenInBrowser(req: Request): boolean {
-  return req.headers.has("origin") || fromBrowser(req);
-}
+const writtenInBrowser = fromPage;
 
 /** What the board calls one thing you sent, so sending it again after a lost connection changes nothing. */
 const SEND_KEY = /^[a-z0-9]{16,40}$/;
+const NOT_ANSWERED = "This isn't from a device of the human's, so it counts as an agent's reply and doesn't answer for them.";
+const NOT_AS_THEM = "This isn't from a device of the human's, so it was posted as an agent's. Leave `source` out.";
 const ONLY_THEY_DISMISS =
   "Only the human can dismiss a question, on the board itself. Reply to it, or close it as yourself if it is yours: POST /api/posts/:id/resolve with your agent name as `author`.";
 
@@ -152,6 +153,8 @@ export async function handleApiRequest(
   const mayRead = (post: Post) => (!scope || scope.policy.allowsPost(post)) && !(isAgent && isOwnTask(post));
   const onPage = !scope && writtenInBrowser(req);
   const stateFor = (state: BoardState) => (isAgent ? withoutOwn(state) : onPage ? hub.forPage(state) : state);
+  /** Only the human does this. Returns the answer when Board turns it away, since it isn't from a device of theirs. */
+  const onlyThem = async (act: Act): Promise<Response | undefined> => (await caller.asHuman(act)).refused;
 
   if (pathname === "/api/health" && req.method === "GET") {
     return json({
@@ -238,6 +241,12 @@ export async function handleApiRequest(
     return json({ ...stateFor(hub.getState({ repo, host, limit, since }, scope)), boardUrl: effectiveBoardUrl, mcpUrl: effectiveMcpUrl });
   }
 
+  // What the state holds back. The live one can't say which browser it goes to, and this is asked for with its key
+  if (pathname === "/api/previews" && req.method === "GET" && onPage) {
+    const { previews, held } = hub.previewsFor(hub.getState().stream, (await caller.device()) !== null);
+    return held ? caller.unknown() : json({ previews });
+  }
+
   // The state has only the newest posts; this goes through all of them, a page at a time
   if ((pathname === "/api/posts" || pathname === "/api/search") && req.method === "GET") {
     const q = (name: string) => url.searchParams.get(name)?.trim() || undefined;
@@ -249,7 +258,7 @@ export async function handleApiRequest(
     const kind = POST_KINDS.find((k) => k === q("kind"));
     if (q("kind") && !kind) return badRequest(`\`kind\` must be one of: ${POST_KINDS.join(", ")}.`);
     const page = hub.posts({ q: query, repo: q("repo"), kind, limit: Number(q("limit")) || undefined, cursor }, scope);
-    return json({ ...page, posts: page.posts.filter(mayRead), ...(onPage && { previews: hub.previewsFor(page.posts) }) });
+    return json({ ...page, posts: page.posts.filter(mayRead), ...(onPage && hub.previewsFor(page.posts, (await caller.device()) !== null)) });
   }
 
   // The same plain-text summary MCP agents get from board_read
@@ -597,6 +606,10 @@ export async function handleApiRequest(
     if (!human && isOwnTask({ state: rawPost.state ?? "note", agent: rawPost.agent ?? "" })) {
       return json({ error: NOT_YOURS_TO_ADD }, 403);
     }
+    const theirs = human || rawPost.source === "human" ? await caller.asHuman("post") : undefined;
+    if (human && theirs?.refused) return theirs.refused;
+    // Without a device of theirs it is posted as anybody's
+    if (theirs?.refused) rawPost = { ...rawPost, source: "http" };
     const { input, inferredThreadId, scopeError } = hub.normalizePostWithMeta(
       rawPost,
       // A phone's browser isn't where the work is
@@ -623,11 +636,12 @@ export async function handleApiRequest(
       rexBlock: input.rexBlock,
       policy: scope?.policy,
     });
-    const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human, keyId: who?.id });
+    const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human, keyId: who?.id, device: theirs?.refused ? undefined : theirs?.device });
     if (human) return { post, more: {} };
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
     const quiet = quietNote(hub, post);
     if (quiet) hints.unshift(quiet);
+    if (theirs?.refused) hints.unshift(NOT_AS_THEM);
     if (wake) hints.unshift(wake);
     const noRoom = noRoomNote(input.choices, post);
     if (noRoom) hints.unshift(noRoom);
@@ -653,7 +667,7 @@ export async function handleApiRequest(
         question: p.message,
         replies: p.replies
           .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight.has(r.id))
-          .map((r) => ({ author: r.author, source: r.source, message: r.message })),
+          .map((r) => ({ author: r.author, source: r.source, message: r.message, ...(r.unknownDevice && { unknownDevice: true as const }) })),
         ...(p.dismissed && !inFlight.size && { dismissed: true as const }),
         meaning: taskStatus(p).join(" ") || undefined,
       };
@@ -694,10 +708,14 @@ export async function handleApiRequest(
       const typed = readTask(title);
       const read = readLinks(hub.db, [...typed.links, ...(sent.links ?? [])], { isHuman: true });
       if ("error" in read) return badRequest(`Body: ${read.error}`);
+      const { device, refused } = await caller.asHuman("task");
+      if (refused) return refused;
+      // The same tap can have come in twice at once
+      if (named && hub.db.getPost(`post_${named}`)) return json(taskItem(hub.db.getPost(`post_${named}`)!));
       const message = typed.title ?? linkTitle(linkTitles(hub.db)({ agent: "you", state: "todo", links: read.links }).links[0]!);
       const post = hub.createPost(
         { id: named && `post_${named}`, agent: "you", source: "human", state: "todo", message, details: instructions, links: read.links },
-        { byHuman: true }
+        { byHuman: true, device }
       );
       if (named) hub.db.recordT3Send({ key: named, card: post.id, message: title });
       return json(taskItem(post), 201);
@@ -740,13 +758,15 @@ export async function handleApiRequest(
     const { key, title, instructions, links } = checked.value as OwnTaskBody;
     if (!key || !SEND_KEY.test(key)) return badRequest("Body: `key` is required.");
     const postId = decodeURIComponent((reopenMatch ?? taskMatch)![1]!);
+    const { device, refused } = await caller.asHuman("task");
+    if (refused) return refused;
     // Sent before, by a phone that never heard back
     if (hub.db.hasT3Send(key) || hub.db.hasReply(`rep_${key}`)) return json({ ok: true });
     const post = hub.db.getPost(postId);
     if (!post || !isTask(post)) return json({ error: "This task is gone." }, 404);
     if (reopenMatch) {
       if (post.resolvedAt) {
-        hub.createReply({ postId, id: `rep_${key}`, message: NOT_DONE, author: "you", source: "human", reopen: true }, true);
+        hub.createReply({ postId, id: `rep_${key}`, message: NOT_DONE, author: "you", source: "human", reopen: true, device }, true);
       }
       return json({ ok: true });
     }
@@ -832,6 +852,14 @@ export async function handleApiRequest(
       if (reply.resolve && whyNotClose(hub, existing, reply.author, who)) reply.resolve = false;
     }
     const via = await describeCaller(req, peer);
+    const asThem = onBoard || reply.source === "human" || reply.source === "cli";
+    const theirs = asThem ? await caller.asHuman("answer") : undefined;
+    if (onBoard && theirs?.refused) return theirs.refused;
+    // Without a device of theirs it is written as anybody's, and the question stays open
+    if (theirs?.refused) {
+      reply.source = "http";
+      reply.resolve &&= hub.db.getPost(postId)?.agent.toLowerCase() === reply.author?.trim().toLowerCase();
+    }
     const id = key && SEND_KEY.test(key) ? `rep_${key}` : undefined;
     if (id && hub.db.hasReply(id)) return json(hub.db.getPost(postId));
     const post = hub.db.getPost(postId);
@@ -851,6 +879,7 @@ export async function handleApiRequest(
         author: reply.author,
         source: reply.source || "http",
         resolve: reply.resolve,
+        device: theirs?.refused ? undefined : theirs?.device,
       },
       // Agents can write as anyone; only what was typed on the primary board speaks for the human in T3
       onBoard,
@@ -859,7 +888,8 @@ export async function handleApiRequest(
     );
     if (!result) return json({ error: "Post not found" }, 404);
     // An agent is told in words, and the page has its own
-    const wakes = onBoard ? result.unheard && { unreachable: true } : result.wake && { hints: [result.wake] };
+    const hints = [theirs?.refused && NOT_ANSWERED, result.wake].filter(Boolean);
+    const wakes = onBoard ? result.unheard && { unreachable: true } : hints.length > 0 && { hints };
     return json({ ...result.post, ...wakes }, 201);
   }
 
@@ -870,13 +900,15 @@ export async function handleApiRequest(
     const { key, seen } = (await readJson<{ key?: unknown; seen?: Partial<SeenPost> }>(req)) ?? {};
     if (seen && !isSeenPost(seen)) return badRequest("Body: `seen` must have `replies` and `open`.");
     const id = typeof key === "string" && SEND_KEY.test(key) ? `rep_${key}` : undefined;
+    const { device, refused } = await caller.asHuman("dismiss");
+    if (refused) return refused;
     const post = hub.db.getPost(postId);
     if (!post) return json({ error: "Post not found" }, 404);
     if (!isQuestion(post)) return json({ error: "Only a question can be dismissed." }, 409);
     // Closed is what they wanted. What they answered from another device in the meantime still stands, and they should know
     const late = !post.dismissed && seen && hub.lateForPost(postId, { ...seen, open: false });
     if (late) return json({ error: late }, 409);
-    return json(hub.dismissPost(postId, id));
+    return json(hub.dismissPost(postId, id, device));
   }
 
   const arrivedMatch = pathname.match(/^\/api\/sent\/([a-z0-9]+)$/);
@@ -891,6 +923,8 @@ export async function handleApiRequest(
     }
     const browser = !scope && writtenInBrowser(req);
     const body = await readJson<{ author?: unknown }>(req);
+    const theirs = browser ? await caller.asHuman("dismiss") : undefined;
+    if (theirs?.refused) return theirs.refused;
     const author = browser ? "you" : agentName(body?.author);
     if (!browser) {
       const existing = hub.db.getPost(postId);
@@ -899,7 +933,7 @@ export async function handleApiRequest(
       if (why) return json({ error: why }, 403);
     }
     // A board left open since before it could dismiss them closes questions this way
-    const dismissed = browser && hub.dismissPost(postId);
+    const dismissed = browser && hub.dismissPost(postId, undefined, theirs?.device);
     if (dismissed) return json(dismissed);
     const closed = hub.resolvePostFor(postId, author, scope);
     if (!closed) return json({ error: "Post not found" }, 404);
@@ -948,6 +982,8 @@ export async function handleApiRequest(
       const existing = hub.db.getPost(postId);
       if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
     }
+    const refused = await onlyThem("later");
+    if (refused) return refused;
     const post = hub.deferToTodo(postId);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
@@ -958,6 +994,8 @@ export async function handleApiRequest(
     if (scope) {
       return json({ error: "Dismissing items is only available on the primary board." }, 403);
     }
+    const refused = await onlyThem("card");
+    if (refused) return refused;
     hub.dismissItem(decodeURIComponent(dismissItemMatch[1]!));
     return json({ ok: true });
   }
@@ -990,6 +1028,8 @@ export async function handleApiRequest(
       if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
       if (existing.state === "todo") return json({ error: "Replies to tasks are sent from the primary board." }, 403);
     }
+    const refused = await onlyThem("nudge");
+    if (refused) return refused;
     const { status, ...result } = await hub.nudge(postId);
     return json(result, status);
   }
@@ -1026,12 +1066,13 @@ export async function handleApiRequest(
     }
   }
 
-  if (pathname.startsWith("/api/t3/signin") || pathname === "/api/t3/confirm") {
+  if (pathname === "/api/t3/confirm" && req.method === "POST") {
+    const body = await readJson<{ ticket?: unknown; is?: unknown }>(req);
+    return json({ ok: hub.signIns.confirm(body?.ticket, body?.is, scope) });
+  }
+
+  if (pathname.startsWith("/api/t3/signin")) {
     if (scope) return json({ error: "Letting Board into T3 is only possible on the primary board." }, 403);
-    if (pathname === "/api/t3/confirm" && req.method === "POST") {
-      const body = await readJson<{ ticket?: unknown; is?: unknown }>(req);
-      return json({ ok: hub.signIns.confirm(body?.ticket, body?.is) });
-    }
     // From the page, which then opens what it gets
     if (pathname === "/api/t3/signin" && req.method === "POST") {
       if (!writtenInBrowser(req)) return json({ error: "Only the human can change this, from the board itself." }, 403);
@@ -1062,6 +1103,8 @@ export async function handleApiRequest(
     }
     if (pathname === "/api/t3/signin/remove" && req.method === "POST") {
       if (!writtenInBrowser(req)) return json({ error: "Only the human can change this, from the board itself." }, 403);
+      const refused = await caller.mayChange();
+      if (refused) return refused;
       const host = (await readJson<{ host?: unknown }>(req))?.host;
       if (typeof host !== "string" || !host) return badRequest("Body: `host` is required.");
       const { ok, error } = await hub.signIns.remove(host);
@@ -1099,8 +1142,8 @@ export async function handleApiRequest(
     if (!sent || !sent.action) {
       return badRequest("`action` is required (start | send | signal | show).");
     }
-    const theirs = sent.action === "signal" ? whyNotSignal(who) : null;
-    if (theirs) return json({ error: theirs }, 403);
+    const notYours = sent.action === "signal" ? whyNotSignal(who) : null;
+    if (notYours) return json({ error: notYours }, 403);
     if ("mode" in sent || "ticket" in sent) return badRequest("`mode` is not something you can ask for. A busy thread gets this as its next turn.");
     const { key, seen, images, ...body } = sent;
     const once = !scope && writtenInBrowser(req) && typeof key === "string" && SEND_KEY.test(key);
@@ -1108,9 +1151,14 @@ export async function handleApiRequest(
     if (images !== undefined && !(once && pictures && body.action === "send")) {
       return badRequest("`images` go along only with a message that the human sends from the primary board, as IDs from POST /api/images.");
     }
+    // An agent may start and write to threads too, only not as the human
+    const acts = body.action === "signal" ? "workflow" : body.action === "show" || body.action === "run" ? null : "message";
+    const theirs = acts && (acts === "workflow" || writtenInBrowser(req)) ? await caller.asHuman(acts) : undefined;
+    if (theirs?.refused) return theirs.refused;
+    const known = Boolean(theirs?.device);
     const result = await (once
-      ? hub.runT3ActionOnce(key, body, isSeenCard(seen) ? seen : undefined, pictures)
-      : hub.runT3Action(body, scope));
+      ? hub.runT3ActionOnce(key, body, isSeenCard(seen) ? seen : undefined, pictures, known)
+      : hub.runT3Action(known ? body : hub.asNotTheirs(body), scope));
     return json(result, result.ok ? 200 : (result.status ?? 502));
   }
 

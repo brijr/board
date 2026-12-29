@@ -4,13 +4,14 @@
  * An iPhone or iPad on the same Tailscale account counts by itself. A browser on a computer, where agents
  * run too, counts once the human picked the number it shows on a device that does.
  */
-import { ASK_HEADER, CONFIRM, DEVICE_HEADER, deviceLabel, type DevicesState, type KnownDevice, type Refusal } from "../shared/devices";
+import { type Act, ASK_HEADER, type Check, CONFIRM, DEVICE_HEADER, deviceLabel, type DevicesState, type KnownDevice, type Refusal } from "../shared/devices";
 import type { Access, Who } from "./access";
 import { type Change, Changes } from "./changes";
 import { Buzzes, computerOf, DeviceAsks, letIn, type NoAsk, type Place } from "./devices";
 import type { BoardHub } from "./hub";
 import type { PeerLookup } from "./peers";
 import { deviceName } from "./signin-page";
+import type { Watch } from "./watch";
 
 const COOKIE_SECONDS = 400 * 24 * 3600;
 const INVITE = "run `board access invite` on the computer Board runs on, and open its link here.";
@@ -30,10 +31,15 @@ export interface CameBy {
   certain: boolean;
   /** On the computer that Board runs on. */
   here: boolean;
+  /** At an address for only part of the board. Nobody counts as the human there. */
+  scoped?: boolean;
   port: number;
   /** Someone from another network, who needed a key. */
   who?: Who;
 }
+
+/** Whether a browser sent something. Agents' tools don't say this, but they can. */
+export const fromPage = (req: Request): boolean => req.headers.has("origin") || req.headers.has("sec-fetch-site");
 
 export class OwnDevices {
   readonly asks: DeviceAsks;
@@ -45,6 +51,7 @@ export class OwnDevices {
   private buzzes = { asks: new Buzzes(3, 6), news: new Buzzes(3, 6), changes: new Buzzes(6, 12) };
   /** What the phone hears about new devices once quiet hours are over. */
   private later: Array<{ body: string; not?: string }> = [];
+  readonly watch: Watch;
 
   /** What the computer that Board runs on is called. */
   get computer(): string {
@@ -58,6 +65,9 @@ export class OwnDevices {
   ) {
     this.asks = new DeviceAsks(access.devices);
     this.changes = new Changes(() => hub.changed());
+    this.watch = access.watch;
+    hub.watch = access.watch;
+    hub.db.marksSince = access.watch.marksSince;
     hub.openAsks = () => this.asks.stamp() + (this.changes.stamp() && `c${this.changes.stamp()}`);
   }
 
@@ -108,6 +118,21 @@ export class OwnDevices {
     if (more.length === 0) return void this.hub.push?.tell({ title: "New device", body: one!.body }, one!.not);
     const body = `${more.length + 1} new devices count as you now. If you don’t know them, remove them in Settings.`;
     void this.hub.push?.tell({ title: "New devices", body });
+  }
+
+  /** Goes by what was picked last, also with the command line, and says it on the phone when nothing is turned away any more. */
+  followCheck(): void {
+    this.hub.db.marksSince = this.watch.marksSince;
+    if (!this.watch.wasSwitchedOff()) return;
+    const what = "Answers count again when they aren’t from one of your devices.";
+    this.hub.push?.tell({ title: "Your devices", body: what });
+    this.hub.announce(`${what} If you didn’t change that, look at Settings, Your devices.`);
+  }
+
+  private setCheck(check: Check): void {
+    this.watch.set(check);
+    this.followCheck();
+    this.hub.changed();
   }
 
   /** The phones that have opened Board and are still there, the one used last first. While Tailscale doesn't answer, all of them. */
@@ -164,11 +189,13 @@ export class OwnDevices {
         asks: (await this.isEnough(you)) ? this.asks.list() : [],
         changes: you?.kind === "phone" ? this.changes.list() : [],
         ...(mine && { mine }),
+        check: this.watch.check,
+        counted: this.watch.counted(),
       } satisfies DevicesState);
     }
     if (req.method !== "POST") return refuse(404, `No ${req.method} endpoint at ${pathname}.`);
     if (!human) return refuse(403, "Only the human can change this, from the board itself or with `board access`.");
-    const body = ((await req.json().catch(() => null)) ?? {}) as { id?: unknown; number?: unknown; yes?: unknown };
+    const body = ((await req.json().catch(() => null)) ?? {}) as { id?: unknown; number?: unknown; yes?: unknown; on?: unknown };
 
     if (pathname === "/api/devices/ask") {
       if (you ?? (await caller.first())) return json({ you: await caller.device() });
@@ -197,11 +224,24 @@ export class OwnDevices {
       return json({ ok: true });
     }
 
+    if (pathname === "/api/devices/check") {
+      if (typeof body.on !== "boolean") return refuse(400, "Body: `on` must be true or false.");
+      // Whoever could switch it off could then answer from anywhere
+      const refused = await (body.on
+        ? this.mayChange(caller)
+        : this.mayChange(caller, { kind: "answers-from-anywhere" }, () => this.setCheck("watch")));
+      if (refused) return refused;
+      if (body.on) this.setCheck("on");
+      return json({ check: this.watch.check });
+    }
+
     if (typeof body.id !== "string") return refuse(400, "Body: `id` is required.");
     if (pathname === "/api/devices/answer") {
       if (!(await this.isEnough(you))) return this.missing(you);
       if (body.number !== null && typeof body.number !== "number") return refuse(400, "Body: `number` is the one you picked, or null.");
       const res = this.asks.answer(body.id, body.number);
+      if (res?.device) this.watch.begin();
+      this.followCheck();
       this.hub.changed();
       return res ? json({ device: res.device }) : refuse(409, "It no longer waits. Start again there.");
     }
@@ -265,7 +305,7 @@ export class OwnDevices {
   }
 
   /** Why a device can't do this, and what the page can offer. */
-  private async missing(you: KnownDevice | null): Promise<Response> {
+  async missing(you: KnownDevice | null): Promise<Response> {
     if (!you) return refuse(403, "Board doesn’t know this browser yet. Confirm it first, in Settings under Your devices.", { missing: "device" });
     const on = await this.phone();
     return refuse(403, on ? `Do this on ${on}.` : "Only a phone can say this.");
@@ -315,6 +355,7 @@ export class Caller {
   private async find(): Promise<KnownDevice | null> {
     const { devices } = this.access;
     const { who, ip } = this.by;
+    if (this.by.scoped) return null;
     // Let in with a code from Settings or from this computer, and never an agent's
     if (who) return this.own.withKey(who.id);
     const device = (await this.phone(ip)) ?? (this.key ? devices.check(this.key, await this.place()) : null);
@@ -345,6 +386,26 @@ export class Caller {
     return this.own.isEnough(await this.device());
   }
 
+  /**
+   * Something that only the human does. `device` is which of theirs it is from, or "" for none, and `refused` is the
+   * answer when Board turns those away. Until somebody picks that, it is only counted.
+   */
+  async asHuman(act: Act): Promise<{ device: string; refused?: Response }> {
+    const page = fromPage(this.req);
+    const you = (await this.device()) ?? (page ? await this.first() : null);
+    const { watch } = this.access;
+    watch.count(act, you?.id ?? "", deviceLabel(you ?? { name: page ? this.name : "A program", computer: (await this.place()).name }));
+    if (you) return { device: you.id };
+    if (!watch.refuses) return { device: "" };
+    if (this.by.scoped) return { device: "", refused: refuse(403, "Only the human can do this, on the primary board.") };
+    return { device: "", refused: page ? await this.unknown() : refuse(403, "Only the human can do this, on a device of theirs.") };
+  }
+
+  /** What it is told when this is only for a device of the human's. */
+  unknown(): Promise<Response> {
+    return this.own.missing(null);
+  }
+
   /** Whether its address is one to go by. */
   get certain(): boolean {
     return this.by.certain && this.by.ip !== "";
@@ -367,7 +428,7 @@ export class Caller {
 
   /** On a new board there is nobody to confirm the first browser, so it counts at once. */
   async first(): Promise<KnownDevice | null> {
-    if (this.by.who || this.nowhere || !(await this.own.mayBeFirst(this.by.here))) return null;
+    if (this.by.who || this.by.scoped || this.nowhere || !(await this.own.mayBeFirst(this.by.here))) return null;
     const place = await this.place();
     // Another can have been first in the meantime
     if (!this.access.devices.isEmpty()) return null;

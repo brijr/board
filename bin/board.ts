@@ -90,7 +90,7 @@ function printHelp() {
   console.log(`  ${ansi.bold("board service")} install|uninstall|status|restart`);
   console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
   console.log(`  ${ansi.bold("board network")} on|off                 Open it to your other private networks, with keys`);
-  console.log(`  ${ansi.bold("board access")} add|add-machine|invite|remove   Let an agent, a machine or yourself in from there`);
+  console.log(`  ${ansi.bold("board access")} add|add-machine|invite|remove|check   Let an agent, a machine or yourself in, and say who may answer`);
   console.log("");
   console.log(sectionLabel("Up Options"));
   console.log(`  ${ansi.dim("--name <host>")}       Expose as https://<host>.<tailnet>.ts.net via tsnet ${ansi.dim("(or two: board,bodo)")}`);

@@ -524,6 +524,8 @@ export async function runReply(opts: {
     process.exit(1);
   }
   console.log(`${ansi.cyan("↳")} Replied to ${ansi.dim(opts.postId)}`);
+  const { hints = [] } = (await res.json().catch(() => ({}))) as { hints?: string[] };
+  for (const hint of hints) console.log(ansi.dim(hint));
 }
 
 export async function runTake(opts: { postId: string; author?: string; url?: string }): Promise<void> {
