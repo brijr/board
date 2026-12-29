@@ -46,6 +46,8 @@ interface FeedRowProps {
   extra?: React.ReactNode;
   /** What you can do with it while it is closed, in one low row. */
   actions?: React.ReactNode;
+  /** At the far end of its first line, once open. */
+  corner?: React.ReactNode;
   /** The last thing you and its agent said on it, joined to the post by the line. */
   under?: Under | null;
   /** Tints when it arrives. */
@@ -71,6 +73,7 @@ export function FeedRow({
   lines = 3,
   extra,
   actions,
+  corner,
   under,
   highlight,
   open,
@@ -102,7 +105,9 @@ export function FeedRow({
           {(open || said) && <ThreadLine className={cn("mt-1.5", said && "rounded-b-none")} />}
         </div>
         <div className={cn("pointer-events-none relative min-w-0", open ? "pb-4" : said ? "pb-2" : actions ? "pb-2.5" : "pb-3")}>
-          <PostHeader name={name} status={status} time={time} note={!open && note} />
+          <PostHeader name={name} status={status} time={time} note={!open && note}>
+            {open && corner}
+          </PostHeader>
           {open ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
               {meta}

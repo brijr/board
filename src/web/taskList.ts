@@ -13,8 +13,10 @@ export const isTaskAction = (id: string): boolean => /^(task|edit|add):/.test(id
 type Acting = ReadonlyMap<string, { at: number; answer?: Outgoing }>;
 
 /** One you just wrote down, the way Board will have it. */
-function added({ key, text, at }: Outgoing, newest: string): Post {
-  const { title, links } = readTask(text);
+function added({ key, text, at, to }: Outgoing, newest: string): Post {
+  const typed = readTask(text);
+  const { title } = typed;
+  const links = [...typed.links, ...((to.kind === "task" && to.change === "add" && to.links) || [])];
   // By this device's clock, which can be behind Board's
   const created = new Date(at).toISOString();
   return {

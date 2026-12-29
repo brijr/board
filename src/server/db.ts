@@ -120,6 +120,9 @@ function buildPresenceKey(
 
 /** `isOwnTask` and `isTask`, for the database. */
 const isOwn = (t = "posts") => `${t || "posts"}.state = 'todo' AND lower(trim(${t || "posts"}.agent)) = 'you'`;
+/** The human has it on their own list, where its link should still lead somewhere. */
+const IS_SAVED = `EXISTS (
+   SELECT 1 FROM posts t WHERE ${isOwn("t")} AND t.links_json LIKE '%"post:' || posts.id || '"%')`;
 const IS_TASK = `(state = 'todo' AND deferred_at IS NULL AND coalesce(choices_json, '[]') = '[]')`;
 /** The human closed it, or its agent said it is done. One its agent took back was never done. */
 const WAS_DONE = `(resolved_at IS NOT NULL AND (
@@ -584,8 +587,8 @@ export class BoardDb {
     const scope = input.scope?.trim().toLowerCase() || null;
 
     if (replaceKey) {
-      // A monitor's last check gives way to its new one, unless someone answered it, or it is a task
-      // that came in with another key.
+      // A monitor's last check gives way to its new one, unless someone answered or saved it, or it is a
+      // task that came in with another key.
       // Scoped posts can only replace posts within the same scope.
       if (scope) {
         this.db
@@ -596,6 +599,7 @@ export class BoardDb {
                AND lower(scope) = ?5
                AND (?6 IS NULL OR state <> 'todo' OR key_id IS ?6)
                AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
+               AND NOT ${IS_SAVED}
                AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)
                AND NOT (${IS_HANDOFF} AND resolved_at IS NULL AND coalesce(taken_at, '') <> '')`
           )
@@ -608,6 +612,7 @@ export class BoardDb {
                AND rex_block IS ?3 AND (?3 IS NULL OR host = ?4)
                AND (?5 IS NULL OR state <> 'todo' OR key_id IS ?5)
                AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
+               AND NOT ${IS_SAVED}
                AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)
                AND NOT (${IS_HANDOFF} AND resolved_at IS NULL AND coalesce(taken_at, '') <> '')`
           )

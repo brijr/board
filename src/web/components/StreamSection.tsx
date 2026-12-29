@@ -16,7 +16,7 @@ import { Gallery } from "./Gallery";
 import { LinkCard, LinkLine } from "./LinkPreview";
 import { ReplyForm } from "./ReplyForm";
 import { galleryBleed, type RowStatus } from "./Post";
-import { PostActions } from "./PostActions";
+import { PostActions, SaveButton, atEdge } from "./PostActions";
 import { postParts } from "./PostParts";
 import { FeedRow, RowDivider, listClass } from "./Row";
 import { PostPage } from "./PostPage";
@@ -28,6 +28,10 @@ interface StreamSectionProps {
   kind: PostKind | null;
   repoFilter: string | null;
   onRefresh: () => void;
+  /** Which posts are on your own list, and as which task. */
+  saved: ReadonlyMap<string, Post>;
+  /** Puts a post there, or takes off the task it is. Not on a board that isn't yours to change. */
+  onSave?: (post: Post, task: Post | undefined) => void;
 }
 
 /** What a post is, in a word. Only a word with color shows before the row is opened. */
@@ -51,7 +55,7 @@ function postState(p: Post): RowStatus {
 }
 
 /** The feed: everything that happened, newest first. */
-export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: StreamSectionProps) {
+export function StreamSection({ posts: feed, kind, repoFilter, onRefresh, saved, onSave }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const phone = useIsPhone();
   const linkIn = usePreviews();
@@ -107,6 +111,13 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
     };
     const all = [p, ...(partsBy.get(p.id) ?? [])];
     const link = linkIn(p);
+    // Also when you saved what this one took in since
+    const task = all.map((s) => saved.get(s.id)).find(Boolean);
+    const save = onSave && {
+      actor: p.agent,
+      saved: Boolean(task),
+      onSave: () => onSave(p, task),
+    };
     // Only once it is open, since the feed can be long and dates are slow to write
     const meta = (open || asPage) && (
       <Meta
@@ -143,6 +154,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
       name,
       meta,
       replyForm,
+      save,
       row: (
         <FeedRow
           key={p.id}
@@ -168,12 +180,15 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
               draft={Boolean(drafts[p.id]?.trim())}
               onComment={(e) => comment(e, p)}
               link={link && !link.pictured && <LinkLine link={link} post={p} />}
+              saved={Boolean(task)}
+              onSave={save?.onSave}
               className={p.images.length > 0 || link?.pictured ? "mt-2" : "mt-1"}
             />
           }
           under={lastBetweenYou(all)}
           open={inPlace}
           onOpenChange={onOpenChange}
+          corner={inPlace && save && <SaveButton {...save} className={atEdge} />}
           meta={meta}
         >
           {inPlace && (
@@ -199,6 +214,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
       open={openId !== null}
       onClose={() => setOpenId(null)}
       title={page.name}
+      action={page.save && <SaveButton {...page.save} worded className="mr-2 text-[15px] after:-inset-x-2" />}
       reply={page.replyForm()}
       writing={writing}
       sent={sent}

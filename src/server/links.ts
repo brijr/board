@@ -1,6 +1,6 @@
 /** The links that go with a task: which ones are taken, and what those to a post or thread are called. */
 import { LINK_LIMITS, linkedPost, linkedThread, readAddress, threadAddress } from "../shared/links";
-import { plainText } from "../shared/plain";
+import { firstWords, plainText } from "../shared/plain";
 import { isOwnTask } from "../shared/tasks";
 import type { Post, PostLink, T3Thread } from "../shared/types";
 import type { BoardDb, StoredT3Node } from "./db";
@@ -17,7 +17,6 @@ export interface LinkOwner {
 }
 
 const KINDS = "Give an http(s) address, a post on this board (post:post_abc123) or a T3 thread (thread:ID).";
-const TITLE = 80;
 
 const nodesFor = (db: BoardDb, policy?: ScopePolicy): StoredT3Node[] =>
   db.listT3Nodes().filter((n) => !policy || policy.allowsNode(n));
@@ -110,10 +109,4 @@ export function linkTitles(db: BoardDb, policy?: ScopePolicy): <T extends Pick<P
       }),
     };
   };
-}
-
-function firstWords(text: string): string {
-  if (text.length <= TITLE) return text;
-  const cut = text.slice(0, TITLE);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), TITLE / 2)).replace(/[\s,;:.–—-]+$/, "")}…`;
 }

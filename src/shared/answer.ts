@@ -9,8 +9,8 @@ export interface PostTarget {
 
 /** A change to your tasks. Checking one off is a reply on it instead. */
 export type TaskTarget = { kind: "task" } & (
-  /** Its text is what you typed, addresses and all. */
-  | { change: "add" }
+  /** Its text is what you typed, addresses and all. One that came from a post links to it. */
+  | { change: "add"; links?: PostLink[] }
   /** Its text is the title. All of it is sent, so the last one there is what stays. */
   | { change: "edit"; postId: string; instructions: string; links: PostLink[] }
   | { change: "reopen"; postId: string }

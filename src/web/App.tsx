@@ -19,6 +19,7 @@ import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
 import { addNotice, say, seeLost } from "./notices";
 import { PreviewsContext } from "./previews";
+import { savedAs, toggleSaved } from "./saved";
 import { type Tab, tabTap, TABS } from "./tabs";
 import { isTaskAction, lastFromAgents, newTasks, taskList } from "./taskList";
 import { readTheme } from "./theme";
@@ -537,6 +538,7 @@ export function App() {
   }, [state?.todos, orderedNeedsYou, hidden]);
 
   const tasks = useMemo(() => taskList(state ?? { todos: [] }, hidden), [state, hidden]);
+  const saved = useMemo(() => savedAs(tasks.open), [tasks.open]);
   const [tasksSeen, setTasksSeen] = useState(() => readStored(TASKS_SEEN));
   const freshTasks = newTasks(tasks.open, tasksSeen);
   useEffect(() => {
@@ -1456,6 +1458,8 @@ export function App() {
               kind={kind}
               repoFilter={activeRepo}
               onRefresh={() => void fetchState()}
+              saved={saved}
+              onSave={readOnly ? undefined : (post, task) => toggleSaved(post, task, state?.todos ?? [], taskView)}
             />
             <FeedEnd
               status={older.status}

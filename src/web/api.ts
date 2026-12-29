@@ -1,6 +1,6 @@
 import type { AlwaysKind } from "../shared/always";
 import { postTarget, type AnswerTarget, type DismissTarget, type PostTarget, type TaskTarget } from "../shared/answer";
-import type { AgentHookSummary, BoardSettings, HookEvent, Post, SeenCard, T3ActionRequest } from "../shared/types";
+import type { AgentHookSummary, BoardSettings, HookEvent, Post, PostLink, SeenCard, T3ActionRequest } from "../shared/types";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
 
@@ -184,11 +184,12 @@ const dismissPost = ({ postId, seen }: DismissTarget, key?: string, signal?: Abo
 function changeTask(to: TaskTarget, title: string, key?: string, signal?: AbortSignal): Promise<Response> {
   const send = (method: string, path: string, body: object = {}) =>
     post(`/api/tasks${path}`, { ...body, key }, "Could not change your tasks", false, signal, method);
-  if (to.change === "add") return send("POST", "", { title });
+  const plain = (links: PostLink[]) => links.map(({ url, name }) => ({ url, name }));
+  if (to.change === "add") return send("POST", "", { title, links: to.links && plain(to.links) });
   const at = `/${encodeURIComponent(to.postId)}`;
   if (to.change === "reopen") return send("POST", `${at}/reopen`);
   if (to.change === "delete") return send("DELETE", at);
-  return send("PATCH", at, { title, instructions: to.instructions, links: to.links.map(({ url, name }) => ({ url, name })) });
+  return send("PATCH", at, { title, instructions: to.instructions, links: plain(to.links) });
 }
 
 /** Sends an answer to wherever the question came from. Board turns it down when it is no longer the question you saw. */

@@ -1,5 +1,5 @@
 import React from "react";
-import { MessageCircle } from "lucide-react";
+import { Bookmark, MessageCircle } from "lucide-react";
 import { cn } from "cn";
 import { formatCount } from "../utils";
 
@@ -18,11 +18,49 @@ interface PostActionsProps {
   onComment: (e: React.MouseEvent<HTMLElement>) => void;
   /** Where the post leads, when it has no room of its own for that. */
   link?: React.ReactNode;
+  /** Whether it is on your own list. */
+  saved: boolean;
+  /** Puts it there or takes it off. Without it, this board isn't yours to change. */
+  onSave?: () => void;
   className?: string;
 }
 
+/** The bookmark is narrower than its icon, so this puts its own side on the edge. */
+export const atEdge = "-mr-[3px] after:-right-2 after:-left-[18px]";
+
+interface SaveButtonProps {
+  actor: string;
+  saved: boolean;
+  onSave: () => void;
+  /** Says so in a word, where the header can't. */
+  worded?: boolean;
+  className?: string;
+}
+
+/** Keeps a post for later, as a task of your own. Filled in when it is there. */
+export function SaveButton({ actor, saved, onSave, worded, className }: SaveButtonProps) {
+  return (
+    <button
+      type="button"
+      data-own=""
+      data-save=""
+      aria-pressed={saved}
+      aria-label={`Save ${actor}’s post to Tasks`}
+      onClick={onSave}
+      className={cn(postAction, "shrink-0", saved && "text-foreground", className)}
+    >
+      <Bookmark
+        aria-hidden="true"
+        className={cn(actionIcon, "transition-[fill] duration-(--duration-state) ease-(--easing-state)", saved ? "fill-current" : "fill-transparent")}
+        strokeWidth={1.75}
+      />
+      {worded && <span>{saved ? "Saved" : "Save"}</span>}
+    </button>
+  );
+}
+
 /** What you can do with a post without opening it, in one low row. */
-export function PostActions({ actor, comments, draft, onComment, link, className }: PostActionsProps) {
+export function PostActions({ actor, comments, draft, onComment, link, saved, onSave, className }: PostActionsProps) {
   const label = [
     `Comment on ${actor}’s post`,
     comments > 0 && `${formatCount(comments)} ${comments === 1 ? "comment" : "comments"}`,
@@ -43,6 +81,7 @@ export function PostActions({ actor, comments, draft, onComment, link, className
         {draft && <span className="font-medium text-foreground">Draft</span>}
       </button>
       {link}
+      {onSave && <SaveButton actor={actor} saved={saved} onSave={onSave} className={cn("ml-auto", atEdge)} />}
     </div>
   );
 }
