@@ -45,7 +45,6 @@ const EASING = CSS.supports("transition-timing-function", "linear(0, 1)")
     }).join(", ")})`
   : "cubic-bezier(0.4, 0, 0.1, 1)";
 const HIGHLIGHT_MS = 5000;
-const NONE: ReadonlySet<string> = new Set();
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -103,6 +102,16 @@ const inSight = (before: Map<string, Box>, yours: boolean) =>
     return stack && top < to && top + height > from;
   });
 
+/** What you opened stays where you tapped it, also when something above it closed. */
+function keepOpened(before: Map<string, Box>, after: Map<string, Box>) {
+  for (const [id, { top, height }] of after) {
+    const was = before.get(id);
+    if (!was || height - was.height <= 1 || was.top + was.height <= 0 || was.top >= innerHeight) continue;
+    window.scrollBy({ top: top - was.top, behavior: "instant" });
+    return;
+  }
+}
+
 const onScreen = (top: number, height: number) => top + height > -80 && top < innerHeight + 80;
 
 /** Where the page stops being readable: a phone's tab bar covers the end of it. */
@@ -143,6 +152,8 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   private unseen = new Set<string>();
   private following = false;
   private still = false;
+  /** What arrived along with a change that animateLayout is running, and null while it runs none. */
+  private during: Set<string> | null = null;
 
   private measureAll(): Map<string, Box> {
     const out = new Map<string, Box>();
@@ -169,11 +180,19 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
   };
 
   private animateLayout = (change: () => void) => {
+    if (this.during) return change();
     const boxes = this.measureAll();
-    flushSync(change);
-    const { before, turned } = sameStack(boxes, this.measureAll());
-    if (turned && inSight(before, true)) showStackStart();
-    this.play(before, this.measureAll(), NONE);
+    const arrived = (this.during = new Set<string>());
+    try {
+      flushSync(change);
+    } finally {
+      this.during = null;
+    }
+    const after = this.measureAll();
+    const { before, turned } = sameStack(boxes, after);
+    if (!turned) keepOpened(before, after);
+    else if (inSight(before, true)) showStackStart();
+    this.play(before, this.measureAll(), arrived);
   };
 
   private motion = {
@@ -211,6 +230,8 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
     if (prev.known !== this.props.known) {
       for (const [key, id] of this.props.known) if (!prev.known.has(key)) arrived.add(id);
     }
+    const { during } = this;
+    for (const id of arrived) during?.add(id);
 
     // The first row that is still above the one that followed it didn't change
     // places itself, so any shift came from something above it.
@@ -218,7 +239,9 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
     const anchor = held.find(
       (id, i) => i === held.length - 1 || after.get(id)!.top < after.get(held[i + 1]!)!.top
     );
-    if (turned && inSight(before, following)) {
+    if (during) {
+      // Moved by animateLayout once this is done. Glides add up, so from here as well it would all go twice as far
+    } else if (turned && inSight(before, following)) {
       showStackStart();
       after = this.measureAll();
     } else if (anchor) {
@@ -229,7 +252,7 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
       }
     }
 
-    if (!still) this.play(before, after, arrived);
+    if (!still && !during) this.play(before, after, arrived);
 
     // A post open as a page hides the board, wherever its rows are
     const covered = document.querySelector("[data-post-page]") !== null;
@@ -253,6 +276,13 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
     const order = [...after.keys()];
     const kept = keptOrder([...before.keys()], order);
 
+    // What goes is covered by the rows below as they come up over its place
+    let cover = 0;
+    for (const [id, was] of [...before].reverse()) {
+      if (kept.has(id)) cover = Math.max(0, was.top - after.get(id)!.top);
+      else fadeOut(was, { rise: still || after.has(id) ? 0 : -8, cover, still });
+    }
+
     // Bottom up, so an entering row knows how far the row below it is travelling
     let travel = 0;
     for (const id of order.reverse()) {
@@ -261,25 +291,30 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
 
       if (was && kept.has(id)) {
         travel = was.top - top;
+        if (still || (!onScreen(top, height) && !onScreen(was.top, was.height))) continue;
         const grew = height - was.height;
+        // What is left of an earlier close goes along with its row, or makes way for the real thing
+        const folding = folds.get(el);
+        if (folding && grew > 1) folding.remove();
+        else if (folding) folding.style.top = `${top}px`;
+        if (Math.abs(travel) >= 0.1) {
+          for (const moved of folding?.isConnected ? [el, folding] : [el]) {
+            glide(moved, { transform: `translateY(${travel}px)` }, { transform: "translateY(0)" });
+          }
+        }
+        if (Math.abs(grew) <= 1) continue;
         if (stack) {
           // Its edges come along, and it moves its own cards
-          if (was.stack && Math.abs(grew) > 1 && !still) {
-            glide(el, { "--stack-grow": `${grew}px` }, { "--stack-grow": "0px" });
-          }
-        } else if (grew > 1 && !still && onScreen(top, height)) {
-          // Uncover the new part as the rows below make way
-          glide(el, { "--clip-bottom": `${grew}px` }, { "--clip-bottom": "0px" });
-        } else if (grew < -24 && was.copy) {
-          fadeOut({ ...was, el: was.copy }, height);
+          if (was.stack) glide(el, { "--stack-grow": `${grew}px` }, { "--stack-grow": "0px" });
+          continue;
         }
-        if (Math.abs(travel) < 0.1 || still) continue;
-        if (!onScreen(top, height) && !onScreen(was.top, was.height)) continue;
-        glide(el, { transform: `translateY(${travel}px)` }, { transform: "translateY(0)" });
+        // Uncover the new part as the rows below make way. One that shrinks takes back what an
+        // earlier glide has left to uncover, or that would cut off what stays
+        glide(el, { "--clip-bottom": `${grew}px` }, { "--clip-bottom": "0px" });
+        if (grew < -24 && was.copy) fadeOut({ ...was, top }, { from: height, cover: -grew });
         continue;
       }
 
-      if (was) fadeOut(was);
       if (!onScreen(top, height)) continue;
       // Anything that isn't sliding in rises into place once the space is mostly clear
       const slides = arrived.has(id) && !still && travel < 0;
@@ -302,8 +337,6 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
         );
       }
     }
-
-    for (const [id, box] of before) if (!after.has(id)) fadeOut(box, 0, still ? 0 : -8);
   }
 
   override render() {
@@ -320,10 +353,22 @@ function glide(el: HTMLElement, from: Keyframe, to: Keyframe) {
   el.animate([from, to], { duration: MOVE_MS, easing: EASING, composite: "add" });
 }
 
+/** The copy that fades under a row that just closed. */
+const folds = new WeakMap<HTMLElement, HTMLElement>();
+
+interface Leaving {
+  /** How much of its top the row itself still shows, when it only closes. */
+  from?: number;
+  rise?: number;
+  /** How far the rows below come up over it. */
+  cover?: number;
+  still?: boolean;
+}
+
 /** Leaves a fading copy where a row was. Fixed, so it can't affect the page's layout. */
-function fadeOut({ el, top, left, width, height, opacity, flung }: Box, from = 0, rise = 0) {
+function fadeOut({ el, copy, top, left, width, height, opacity, stack, flung }: Box, { from = 0, rise = 0, cover = 0, still }: Leaving) {
   if (!onScreen(top, height) || opacity === 0) return;
-  const ghost = el.cloneNode(true) as HTMLElement;
+  const ghost = (from && copy ? copy : el).cloneNode(true) as HTMLElement;
   for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("*")]) {
     node.removeAttribute("id");
     node.removeAttribute("data-motion");
@@ -340,13 +385,28 @@ function fadeOut({ el, top, left, width, height, opacity, flung }: Box, from = 0
     height: `${height}px`,
     margin: "0",
     pointerEvents: "none",
-    clipPath: from ? `inset(${from}px 0 0)` : "",
   });
   document.body.append(ghost);
+  if (from) folds.set(el, ghost);
   const [start, end] = flung && rise ? ["none", `translateX(${Math.min(width, innerWidth - left)}px)`] : ["translateY(0)", `translateY(${rise}px)`];
+  // One that closes thins out for as long as there is a gap, and one that goes is gone before
+  const timing = from ? { duration: MOVE_MS, easing: EASING } : { duration: EXIT_MS, easing: FADE_EASING };
   ghost
-    .animate([{ opacity, transform: start }, { opacity: 0, transform: end }], { duration: EXIT_MS, easing: FADE_EASING, fill: "forwards" })
+    .animate([{ opacity, transform: start }, { opacity: 0, transform: end }], { ...timing, fill: "forwards" })
     .finished.finally(() => ghost.remove());
+  // A card goes as it is, above everything
+  if (stack || flung) return;
+  // It goes on with what the row was in the middle of
+  for (const under of still ? [] : el.getAnimations()) {
+    const { effect, startTime, currentTime } = under;
+    if (!(effect instanceof KeyframeEffect) || effect.composite !== "add") continue;
+    const same = ghost.animate(effect.getKeyframes(), { ...effect.getTiming(), composite: "add" });
+    if (startTime !== null) same.startTime = startTime;
+    else same.currentTime = currentTime;
+  }
+  if (!from && cover && !still) glide(ghost, { "--clip-bottom": `${-cover}px` }, { "--clip-bottom": "0px" });
+  // Last, since Safari doesn't see a glide in the clip of something new that had it already
+  ghost.style.clipPath = `inset(${from || -6}px -20px calc(var(--clip-bottom) + ${cover || -6}px))`;
 }
 
 function highlight(el: HTMLElement | undefined) {
