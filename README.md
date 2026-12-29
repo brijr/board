@@ -231,7 +231,7 @@ There is no App Store version, and a copy for everybody on TestFlight is still b
    { "apple": { "key": "AuthKey_ABCDE12345.p8", "team": "ABCDE12345" } }
    ```
 
-4. Open the app and type the address of your board. Or open that address in Safari and tap **Settings → Advanced → Board for iPhone → Open**.
+4. Open the app and type the address of your board. Or open that address in Safari and tap **Settings → Advanced → Board for iPhone → Open**. Once a question waits there, the app offers to turn on notifications.
 
 With a key of your own, your computer sends notifications straight to Apple, with no other service in between. Apple passes on scrambled text that only your phone can read. It does see which phone gets one and when. If the phone can't unscramble it, the notification says "Has a question for you".
 

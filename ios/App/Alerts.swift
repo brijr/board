@@ -10,6 +10,7 @@ final class Alerts {
 
     private var server: Board? { Store.board.map { Board(url: $0) } }
     private var registering: [CheckedContinuation<String, any Error>] = []
+    private var goingOn: Task<Standing, Never>?
     private let passes = Relay.ours.map { Passes(relay: $0) }
     /// The service that this board's notifications go through, or nil when Board sends them to Apple itself.
     private(set) var through: String?
@@ -19,6 +20,11 @@ final class Alerts {
         get { Store.defaults.object(forKey: "alerts") as? Bool }
         set { Store.defaults.set(newValue, forKey: "alerts") }
     }
+    /// They are off because iOS said no, and not because somebody turned them off in Board.
+    private var refused: Bool {
+        get { Store.defaults.bool(forKey: "alertsRefused") }
+        set { Store.defaults.set(newValue, forKey: "alertsRefused") }
+    }
     /// What Board calls this phone: what Apple calls it, or the pass it has.
     private var endpoint: String? {
         get { Store.defaults.string(forKey: "endpoint") }
@@ -27,38 +33,57 @@ final class Alerts {
 
     // MARK: On and off
 
-    /// Whether they are on. Turns them on the first time, and says so to Board again every other time.
-    func check(showQuestion: Bool) async -> Bool {
+    enum Standing { case on, off, notAsked }
+
+    /// Whether they are on, which it says to Board again every time. When nobody has been asked yet, the page
+    /// asks before iOS does: once there is a question, and with a word on the way they take.
+    func check(showQuestion: Bool) async -> Standing {
         // Without a connection some may still have to go back
         Task { await passes?.returnAll() }
-        guard wanted != false else {
-            // So the page can say it before they are turned on
-            if let server { _ = try? await way(from: server) }
-            return false
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        if wanted == true && status != .notDetermined || refused && status == .authorized {
+            return await goOn(showQuestion)
         }
-        do {
-            try await turnOn(showQuestion: showQuestion)
-            return true
-        } catch {
-            // Without a connection nothing has changed
-            return wanted == true
-        }
+        // So the page can say it before they are turned on
+        guard let server, await reachesPhone(from: server), wanted != false else { return .off }
+        // They were on with another board, and this one sends them itself
+        if wanted == nil, through == nil, status == .authorized { return await goOn(showQuestion) }
+        return .notAsked
     }
 
-    func turnOn(showQuestion: Bool) async throws {
+    /// Back from the iPhone's Settings, where they may have been allowed after all. True when that turned them on.
+    func returned() async -> Bool {
+        guard refused, await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return false }
+        return await goOn(Store.showsQuestion) == .on
+    }
+
+    /// The page and the app may both want this at once, and two passes for one phone would be one too many.
+    private func goOn(_ showQuestion: Bool) async -> Standing {
+        if let goingOn { return await goingOn.value }
+        let task = Task { () -> Standing in
+            do {
+                try await turnOn(showQuestion: showQuestion, byTap: false)
+                return .on
+            } catch {
+                // Without a connection nothing has changed
+                return wanted == true ? .on : .off
+            }
+        }
+        goingOn = task
+        defer { goingOn = nil }
+        return await task.value
+    }
+
+    func turnOn(showQuestion: Bool, byTap: Bool = true) async throws {
         guard let server else { return }
         Store.showsQuestion = showQuestion
-        let passes = try await way(from: server)
-        let center = UNUserNotificationCenter.current()
-        let before = await center.notificationSettings().authorizationStatus
-        guard try await center.requestAuthorization(options: [.alert, .sound, .badge]) else {
-            wanted = false
-            // iOS only asks once
-            if before == .denied, let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
-                await UIApplication.shared.open(settings)
-            }
-            throw Failure(errorDescription: "Notifications are off for Board in this iPhone’s Settings.")
+        if Demo.isDemo(server.url) {
+            // The app asks what waits there by itself, so nobody has to know this phone
+            try await getPermission(byTap: byTap)
+            return (wanted, refused) = (true, false)
         }
+        let passes = try await way(from: server)
+        try await getPermission(byTap: byTap)
         let token = try await register()
         let topic = Bundle.main.bundleIdentifier ?? ""
         let endpoint = if let passes { "relay:\(try await passes.pass(for: token, topic: topic))" } else { "apple:\(token)" }
@@ -71,9 +96,34 @@ final class Alerts {
                 showQuestion: showQuestion
             ))
         self.endpoint = endpoint
-        wanted = true
+        (wanted, refused) = (true, false)
         // Board got a key of its own
         if passes == nil { giveBackPass() }
+    }
+
+    /// iOS shows its question only once. After that, only its Settings can change the answer.
+    private func getPermission(byTap: Bool) async throws {
+        let center = UNUserNotificationCenter.current()
+        let before = await center.notificationSettings().authorizationStatus
+        if try await center.requestAuthorization(options: [.alert, .sound, .badge]) { return }
+        (wanted, refused) = (false, true)
+        if byTap, before == .denied, let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
+            await UIApplication.shared.open(settings)
+        }
+        throw Failure(errorDescription: "Notifications are off for Board in this iPhone’s Settings.")
+    }
+
+    private func reachesPhone(from server: Board) async -> Bool {
+        if Demo.isDemo(server.url) {
+            through = nil
+            return true
+        }
+        do {
+            _ = try await way(from: server)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Nil when Board sends to Apple itself. Throws when it can't send to this copy of the app.
@@ -97,7 +147,7 @@ final class Alerts {
         guard wanted == true, let passes, passes.isOld(),
             await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
         else { return }
-        try? await turnOn(showQuestion: Store.showsQuestion)
+        try? await turnOn(showQuestion: Store.showsQuestion, byTap: false)
     }
 
     private func giveBackPass() {
@@ -106,7 +156,7 @@ final class Alerts {
     }
 
     func turnOff() async throws {
-        wanted = false
+        (wanted, refused) = (false, false)
         // Works without Board too
         giveBackPass()
         guard let server, let endpoint else { return }
@@ -114,6 +164,7 @@ final class Alerts {
     }
 
     func test() async throws {
+        if let server, Demo.isDemo(server.url) { return await Say.this("Board", "Alerts work on this device.", id: "test") }
         guard let server, let endpoint else { throw Failure(errorDescription: "Turn alerts off and on again.") }
         try await server.test(Board.Phone(endpoint: endpoint))
     }

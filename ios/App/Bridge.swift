@@ -40,7 +40,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             case true?: try await app.alerts.turnOn(showQuestion: showQuestion)
             case false?: try await app.alerts.turnOff()
             case nil:
-                var said: [String: Any] = ["on": await app.alerts.check(showQuestion: showQuestion)]
+                let standing = await app.alerts.check(showQuestion: showQuestion)
+                var said: [String: Any] = ["on": standing == .on, "asks": standing == .notAsked]
                 said["through"] = app.alerts.through
                 return said
             }

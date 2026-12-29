@@ -46,6 +46,8 @@ final class AppModel {
     @ObservationIgnored let answers = Answers()
     /// The question a tapped notification is about, until the page asks for it.
     @ObservationIgnored private var item: String?
+    /// Notifications were turned on while the page wasn't looking.
+    @ObservationIgnored private var alertsChanged = false
 
     init() {
         scheme = Self.scheme(Store.defaults.string(forKey: "theme"))
@@ -86,6 +88,10 @@ final class AppModel {
             // Otherwise the page takes them over, and shows them
             if page?.isShown != true { await answers.flush() }
             await alerts.refresh()
+            if await alerts.returned() {
+                alertsChanged = true
+                page?.nudge()
+            }
         }
     }
 
@@ -100,8 +106,8 @@ final class AppModel {
     func take() async -> Handover {
         // Woken for a notification, the page is stopped again before it could send anything
         guard UIApplication.shared.applicationState == .active else { return Handover(item: nil, answers: []) }
-        defer { item = nil }
-        return Handover(item: item, answers: await answers.queue.waiting)
+        defer { (item, alertsChanged) = (nil, false) }
+        return Handover(item: item, answers: await answers.queue.waiting, alerts: alertsChanged)
     }
 
     func use(theme: String?) {
@@ -121,4 +127,6 @@ final class AppModel {
 struct Handover: Encodable {
     var item: String?
     var answers: [Answer]
+    /// The page has to ask again whether notifications are on.
+    var alerts = false
 }

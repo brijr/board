@@ -10,6 +10,7 @@ import { haptic } from "../haptics";
 import { say } from "../notices";
 import { inApp, tellApp } from "../native";
 import { SETTINGS_PAGES, type SettingsPageId } from "../pages";
+import { alertsWay } from "../push";
 import { readTheme, setTheme, type Theme } from "../theme";
 import { Advanced, ByHand } from "./Advanced";
 import { AlwaysYes } from "./AlwaysYes";
@@ -427,10 +428,7 @@ function Notifications({
         />
       )}
       {alertsThrough && (
-        <p className={cn(settingNote, "mt-3")}>
-          On their way here, notifications pass through {alertsThrough.replace(/^push\.(?=board\.systems$)/, "")} and
-          Apple. They are scrambled, and only this iPhone can read them.
-        </p>
+        <p className={cn(settingNote, "mt-3")}>{alertsWay(alertsThrough)}</p>
       )}
     </SettingGroup>
   );

@@ -62,9 +62,15 @@ export interface AppAlerts {
   on: boolean;
   /** The service they go through on their way to Apple. Left out when Board sends them itself, and by an older app. */
   through?: string;
+  /** Nobody has been asked yet. An older app asks by itself, the first time it is opened. */
+  asks?: boolean;
 }
 
-/** Whether the iPhone app has alerts on. It turns them on by itself the first time. */
+/** How they get to the iPhone app, for whoever wonders what passes there. */
+export const alertsWay = (through: string | null): string =>
+  `On their way here, notifications pass through ${through ? `${through.replace(/^push\.(?=board\.systems$)/, "")} and ` : ""}Apple. They are scrambled, and only this iPhone can read them.`;
+
+/** Whether the iPhone app has alerts on. */
 export function appAlerts(): Promise<AppAlerts> {
   return askApp<AppAlerts>("alerts", { showQuestion: showsQuestion() });
 }

@@ -28,6 +28,7 @@ import { ago, formatCount, isActiveT3Status, isFailedT3Status, readStored, write
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { ConfirmBrowser } from "./components/ConfirmBrowser";
+import { AlertsOffer } from "./components/AlertsOffer";
 import { DemoLine, useMadeUpLinks } from "./components/Demo";
 import { Logo } from "./components/Logo";
 import { lightFor } from "../shared/mark";
@@ -174,6 +175,7 @@ export function App() {
   // This device gets alerts from the server, so the page must not repeat them
   const [pushOn, setPushOn] = useState(false);
   const [alertsThrough, setAlertsThrough] = useState<string | null>(null);
+  const [alertsAsk, setAlertsAsk] = useState(false);
   const [questionInAlerts, setQuestionInAlerts] = useState(showsQuestion);
   const pageAlerts = useRef(false);
   pageAlerts.current = alertsEnabled && !pushOn;
@@ -401,20 +403,28 @@ export function App() {
     connected
   );
 
+  const lookAtAlerts = useCallback(async () => {
+    try {
+      const { on, through, asks } = await appAlerts();
+      setAlertsEnabled(on);
+      setPushOn(on);
+      setAlertsThrough(through ?? null);
+      setAlertsAsk(asks === true);
+    } catch {}
+  }, []);
+
   // In the iPhone app, which has the notifications and knows what was tapped or answered there
   useEffect(() => {
     if (!inApp()) return;
     tellApp("theme", { theme: readTheme() });
-    void appAlerts().then(
-      ({ on, through }) => {
-        setAlertsEnabled(on);
-        setPushOn(on);
-        setAlertsThrough(through ?? null);
-      },
-      () => {}
-    );
+    void lookAtAlerts();
     const take = async () => {
-      const { item, answers } = await askApp<{ item?: string; answers: Outgoing[] }>("take");
+      const { item, answers, alerts } = await askApp<{ item?: string; answers: Outgoing[]; alerts?: boolean }>("take");
+      if (alerts) {
+        // They were allowed in the iPhone's Settings
+        setAlertsHint("");
+        void lookAtAlerts();
+      }
       if (answers.length > 0) {
         adopt(answers);
         tellApp("took", { keys: answers.map((a) => a.key) });
@@ -427,7 +437,7 @@ export function App() {
     onApp();
     window.addEventListener(APP_EVENT, onApp);
     return () => window.removeEventListener(APP_EVENT, onApp);
-  }, [adopt, fetchState]);
+  }, [adopt, fetchState, lookAtAlerts]);
 
   const openComposer = useCallback((mode?: ComposerMode) => {
     setComposerMode(mode);
@@ -468,8 +478,10 @@ export function App() {
         await enablePush();
         setAlertsEnabled(true);
         setPushOn(true);
+        setAlertsAsk(false);
       } catch (err) {
         setAlertsHint(errorText(err));
+        void lookAtAlerts();
       }
       return;
     }
@@ -503,6 +515,20 @@ export function App() {
     } catch {
       setAlertsHint("On while Board is open. This browser couldn't set them up for when it's closed.");
     }
+  }
+
+  async function answerOffer(yes: boolean) {
+    if (!yes) {
+      setAlertsAsk(false);
+      return disablePush().catch(() => {});
+    }
+    try {
+      await enablePush();
+      say("Notifications are on.");
+    } catch (err) {
+      say(errorText(err), true);
+    }
+    await lookAtAlerts();
   }
 
   async function toggleQuestion(on: boolean) {
@@ -539,6 +565,11 @@ export function App() {
     const putOff = orderedNeedsYou.flatMap((i) => (i.kind === "post" && hidden.has(`later:${i.id}`) ? i : []));
     return laterFrom(state?.todos ?? [], putOff).filter((t) => !hidden.has(t.id));
   }, [state?.todos, orderedNeedsYou, hidden]);
+
+  // From the first question on, since that is what they are for
+  const hadQuestion = useRef(false);
+  hadQuestion.current ||= openNeedsYou.length > 0;
+  const offersAlerts = alertsAsk && hadQuestion.current;
 
   const tasks = useMemo(() => taskList(state ?? { todos: [] }, hidden), [state, hidden]);
   const saved = useMemo(() => savedAs(tasks.open), [tasks.open]);
@@ -1467,6 +1498,9 @@ export function App() {
               acting={hidden}
             />
             {/* These come and go by themselves, so they are under the questions and not over them */}
+            {offersAlerts && !hasSearch && (
+              <AlertsOffer through={alertsThrough} demo={state?.demo === true} onAnswer={answerOffer} />
+            )}
             <LostAnswers />
             <WaitingAnswers answers={waiting.filter((o) => !isTaskAction(o.id))} connected={connected} onUndo={undoWaiting} />
             <UndeliveredAnswers
