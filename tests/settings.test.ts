@@ -292,6 +292,8 @@ describe("in the iPhone app", () => {
     for (const id of ["notifications", "hooks", "manual"]) expect(pages[id]?.join(" ")).toContain("Not in the demo. On your own Board");
     expect(pages.computers?.join(" ")).toContain("This one is made up.");
     expect(pages.computers).not.toContain("Add a computer");
+    expect(pages.notifications?.join(" ")).toContain("quiet hours");
+    expect(pages.notifications).not.toContain("Quiet hours");
     expect(walk().first).not.toContain("This is a demo");
   });
 });

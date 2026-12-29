@@ -32,3 +32,8 @@ declare module "*/pictures.json" {
   const pictures: Record<string, { id: string; mime: string; width: number; height: number }>;
   export default pictures;
 }
+
+declare module "*/logos.json" {
+  const logos: Record<string, import("../src/shared/logos").ProjectLogo>;
+  export default logos;
+}

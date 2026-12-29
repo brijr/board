@@ -1,17 +1,18 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { arrivals, publicPosts, reactions } from "../demo/public";
 import { MOST_BYTES, ROUND_MS, Visit } from "../demo/visit";
-import { drawPictures } from "../scripts/build-demo";
+import { drawLogos, drawPictures, HEADERS } from "../scripts/build-demo";
 import type { BoardState, SendTo } from "../src/shared/types";
 
 const url = "https://demo.board.example";
-const { pictures } = drawPictures();
+const { pictures, files } = drawPictures();
+const logos = await drawLogos();
 const visits: Visit[] = [];
 afterEach(() => visits.splice(0).forEach((visit) => visit.stop()));
 
 /** A board of one's own, on which a second takes 10 milliseconds. */
 function visit(saved?: Uint8Array, since = Date.now()) {
-  const v = new Visit({ url, since, pictures, saved, second: 10 });
+  const v = new Visit({ url, since, pictures, logos, saved, second: 10 });
   visits.push(v);
   const call = (path: string, method = "GET", body?: unknown, headers: Record<string, string> = {}) =>
     v.handle(
@@ -21,7 +22,8 @@ function visit(saved?: Uint8Array, since = Date.now()) {
         body: body === undefined || body instanceof Uint8Array ? (body as BodyInit) : JSON.stringify(body),
       })
     );
-  const state = async () => (await (await call("/api/state")).json()) as BoardState;
+  // As the page asks for it
+  const state = async () => (await (await call("/api/state", "GET", undefined, { origin: url })).json()) as BoardState;
   const answer = (id: string, message: string) =>
     call(`/api/posts/${id}/replies`, "POST", { message, author: "you", source: "human", resolve: true });
   return { v, call, state, answer };
@@ -109,6 +111,91 @@ describe("the board that anybody can try", () => {
     expect(JSON.stringify([now, v.hub.db.listPosts({ limit: 500 })])).not.toMatch(/unknownDevice|heldPreviews|not yours|device of yours/i);
   });
 
+  test("shows logos and what is behind links, each picture a file that comes with it", async () => {
+    const { state } = visit();
+    const { nodes, stream, previews = {} } = await state();
+    const shown = Object.fromEntries(nodes.flatMap((n) => n.projects.map((p) => [p.title, p.logo?.id ?? p.icon?.name])));
+    expect(shown).toEqual({ api: "server", docs: logos.docs!.id, mobile: logos.mobile!.id, storefront: "shopping-bag" });
+    for (const { id, mime, bytes } of Object.values(logos)) {
+      expect([id, mime]).toEqual([expect.stringMatching(/^logo_[a-f0-9]{20}$/), "image/svg+xml"]);
+      expect(new TextDecoder().decode(bytes)).not.toMatch(/https?:(?!\/\/www\.w3\.org\/2000\/svg)|<script|href/);
+    }
+
+    const behind = (words: string) => previews[stream.find((p) => p.message.includes(words))!.actionUrl!];
+    expect(behind("Saved cards are live")).toMatchObject({ title: "Remember the card for next time", state: "merged", own: true });
+    expect(behind("Try the new sign-in")).toMatchObject({ title: "Sign in with a passkey", state: "open" });
+    const { image } = behind("CLI quickstart")!;
+    expect(files.has(image!.id)).toBe(true);
+    for (const { id } of stream.flatMap((p) => p.images ?? [])) expect(files.has(id)).toBe(true);
+  });
+
+  test("keeps saying so while the page is open", async () => {
+    const { state, v } = visit();
+    const reader = (await v.live()).body!.pipeThrough(new TextDecoderStream()).getReader();
+    let said = "";
+    while (!/^event: state\ndata: .*\n\n/m.test(said)) said += (await reader.read()).value;
+    void reader.cancel();
+    const told = JSON.parse(/^event: state\ndata: (.*)$/m.exec(said)![1]!) as BoardState;
+    const { nodes, previews } = await state();
+    expect(Object.keys(previews!).length).toBeGreaterThan(3);
+    expect(told.previews).toEqual(previews!);
+    expect(told.nodes.map((n) => n.projects)).toEqual(nodes.map((n) => n.projects));
+  });
+
+  test("a pull request goes on with what you answer, and what an agent shows comes along", async () => {
+    const { v, state, answer } = visit();
+    v.welcome();
+    await told(() => v.hub.getState().needsYou.some((i) => i.message.startsWith("Merge the webhook fix")));
+    const pull = async () => Object.entries((await state()).previews!).find(([link]) => link.endsWith("/api/pull/134"))?.[1].state;
+    expect(await pull()).toBe("open");
+    const asks = (words: string) => v.hub.getState().needsYou.find((i) => i.message.startsWith(words))!.id.replace("post:", "");
+    await answer(asks("Merge the webhook fix"), "Merge it");
+    await answer(asks("Show prices with tax"), "Tax included");
+    const said = (words: string) => v.hub.getState().stream.find((p) => p.message.startsWith(words));
+    await told(() => said("The webhook fix is merged") !== undefined && said("Prices show tax") !== undefined);
+    expect(await pull()).toBe("merged");
+    expect(said("Prices show tax")!.images?.map(({ id }) => files.has(id))).toEqual([true]);
+  });
+
+  test("opens no address, not one that a visitor types either", async () => {
+    const { call, state, v } = visit();
+    const out = spyOn(globalThis, "fetch");
+    const started = spyOn(Bun, "spawn");
+    try {
+      const links = ["https://example.com/docs/new-page", "https://github.com/example/api/pull/7"];
+      for (const link of links) {
+        expect((await call("/api/posts", "POST", { agent: "ada", state: "done", message: `See ${link}`, actionUrl: link })).status).toBeLessThan(300);
+        expect((await call("/api/tasks", "POST", { title: "Read it", links: [{ url: link }] })).status).toBeLessThan(300);
+      }
+      await call("/api/settings", "POST", { linkPreviews: true });
+      await told(() => !v.isBusy);
+      const { previews = {}, stream } = await state();
+      expect(stream.filter((p) => links.includes(p.actionUrl!))).toHaveLength(2);
+      expect(links.filter((link) => link in previews)).toEqual([]);
+      expect([out.mock.calls, started.mock.calls]).toEqual([[], []]);
+    } finally {
+      out.mockRestore();
+      started.mockRestore();
+    }
+  });
+
+  test("a comment is counted and answered, a post can be saved, and both can be taken back", async () => {
+    const { call, state, v } = visit();
+    const post = (await state()).stream.find((p) => p.message.startsWith("Published the CLI quickstart"))!;
+    await call(`/api/posts/${post.id}/replies`, "POST", { message: "Nice", author: "you", source: "human" });
+    expect(v.hub.db.getPost(post.id)!.replies).toHaveLength(post.replies.length + 1);
+    const { id } = (await (await call("/api/tasks", "POST", { title: "The quickstart", links: [{ url: `post:${post.id}` }] })).json()) as { id: string };
+    expect((await state()).todos.some((p) => p.id === id)).toBe(true);
+    expect((await call(`/api/tasks/${id}`, "DELETE", { key: "takeitback0000001" })).status).toBe(200);
+    expect((await state()).todos.some((p) => p.id === id)).toBe(false);
+  });
+
+  test("opens only as a page of its own", () => {
+    const everywhere = HEADERS.split("\n/api/")[0]!;
+    expect(everywhere).toStartWith("/*\n");
+    expect(everywhere).toContain("\n  x-frame-options: DENY\n  content-security-policy: frame-ancestors 'none'");
+  });
+
   test("takes nothing from another site or a script, nothing long, and only so much", async () => {
     const { call } = visit();
     const task = { title: "x" };
@@ -122,7 +209,6 @@ describe("the board that anybody can try", () => {
 
   test("a picture is looked at and forgotten", async () => {
     const { call, v } = visit();
-    const { files } = drawPictures();
     const mine = new Uint8Array([...[...files.values()][0]!, 7, 7, 7]);
     const made = (await (await call("/api/images", "POST", mine)).json()) as { id: string; width: number };
     expect(made.width).toBeGreaterThan(0);

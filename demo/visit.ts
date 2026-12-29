@@ -12,10 +12,11 @@ import type { WhoCalls } from "../src/server/own-devices";
 import { PushSender } from "../src/server/push";
 import { STILL_NEEDED } from "../src/shared/tasks";
 import type { AccessState } from "../src/shared/access";
+import type { ProjectLogo } from "../src/shared/logos";
 import type { CreatePostInput, Reply, T3Thread } from "../src/shared/types";
-import { fill, HOST, minutesAgo, PretendT3, type T3Now } from "./fill";
+import { fill, HOST, minutesAgo, PretendT3, saveFound, type T3Now } from "./fill";
 import { idleThreads, type Shot, threads } from "./posts";
-import { arrivals, finished, HEARD, HEARD_IN_THREAD, publicPosts, reactions, STILL } from "./public";
+import { arrivals, finished, HEARD, HEARD_IN_THREAD, publicPosts, reactions, type Says, STILL } from "./public";
 
 /** How long anything a visitor does is kept, at most. */
 export const ROUND_MS = 60 * 60_000;
@@ -35,6 +36,9 @@ export interface Picture {
 }
 export type Pictures = Record<string, Picture>;
 export const pictureName = (shot: Shot): string => [shot[0], shot[1], shot[2] ?? 0].join(" ");
+
+/** The demo opens only as a page of its own too. In every answer, and with the files. */
+export const ALONE = { "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'" };
 
 /** What works in the demo as it does on any board. */
 const WORKS: Array<[methods: string, path: RegExp]> = [
@@ -78,12 +82,15 @@ export class Visit {
     /** When this hour of theirs began. */
     since: number;
     pictures: Pictures;
+    /** Those in the projects' folders, by project. */
+    logos: Record<string, ProjectLogo>;
     /** What `save` gave, earlier in the same hour. */
     saved?: Uint8Array | null;
     /** For tests, which don't wait: how many milliseconds a second takes. */
     second?: number;
   }) {
     this.second = opts.second ?? 1000;
+    this.picture = (shot) => opts.pictures[pictureName(shot)]!.id;
     this.db = opts.saved ? Database.deserialize(opts.saved) : new Database(":memory:");
     const board = new BoardDb(this.db);
     this.hub = new BoardHub(board, {
@@ -98,6 +105,8 @@ export class Visit {
       t3ActiveWindowMinutes: 180,
       deliveryGraceMs: 2 * this.second,
     });
+    // There are no folders to look in. Like the pictures, each logo is a file next to the page
+    this.hub.logos.of = (root) => opts.logos[root.split("/").at(-1)!] ?? null;
     const kept = opts.saved ? (JSON.parse(board.getSetting(REST)!) as { t3: T3Now; changes: number }) : null;
     this.changes = kept?.changes ?? 0;
     this.t3 = new PretendT3(this.hub, kept?.t3 ?? PretendT3.begin([...threads, ...idleThreads], [], opts.since), {
@@ -111,7 +120,7 @@ export class Visit {
           this.db.query("INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, x'')").run(id, minutesAgo(0, opts.since), mime, width, height);
         }
         let n = 0;
-        fill(this.hub, publicPosts, { now: opts.since, name: () => `demo${++n}`, picture: (shot) => opts.pictures[pictureName(shot)]!.id });
+        fill(this.hub, publicPosts, { now: opts.since, name: () => `demo${++n}`, picture: this.picture });
         this.t3.sync();
       });
       // Or the first look would announce them all
@@ -121,6 +130,8 @@ export class Visit {
   }
 
   private second: number;
+  /** What a made-up screenshot is called. */
+  private picture: (shot: Shot) => string;
 
   /** Whether something is about to happen by itself, so it can't be put away yet. */
   get isBusy(): boolean {
@@ -148,6 +159,11 @@ export class Visit {
       req = new Request(req.url, { method, headers: req.headers, body: withoutCallback(text) });
     }
     return (await handleApiRequest(req, url, this.hub, async () => null, VISITOR)) ?? refuse(NOT_HERE);
+  }
+
+  /** What Board keeps telling the page while it is open. Only the page gets it, so with the logos and with what is behind the links. */
+  live(): Promise<Response> {
+    return this.handle(new Request(`${this.hub.boardUrl}/api/events`, { headers: { "sec-fetch-site": "same-origin" } }));
   }
 
   /** The agents can't look at a picture, so only what kind and size it is gets noted. */
@@ -193,8 +209,11 @@ export class Visit {
     this.timers.add(timer);
   }
 
-  private post({ shots, ...post }: CreatePostInput & { shots?: Shot[] }): void {
-    this.hub.createPost({ host: HOST, source: "mcp", ...post });
+  private post({ shots, found, ...post }: CreatePostInput & Says): void {
+    const made = this.hub.createPost({ host: HOST, source: "mcp", images: shots?.map(this.picture), ...post });
+    if (!found) return;
+    saveFound(this.hub, made, found, this.picture);
+    this.hub.changed();
   }
 
   private heard({ type, data }: HubEvent): void {

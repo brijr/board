@@ -17,6 +17,8 @@ interface AdvancedProps {
   /** Undefined with a board that can't do it yet. */
   linkPreviews: boolean | undefined;
   onLinkPreviews: (on: boolean) => void;
+  /** Its previews are made up. */
+  demo?: boolean;
   /** This is an iPhone that could have the app. */
   offersApp: boolean;
   version: string;
@@ -24,7 +26,7 @@ interface AdvancedProps {
 }
 
 /** What most people never need, and nobody needs often. */
-export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, offersApp, version, onOpen }: AdvancedProps) {
+export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, demo, offersApp, version, onOpen }: AdvancedProps) {
   const failed = hooks.filter((h) => h.lastError).length;
   return (
     <SettingGroup>
@@ -37,7 +39,7 @@ export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, 
       />
       {byHand && <SettingLink to="manual" onOpen={onOpen} />}
       {access && <SettingLink to="networks" value={access.addresses.length > 0 ? "Open" : "Closed"} onOpen={onOpen} />}
-      <LinkPreviewsSetting on={linkPreviews} onChange={onLinkPreviews} />
+      <LinkPreviewsSetting on={linkPreviews} onChange={onLinkPreviews} demo={demo} />
       {offersApp && (
         <SettingRow
           title="Board for iPhone"

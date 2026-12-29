@@ -1,6 +1,6 @@
 /** What is on the board that anybody can try, and what its made-up agents do when they are answered. */
 import type { CreatePostInput } from "../src/shared/types";
-import { type DemoPost, lately, questions, type Shot, tasks, todos } from "./posts";
+import { type DemoPost, type Found, lately, questions, type Shot, tasks, todos } from "./posts";
 
 /** Enough for a feed with something to find, over the last few weeks. */
 const before: DemoPost[] = [
@@ -40,7 +40,8 @@ const before: DemoPost[] = [
 
 export const publicPosts: DemoPost[] = [...questions, ...todos, ...tasks, ...lately, ...before];
 
-type Says = Pick<CreatePostInput, "message" | "state"> & { shots?: Shot[] };
+/** What an agent posts later on. */
+export type Says = Pick<CreatePostInput, "message" | "state" | "actionUrl"> & { shots?: Shot[]; found?: Found };
 
 interface Reaction {
   /** How the post begins that it is about. */
@@ -52,6 +53,9 @@ interface Reaction {
 /** Closes every other question of the same agent too, so one that still waits on something says it is working. */
 const done = (message: string, ...shots: Shot[]): Says => ({ state: "done", message, shots });
 const working = (message: string, ...shots: Shot[]): Says => ({ state: "working", message, shots });
+
+const WEBHOOK_FIX = "https://github.com/example/api/pull/134";
+const webhookFix = (state: Found["state"]) => ({ actionUrl: WEBHOOK_FIX, found: { title: "Wait longer before each new try", state, own: true } });
 
 export const reactions: Reaction[] = [
   {
@@ -100,15 +104,18 @@ export const reactions: Reaction[] = [
   {
     about: "Merge the webhook fix",
     answers: {
-      "Merge it": done("The webhook fix is merged. The first 200 deliveries all went through."),
+      "Merge it": { ...done("The webhook fix is merged. The first 200 deliveries all went through."), ...webhookFix("merged") },
       "In the morning": working("The webhook fix waits until the morning."),
     },
   },
 ];
 
 /** What happens by itself, some seconds after somebody opened the board for the first time. */
-export const arrivals: Array<{ after: number; post: CreatePostInput }> = [
-  { after: 12, post: { agent: "billing-agent", repo: "api", state: "done", message: "The integration suite is green, 63 of 63. The webhook fix is ready to merge." } },
+export const arrivals: Array<{ after: number; post: CreatePostInput & Says }> = [
+  {
+    after: 12,
+    post: { agent: "billing-agent", repo: "api", state: "done", message: "The integration suite is green, 63 of 63. The webhook fix is ready to merge.", ...webhookFix("open") },
+  },
   {
     after: 30,
     post: {

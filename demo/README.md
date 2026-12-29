@@ -12,6 +12,8 @@ Every visitor has a board of their own, in memory, which nobody else can reach. 
 - **A picture somebody sends is never kept.** Only its kind, its size and the name made from it are noted, until the hour is over.
 - **The visitor's own browser** keeps the board as they last saw it, their settings for that device and what they haven't sent, as it does with any Board, until they clear its data.
 - **Nothing leaves it.** What runs a visitor's board can't call any address, sends no notifications, and refuses everything that isn't on the list in `visit.ts`.
+- **It opens no links to look at them.** The titles and pictures behind the agents' links are made up in `posts.ts`, and a link that a visitor types stays a plain link. The projects' logos are drawn in `scripts/build-demo.ts`.
+- **It only opens as a page of its own**, in no other site's frame.
 - **Settings that have no use there** say what they are for on a board of your own.
 - It writes no logs of its own, and Cloudflare's are turned off in `wrangler.jsonc`.
 

@@ -164,6 +164,7 @@ export function SettingsPage(props: SettingsPageProps) {
         byHand={!needsKey}
         linkPreviews={settings.linkPreviews}
         onLinkPreviews={(linkPreviews) => void change({ linkPreviews })}
+        demo={state.demo === true}
         offersApp={offersApp}
         version={version}
         onOpen={onOpen}
@@ -204,14 +205,25 @@ export function SettingsPage(props: SettingsPageProps) {
 }
 
 /** What the pages say on a board of made-up agents, where there is nothing to set up. */
-const inDemo = ({ state, onRefresh, onOpen }: SettingsPageProps): Partial<Record<SettingsPageId, React.ReactNode>> => ({
-  // The iPhone app shows them by itself
-  ...(!inApp() && {
-    notifications: <DemoNote>Not in the demo. On your own Board, questions reach this device even when Board is closed.</DemoNote>,
-  }),
+const inDemo = (props: SettingsPageProps): Partial<Record<SettingsPageId, React.ReactNode>> => ({
+  // The iPhone app shows them by itself, at any time of day
+  notifications: inApp() ? (
+    <>
+      <Notifications {...props} />
+      <DemoNote>
+        Quiet hours aren't in the demo. On your own Board, only what is urgent reaches you at night, and the rest comes in
+        one notification in the morning.
+      </DemoNote>
+    </>
+  ) : (
+    <DemoNote>
+      Not in the demo. On your own Board, questions reach this device even when Board is closed. With quiet hours, only what
+      is urgent does so at night, and the rest comes in the morning.
+    </DemoNote>
+  ),
   computers: (
     <>
-      <Computers nodes={state.nodes} whenBusy={undefined} joinUrl={undefined} onRefresh={onRefresh} onOpen={onOpen} />
+      <Computers nodes={props.state.nodes} whenBusy={undefined} joinUrl={undefined} onRefresh={props.onRefresh} onOpen={props.onOpen} />
       <DemoNote>
         This one is made up. On your own Board you add a computer by running one line on it. Its T3 threads then show here
         too, and you can answer them.

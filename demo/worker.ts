@@ -7,10 +7,11 @@
  */
 import "./bun";
 import { createHash } from "node:crypto";
+import logos from "../dist/demo-site/logos.json";
 import pictures from "../dist/demo-site/pictures.json";
 import { MAX_IMAGE_BYTES, saysTooBig } from "../src/server/images";
 import { loadSqlite } from "./sqlite";
-import { MOST_BYTES, refuse, ROUND_MS, Visit } from "./visit";
+import { ALONE, MOST_BYTES, refuse, ROUND_MS, Visit } from "./visit";
 
 interface Env {
   ASSETS: { fetch: typeof fetch };
@@ -62,60 +63,67 @@ const plain = (text: string, status = 200) =>
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const url = new URL(req.url);
-    const { pathname, hostname } = url;
-    const personal = PERSONAL.exec(hostname)?.[1];
-    const home = `${url.protocol}//${personal ? url.host.slice(personal.length + 1) : url.host}/`;
-    const isApi = pathname.startsWith("/api/");
-    // Somebody opened a link. A personal address is for one app, and what is behind /api isn't a page
-    if (req.headers.get("sec-fetch-mode") === "navigate" && (personal || isApi || pathname !== "/")) return Response.redirect(home, 302);
-    if (pathname === "/llms.txt") {
-      return plain(`This is a demo of Board with made-up agents, for people to try. Agents can't join it.\nHow to set up a real one: ${GET_YOUR_OWN}\n`);
-    }
-    if (pathname === "/mcp") return refuse(`Agents can't join the demo. How to set up a Board of your own: ${GET_YOUR_OWN}`);
-
-    if (!isApi) {
-      if (pathname !== "/" && pathname !== "/index.html" && pathname !== "/app.html") return plain("Not found\n", 404);
-      const file = await env.ASSETS.fetch(new Request(new URL(pathname === "/" ? "/index.html" : pathname, url), req));
-      const page = new Response(file.body, file);
-      if (!personal && !visitorOf(req)) page.headers.append("set-cookie", cookie(newId(), url));
-      return page;
-    }
-
-    const from = req.headers.get("cf-connecting-ip") ?? "";
-    const [one, all] = await Promise.all([env.PER_VISITOR.limit({ key: from }), env.EVERYBODY.limit({ key: "all" })]);
-    if (!one.success || !all.success) return refuse("The demo is a bit busy. Try again in a minute.", 429);
-
-    // The app asks this of any address it is given, before anybody has seen the board
-    if (pathname === "/api/health" && req.method === "GET") return Response.json({ ok: true, host: "demo", mcpUrl: `${url.origin}/mcp`, demo: true });
-
-    const known = personal ?? visitorOf(req);
-    const id = known ?? newId();
-    if (pathname === "/api/events" && !known) {
-      // The page asks for several things at once, and they must all end up at the same board
-      return new Response("retry: 400\n\n", { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "set-cookie": cookie(id, url) } });
-    }
-    const board = env.VISITOR.get(env.VISITOR.idFromName(id));
-    const headers = new Headers(req.headers);
-    headers.set("x-visitor", id);
-    headers.delete("cookie");
-    if (pathname === "/api/events" && req.method === "GET") return live(board, new Request(url, { headers }));
-
-    headers.delete("x-picture");
-    let body: Uint8Array<ArrayBuffer> | null = null;
-    if (req.body && pathname === "/api/images") {
-      const picture = saysTooBig(req) ? null : await readPicture(req.body);
-      if (!picture) return refuse("Images can be up to 10 MB.", 413);
-      headers.set("x-picture", picture.name);
-      body = picture.start;
-    } else if (req.body) body = await startOf(req.body, MOST_BYTES + 1);
-    const res = await board.fetch(new Request(url, { method: req.method, headers, body }));
-    if (known) return res;
-    const first = new Response(res.body, res);
-    first.headers.append("set-cookie", cookie(id, url));
-    return first;
+    const res = await answer(req, env);
+    const alone = new Response(res.body, res);
+    for (const [name, value] of Object.entries(ALONE)) alone.headers.set(name, value);
+    return alone;
   },
 };
+
+async function answer(req: Request, env: Env): Promise<Response> {
+  const url = new URL(req.url);
+  const { pathname, hostname } = url;
+  const personal = PERSONAL.exec(hostname)?.[1];
+  const home = `${url.protocol}//${personal ? url.host.slice(personal.length + 1) : url.host}/`;
+  const isApi = pathname.startsWith("/api/");
+  // Somebody opened a link. A personal address is for one app, and what is behind /api isn't a page
+  if (req.headers.get("sec-fetch-mode") === "navigate" && (personal || isApi || pathname !== "/")) return Response.redirect(home, 302);
+  if (pathname === "/llms.txt") {
+    return plain(`This is a demo of Board with made-up agents, for people to try. Agents can't join it.\nHow to set up a real one: ${GET_YOUR_OWN}\n`);
+  }
+  if (pathname === "/mcp") return refuse(`Agents can't join the demo. How to set up a Board of your own: ${GET_YOUR_OWN}`);
+
+  if (!isApi) {
+    if (pathname !== "/" && pathname !== "/index.html" && pathname !== "/app.html") return plain("Not found\n", 404);
+    const file = await env.ASSETS.fetch(new Request(new URL(pathname === "/" ? "/index.html" : pathname, url), req));
+    const page = new Response(file.body, file);
+    if (!personal && !visitorOf(req)) page.headers.append("set-cookie", cookie(newId(), url));
+    return page;
+  }
+
+  const from = req.headers.get("cf-connecting-ip") ?? "";
+  const [one, all] = await Promise.all([env.PER_VISITOR.limit({ key: from }), env.EVERYBODY.limit({ key: "all" })]);
+  if (!one.success || !all.success) return refuse("The demo is a bit busy. Try again in a minute.", 429);
+
+  // The app asks this of any address it is given, before anybody has seen the board
+  if (pathname === "/api/health" && req.method === "GET") return Response.json({ ok: true, host: "demo", mcpUrl: `${url.origin}/mcp`, demo: true });
+
+  const known = personal ?? visitorOf(req);
+  const id = known ?? newId();
+  if (pathname === "/api/events" && !known) {
+    // The page asks for several things at once, and they must all end up at the same board
+    return new Response("retry: 400\n\n", { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "set-cookie": cookie(id, url) } });
+  }
+  const board = env.VISITOR.get(env.VISITOR.idFromName(id));
+  const headers = new Headers(req.headers);
+  headers.set("x-visitor", id);
+  headers.delete("cookie");
+  if (pathname === "/api/events" && req.method === "GET") return live(board, new Request(url, { headers }));
+
+  headers.delete("x-picture");
+  let body: Uint8Array<ArrayBuffer> | null = null;
+  if (req.body && pathname === "/api/images") {
+    const picture = saysTooBig(req) ? null : await readPicture(req.body);
+    if (!picture) return refuse("Images can be up to 10 MB.", 413);
+    headers.set("x-picture", picture.name);
+    body = picture.start;
+  } else if (req.body) body = await startOf(req.body, MOST_BYTES + 1);
+  const res = await board.fetch(new Request(url, { method: req.method, headers, body }));
+  if (known) return res;
+  const first = new Response(res.body, res);
+  first.headers.append("set-cookie", cookie(id, url));
+  return first;
+}
 
 const visitorOf = (req: Request) => new RegExp(`(?:^|;\\s*)(?:__Host-)?${COOKIE}=(${ID})(?:;|$)`).exec(req.headers.get("cookie") ?? "")?.[1];
 
@@ -273,7 +281,7 @@ export class Visitor {
       file = kept && new Uint8Array(await unzip(kept));
     }
     this.until = until;
-    this.visit = new Visit({ url, since, pictures, saved: file });
+    this.visit = new Visit({ url, since, pictures, logos, saved: file });
     for (const socket of this.room.getWebSockets()) void this.follow(socket, this.visit);
     return this.visit;
   }
@@ -286,7 +294,7 @@ export class Visitor {
 
   /** Passes on what Board's own stream says. */
   private async follow(socket: CloudSocket, visit: Visit): Promise<void> {
-    const res = await visit.handle(new Request(`${visit.hub.boardUrl}/api/events`));
+    const res = await visit.live();
     const reader = (res.body as ReadableStream<Uint8Array>).getReader();
     this.streams.set(socket, reader);
     const decoder = new TextDecoder();
