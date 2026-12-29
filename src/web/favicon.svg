@@ -7,6 +7,7 @@
       .l { fill: #3DBE6C; }
     }
   </style>
-  <circle class="d" cx="4" cy="8" r="3" />
-  <circle class="l" cx="12" cy="8" r="3" />
+  <circle class="d" cx="8" cy="4" r="3" />
+  <circle class="d" cx="4" cy="11" r="3" />
+  <circle class="l" cx="12" cy="11" r="3" />
 </svg>

@@ -1,7 +1,7 @@
 /**
- * Board's logo is two dots next to each other. The first is always there, the second is a light that
- * says how things are. Everything that shows it draws it from here, except the widget on the iPhone,
- * which has the same drawing in ios/Widget/Mark.swift.
+ * Board's logo is three equal dots, one on top of two. The one at the lower right is a light that says
+ * how things are. Everything that shows it draws it from here, except the widget on the iPhone, which
+ * has the same drawing in ios/Widget/Mark.swift.
  */
 export type Light = "connected" | "needs-you" | "no-connection";
 
@@ -16,15 +16,15 @@ export const lightFor = (hasConnection: boolean, waiting: number, showsNeedsYou 
   !hasConnection ? "no-connection" : showsNeedsYou && waiting > 0 ? "needs-you" : "connected";
 
 /**
- * The same drawing three times, each in a square of its own size. The two small ones are for that many
- * pixels, where the edges have to fall between them. `hole` is how far the open light is open, and
- * `small` is the light without a connection.
+ * The same drawing three times, each in a square of its own size, with the middle of each dot and the
+ * light last. The two small ones are for that many pixels, where the edges have to fall between them.
+ * `hole` is how far the open light is open, and `small` is the light without a connection.
  */
 const DRAWINGS = {
-  16: { dot: { x: 4, r: 3 }, light: { x: 12, r: 3, hole: 1.5, small: 2 } },
-  20: { dot: { x: 5, r: 4 }, light: { x: 15, r: 4, hole: 2, small: 2.5 } },
-  // The light is a little larger, since a color looks smaller than black
-  32: { dot: { x: 7.875, r: 6 }, light: { x: 24, r: 6.125, hole: 3, small: 4 } },
+  16: { r: 3, hole: 1.5, small: 2, at: [[8, 4], [4, 11], [12, 11]] },
+  20: { r: 4, hole: 2, small: 2.5, at: [[10, 5], [5, 14], [15, 14]] },
+  // In the artwork's own proportions
+  32: { r: 6, hole: 3, small: 4, at: [[16, 9], [8, 23], [24, 23]] },
 } as const;
 
 export type MarkSize = keyof typeof DRAWINGS;
@@ -37,12 +37,13 @@ export interface Circle {
   hole: number;
 }
 
-export function drawing(size: MarkSize, light: Light = "connected"): { dot: Circle; light: Circle } {
-  const { dot, light: l } = DRAWINGS[size];
-  const y = size / 2;
+/** With a connection the light is as large as the two dots. */
+export function drawing(size: MarkSize, light: Light = "connected"): { dots: Circle[]; light: Circle } {
+  const { r, hole, small, at } = DRAWINGS[size];
+  const [top, left, right] = at.map(([x, y]): Circle => ({ x, y, r, hole: 0 })) as [Circle, Circle, Circle];
   return {
-    dot: { x: dot.x, y, r: dot.r, hole: 0 },
-    light: { x: l.x, y, r: light === "no-connection" ? l.small : l.r, hole: light === "needs-you" ? l.hole : 0 },
+    dots: [top, left],
+    light: { ...right, r: light === "no-connection" ? small : r, hole: light === "needs-you" ? hole : 0 },
   };
 }
 
@@ -57,7 +58,7 @@ export const asLine = ({ r, hole }: Circle) => ({ r: (r + hole) / 2, width: r - 
 
 /** The icon in the browser's tab, which is black or white after the computer's own setting. */
 export function tabIcon(light: Light = "connected"): string {
-  const { dot, light: l } = drawing(16, light);
+  const { dots, light: l } = drawing(16, light);
   const line = asLine(l);
   const shape = l.hole
     ? `<circle class="l" cx="${l.x}" cy="${l.y}" r="${line.r}" fill="none" stroke-width="${line.width}" />`
@@ -72,7 +73,7 @@ export function tabIcon(light: Light = "connected"): string {
       .l { ${paint}: ${COLORS.dark[light]}; }
     }
   </style>
-  <circle class="d" cx="${dot.x}" cy="${dot.y}" r="${dot.r}" />
+  ${dots.map((dot) => `<circle class="d" cx="${dot.x}" cy="${dot.y}" r="${dot.r}" />`).join("\n  ")}
   ${shape}
 </svg>
 `;

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The app's own mark, the same drawing as in src/shared/mark.ts: two dots next to each other, the
-/// second one a light. The light also differs in shape, since a widget can be all in one color.
+/// The app's own mark, the same drawing as in src/shared/mark.ts: three equal dots, one on top of two.
+/// The one at the lower right is a light, which also differs in shape, since a widget can be all in one
+/// color.
 struct Mark: View {
     enum Light {
         case connected
@@ -23,13 +24,13 @@ struct Mark: View {
 
     var body: some View {
         let unit = size / 32
-        HStack(spacing: 4 * unit) {
-            Disc(radius: 6 * unit).fill(.primary).frame(width: 12 * unit)
-            Disc(radius: (light == .noConnection ? 4 : 6.125) * unit, hole: light == .needsYou ? 3 * unit : 0)
+        ZStack {
+            Disc(x: 14, y: 6, radius: 6).fill(.primary)
+            Disc(x: 6, y: 20, radius: 6).fill(.primary)
+            Disc(x: 22, y: 20, radius: light == .noConnection ? 4 : 6, hole: light == .needsYou ? 3 : 0)
                 .fill(color, style: FillStyle(eoFill: true)).widgetAccentable()
-                .frame(width: 12.25 * unit)
         }
-        .frame(height: 12.25 * unit)
+        .frame(width: 28 * unit, height: 26 * unit)
         .animation(reducesMotion ? nil : .smooth(duration: 0.25), value: light)
         // The words next to it say the other two
         .accessibilityElement()
@@ -45,8 +46,10 @@ struct Mark: View {
         }
     }
 
-    /// In the middle of its frame.
+    /// In the units of the drawing, from the edges of the outer dots. The frame is 28 of them wide.
     private struct Disc: Shape {
+        var x: CGFloat
+        var y: CGFloat
         var radius: CGFloat
         var hole: CGFloat = 0
 
@@ -56,8 +59,11 @@ struct Mark: View {
         }
 
         func path(in rect: CGRect) -> Path {
+            let unit = rect.width / 28
             var path = Path()
-            for r in [radius, hole] where r > 0 { path.addEllipse(in: CGRect(x: rect.midX - r, y: rect.midY - r, width: 2 * r, height: 2 * r)) }
+            for r in [radius, hole] where r > 0 {
+                path.addEllipse(in: CGRect(x: rect.minX + (x - r) * unit, y: rect.minY + (y - r) * unit, width: 2 * r * unit, height: 2 * r * unit))
+            }
             return path
         }
     }

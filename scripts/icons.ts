@@ -4,21 +4,38 @@
  */
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { COLORS, drawing, tabIcon } from "../src/shared/mark";
+import { drawing, tabIcon, type MarkSize } from "../src/shared/mark";
 import { encodePng } from "./png";
-import { markPixels } from "./splash";
+import { markPixels, type Dot } from "./splash";
 
 const root = path.resolve(import.meta.dir, "..");
 const web = path.join(root, "src", "web");
 
-const TILE = "#0A0A0A";
-/** The logo's square on an icon. Both dots stay well inside the circle some phones cut an icon to. */
-const MARK = 0.75;
+const BLACK = "#000000";
+const WHITE = "#FFFFFF";
+/** The logo's square on an icon. All dots stay well inside the circle some phones cut an icon to. */
+const MARK = 0.625;
 /** How round the corners are where nothing else rounds them. */
 const CORNER = 116 / 512;
 
-/** The logo on black, out to the edges. */
-const square = (size: number) => markPixels(size, size, TILE, "dark", size * MARK);
+/** An icon has no light, since it can't change. */
+function plain(size: MarkSize): Dot[] {
+  const { dots, light } = drawing(size);
+  return [...dots, light];
+}
+
+/** The smallest are in whole pixels: their dots, and how many pixels the square is that those are drawn in. */
+const SMALL: Record<number, [Dot[], number]> = {
+  16: [[{ x: 6, y: 2.5, r: 2.5 }, { x: 2.5, y: 8.5, r: 2.5 }, { x: 9.5, y: 8.5, r: 2.5 }], 12],
+  32: [plain(20), 20],
+  48: [plain(32), 32],
+};
+
+/** The logo in white on black, out to the edges. */
+function square(size: number): Uint8Array {
+  const [dots, of] = SMALL[size] ?? [plain(32), 32];
+  return markPixels(size, size, BLACK, dots.map((dot) => [dot, WHITE] as const), of, SMALL[size] ? of : size * MARK);
+}
 
 /** The same with round corners, clear outside of them. */
 function rounded(size: number): Uint8Array {
@@ -61,12 +78,11 @@ function ico(sizes: number[]): Uint8Array {
 
 export function iconSvg(): string {
   const scale = (512 * MARK) / 32;
-  const { dot, light } = drawing(32);
-  const circle = (c: typeof dot, color: string) =>
-    `  <circle cx="${256 + (c.x - 16) * scale}" cy="256" r="${c.r * scale}" fill="${color}" />\n`;
+  const circle = (c: Dot) => `  <circle cx="${256 + (c.x - 16) * scale}" cy="${256 + (c.y - 16) * scale}" r="${c.r * scale}" fill="${WHITE}" />`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="${512 * CORNER}" fill="${TILE}" />
-${circle(dot, COLORS.dark.dot)}${circle(light, COLORS.dark.connected)}</svg>
+  <rect width="512" height="512" rx="${512 * CORNER}" fill="${BLACK}" />
+${plain(32).map(circle).join("\n")}
+</svg>
 `;
 }
 

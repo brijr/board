@@ -15,16 +15,18 @@ const COLOR: Record<Light, string> = {
 };
 
 /**
- * The first logo was ボ, as in ボード, which still stands behind the name. These are the two dots at its
- * upper right, on their own. The second one is the light: green with a connection, open and amber
- * while something needs you, small and grey without a connection.
+ * The first logo was ボ, as in ボード, which still stands behind the name. This one is three dots, one on
+ * top of two. The one at the lower right is the light: green with a connection, open and amber while
+ * something needs you, small and grey without a connection.
  */
 export function Logo({ light, className }: { light: Light; className?: string }) {
-  const { dot, light: l } = drawing(20, light);
+  const { dots, light: l } = drawing(20, light);
   const line = asLine(l);
   return (
     <svg viewBox="0 0 20 20" width={20} height={20} role="img" aria-label={WORDS[light]} data-light={light} className={cn("size-5 shrink-0", className)}>
-      <circle cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />
+      {dots.map((dot) => (
+        <circle key={`${dot.x} ${dot.y}`} cx={dot.x} cy={dot.y} r={dot.r} fill="currentColor" />
+      ))}
       <circle
         cx={l.x}
         cy={l.y}

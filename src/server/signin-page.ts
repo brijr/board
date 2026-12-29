@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { drawing } from "../shared/mark";
+import { drawing, type Circle } from "../shared/mark";
 import { CODE_MINUTES } from "./access";
 
 /** What to call a device in the list: "iPhone, Safari". */
@@ -10,9 +10,10 @@ export function deviceName(agent: string | null): string {
   return [on, by].filter(Boolean).join(", ") || "Browser";
 }
 
-/** The logo without a connection, which this device doesn't have yet. Only as tall as its dots. */
-const { dot, light } = drawing(32, "no-connection");
-const MARK = `<svg viewBox="${dot.x - dot.r} ${dot.y - dot.r} 28 ${dot.r * 2}" aria-hidden="true"><circle cx="${dot.x}" cy="${dot.y}" r="${dot.r}" fill="currentColor"/><circle cx="${light.x}" cy="${light.y}" r="${light.r}" fill="var(--quiet)"/></svg>`;
+/** The logo without a connection, which this device doesn't have yet. Only as large as its dots. */
+const { dots, light } = drawing(32, "no-connection");
+const circle = (c: Circle, color: string) => `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" fill="${color}"/>`;
+const MARK = `<svg viewBox="2 3 28 26" aria-hidden="true">${dots.map((dot) => circle(dot, "currentColor")).join("")}${circle(light, "var(--quiet)")}</svg>`;
 
 /**
  * Where a person gets in from another network. It stands at whatever address was asked for, and opens
