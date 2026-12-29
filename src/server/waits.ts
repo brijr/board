@@ -37,6 +37,8 @@ export interface NoticeItem {
   own?: true;
   /** What was written as it ended, and who wrote it, as a sentence begins. `postId` when that is a post of its own. */
   said: { who: string; byHuman: boolean; text: string; postId?: string } | null;
+  /** What the human's pick from several says about the choices they left out. */
+  meaning?: string;
 }
 
 /** One message from Board to an agent, with all of its kind that came together. */
@@ -136,7 +138,7 @@ export function endingOf(
   const own = same(by, waited.agent);
   if (kind === "question") {
     return said && !own
-      ? over("answered", said.byHuman ? null : by, `${said.who} answered the question ${it}.`, said)
+      ? { ...over("answered", said.byHuman ? null : by, `${said.who} answered the question ${it}.`, said), ...(said.byHuman && live.meaning && { meaning: live.meaning }) }
       : over("closed", by, own ? `${name} closed the question ${it} itself, without an answer.` : `${what} was closed without an answer.`, said);
   }
   if (kind === "handoff") {
@@ -218,6 +220,7 @@ function whose(items: NoticeItem[]): string[] {
 const body = (i: NoticeItem, max = MAX_TEXT): string[] => [
   i.about,
   ...(i.said ? [`${i.said.who} wrote${i.said.postId ? ` [post:${i.said.postId}]` : ""}:\n${quoted(cut(i.said.text, max))}`] : []),
+  ...(i.meaning ? [i.meaning] : []),
 ];
 
 /** The message that wakes an agent once what it waited for is over. */

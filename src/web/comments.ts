@@ -1,16 +1,13 @@
 import { isAlwaysYes } from "../shared/always";
+import { ticks } from "../shared/choices";
 import { isQuestion } from "../shared/tasks";
 import type { Post, Reply } from "../shared/types";
 
 const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
-/** Several picked together come with a comma between them, and a choice can have one of its own. */
-const arePicked = (message: string, choices: string[]): boolean =>
-  choices.some((c, i) => message === c || (message.startsWith(`${c}, `) && arePicked(message.slice(c.length + 2), choices.slice(i + 1))));
-
 /** One tap, or several of them. */
 const isChoice = ({ choices, multiSelect }: Post, message: string) =>
-  multiSelect ? arePicked(message, choices) : choices.includes(message);
+  multiSelect ? ticks(choices, message).length > 0 : choices.includes(message);
 
 /** What you answered a question with last, which its row says by itself. */
 const answerTo = (p: Post): Reply | undefined => (isQuestion(p) ? p.replies.findLast(byHuman) : undefined);

@@ -28,6 +28,7 @@ import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
 import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
+import { notPicked } from "./picks";
 import type { ScopePolicy } from "./scope";
 import type { ReplyWake, WakeReply } from "./thread-replies";
 import type { Notice, NoticeItem, Wait, Waited } from "./waits";
@@ -2365,7 +2366,7 @@ export class BoardDb {
       stored.some((r) => r.source === "human" || r.source === "cli");
     // What the human wrote on it after all counts instead
     const dismissed = Boolean(row.resolved_at) && stored.findLast((r) => r.source === "human" || r.source === "cli")?.dismissed;
-    return {
+    const post: Post = {
       id: String(row.id),
       createdAt: String(row.created_at),
       agent: String(row.agent),
@@ -2405,6 +2406,8 @@ export class BoardDb {
       ...(dismissed && { dismissed: true }),
       replies: stored.filter((r) => !r.dismissed),
     };
+    const [meaning] = notPicked(post);
+    return meaning ? { ...post, meaning } : post;
   }
 
   /** T3 may have a handoff in line for its agent, which is neither woken nor missed. */
@@ -2497,6 +2500,7 @@ export class BoardDb {
       question: p.message,
       choices: p.choices,
       askedAt: p.createdAt,
+      ...(p.meaning && { meaning: p.meaning }),
       answers: p.replies
         .filter((r) => r.source === "human" || r.source === "cli")
         .map((r) => ({ message: r.message, author: r.author, source: r.source, at: r.createdAt })),

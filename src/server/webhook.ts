@@ -23,6 +23,8 @@ export interface WebhookPayload {
     details: string | null;
     createdAt: string;
     resolvedAt: string | null;
+    /** What the human's pick from several says about the choices they left out. `text` says it too. */
+    meaning?: string;
   };
   reply?: {
     id: string;
@@ -143,6 +145,7 @@ export function summarizePost(post: Post): NonNullable<WebhookPayload["post"]> {
     details: post.details,
     createdAt: post.createdAt,
     resolvedAt: post.resolvedAt,
+    ...(post.meaning && { meaning: post.meaning }),
   };
 }
 

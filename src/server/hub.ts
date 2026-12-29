@@ -66,6 +66,7 @@ import { SignIns } from "./signins";
 import { executeLocalT3Action, t3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
+import { notPicked } from "./picks";
 import { isNight, QuietHeld, type Reach } from "./quiet";
 import {
   isAnswerTo,
@@ -173,20 +174,15 @@ const dismissedText = (post: Post, at: string, before: Reply[] = []): string[] =
   `Dismissed by the human (source: human) at ${at}.`,
 ];
 
-/** The choices the human didn't tick. None when they wrote something of their own instead. */
-function leftOut({ choices }: Post, said: string): string[] {
-  // The board sends the ticked ones with a comma between them, and a choice can have one of its own
-  const ways = Array.from({ length: 2 ** choices.length - 1 }, (_, i) => choices.filter((_, at) => (i + 1) & (1 << at)));
-  const [ticked, other] = ways.filter((some) => some.join(", ") === said);
-  return ticked && !other ? choices.filter((c) => !ticked.includes(c)) : [];
-}
-
-/** What the human's last word on a post means for its agent, beyond the words themselves, or that they dismissed a question. */
+/** What the human wrote on a post means for its agent, beyond the words themselves, or that they dismissed a question. */
 export function taskStatus(post: Post): string[] {
   if (post.dismissed) return [`The human dismissed this question. ${NOT_A_YES}`];
+  return [...notPicked(post), ...lastWordMeans(post)];
+}
+
+/** What their last word means on something that can wait. */
+function lastWordMeans(post: Post): string[] {
   const said = lastWord(post)?.message;
-  const no = said && post.multiSelect ? leftOut(post, said) : [];
-  if (no.length > 0) return [`Not picked, so a no for now: ${no.map((c) => `"${c}"`).join(", ")}.`];
   if (post.state !== "todo" || !said) return [];
   const reply = `board_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
   if (post.resolvedAt) {
@@ -1736,7 +1732,7 @@ export class BoardHub {
         `${words.about}: ${res.post.message}`,
         `${words.reply}: ${res.reply.message}`,
         `Answered by ${res.reply.author} (source: ${res.reply.source}) at ${res.reply.createdAt}.`,
-        ...(byHuman(res.reply) ? taskStatus(res.post) : []),
+        ...(byHuman(res.reply) ? taskStatus(res.post) : notPicked(res.post)),
       ].join("\n\n");
       this.emitAgentEvent({
         event: byHuman(res.reply) && isTaskDone(res.post) ? "todo_done" : "reply",

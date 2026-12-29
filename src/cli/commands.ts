@@ -117,6 +117,7 @@ export async function runPost(opts: {
     for (const r of a.replies) console.log(`${ansi.cyan("↳")} ${ansi.dim(r.author)} ${r.message}`);
     if (a.dismissed) console.log(ansi.dim(a.meaning ?? "Dismissed without an answer. This is not a yes."));
     else if (a.replies.length === 0) console.log(ansi.dim("Closed without a reply."));
+    else if (a.meaning) console.log(ansi.dim(a.meaning));
   }
 }
 
@@ -193,6 +194,7 @@ export async function runTail(opts: {
       console.log(`     ${ansi.cyan("↳")} ${ansi.bold(r.author)} ${r.message}`);
     }
     if (p.dismissed) console.log(`     ${ansi.dim("Dismissed without an answer")}`);
+    if (p.meaning) console.log(`     ${ansi.dim(p.meaning)}`);
   }
   console.log("");
 }

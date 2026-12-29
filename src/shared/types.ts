@@ -109,6 +109,8 @@ export interface Post extends RexContext {
   deferred?: boolean;
   /** A question the human closed on the board without answering it. Not a yes, and `replies` has nothing about it. */
   dismissed?: true;
+  /** What the human's pick from several says about the choices they left out. Stays however much is written after it. */
+  meaning?: string;
   /** Nothing can wake its agent with what the human writes here. On open tasks, and on a post they have just written on. Added by the hub. */
   unreachable?: boolean;
   /** Set on a note for another agent. Null on anything else, and on notes from before this was kept. */
@@ -138,6 +140,8 @@ export interface Decision {
   question: string;
   choices: string[];
   askedAt: string;
+  /** What their pick from several says about the choices they left out. */
+  meaning?: string;
   answers: Array<{ message: string; author: string; source: PostSource; at: string }>;
 }
 
@@ -149,7 +153,7 @@ export interface PostAnswer {
   replies: Array<{ author: string; source: PostSource; message: string }>;
   /** The human dismissed the question instead of answering it. */
   dismissed?: true;
-  /** On a task, and on a question that was dismissed: what the human's last word on it means. */
+  /** What the human's words on it mean: on a task, on a question that was dismissed, and for choices they left out. */
   meaning?: string;
 }
 

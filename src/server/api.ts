@@ -30,6 +30,7 @@ import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, quietNote, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
+import { notPicked } from "./picks";
 import { appQuestion, waitingNow } from "./push";
 import { whyNotQuiet } from "./quiet";
 import type { ScopeContext } from "./scope";
@@ -646,7 +647,7 @@ export async function handleApiRequest(
           .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight.has(r.id))
           .map((r) => ({ author: r.author, source: r.source, message: r.message })),
         ...(p.dismissed && !inFlight.size && { dismissed: true as const }),
-        meaning: taskStatus(p)[0],
+        meaning: taskStatus(p).join(" ") || undefined,
       };
     });
     return { post, more: { ...more, answers } };
@@ -789,8 +790,8 @@ export async function handleApiRequest(
     if (!browser && !req.signal.aborted) hub.pickedUp([postId]);
     if (!browser && !req.signal.aborted && waitSec > 0) hub.sawWhileWaiting(post, Math.min(before, afterCount ?? before));
     if (delivering) {
-      const { dismissed: _, ...rest } = post;
-      return json({ ...rest, replies: post.replies.filter((r) => !inFlight!.has(r.id)), delivering: true });
+      const there = { ...post, dismissed: undefined, replies: post.replies.filter((r) => !inFlight!.has(r.id)) };
+      return json({ ...there, meaning: notPicked(there)[0], delivering: true });
     }
     return json(post);
   }

@@ -10,6 +10,7 @@ import type { CreatePostInput, Handoff, Post, PostLink, Reply } from "../shared/
 import { type Who, whyNotSignal } from "./access";
 import { readLinks } from "./links";
 import type { Peer } from "./peers";
+import { notPicked } from "./picks";
 import type { ScopeContext } from "./scope";
 import { pointsToThread, splitQuestion, waitingPhrase } from "./waiting";
 import { noticeLines, QUIET_HOURS, type Wait } from "./waits";
@@ -116,6 +117,7 @@ function formatPostLine(
   for (const r of shown.slice(-2)) {
     out.push(shortReplyLine(r));
   }
+  out.push(...notPicked({ ...p, replies: shown }).map((line) => `    ${line}`));
   if (hidden) {
     out.push(`    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`);
   }
@@ -165,7 +167,8 @@ export function formatAnswers(posts: Post[], hub?: BoardHub): string[] {
     const first = others.findIndex((r) => unhad.has(r.id));
     const from = first < 0 ? others.length - 3 : Math.min(first, others.length - 3);
     for (const r of others.slice(Math.max(0, from))) out.push(`    ↳ ${replyLine(r)}`);
-    if (!inFlight?.size) out.push(...taskStatus(p).map((line) => `    ${line}`));
+    const status = inFlight?.size ? notPicked({ ...p, replies: others }) : taskStatus(p);
+    out.push(...status.map((line) => `    ${line}`));
     if (others.length === 0 && inFlight?.size) out.push(`    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`);
     else if (others.length === 0 && !p.dismissed) out.push(`    ↳ ${closedWithoutReply(p)}`);
   }
@@ -198,6 +201,7 @@ export function formatDecisions(
     const where = [d.repo, d.topic].filter(Boolean).join(" · ");
     lines.push(`- ${d.agent}${where ? ` (${where})` : ""} asked at ${d.askedAt}: ${d.question} [post:${d.postId}]`);
     for (const a of d.answers) lines.push(`    ↳ ${a.author} (${a.source}, ${a.at}): ${a.message}`);
+    if (d.meaning) lines.push(`    ${d.meaning}`);
   }
   return lines.join("\n");
 }
@@ -351,6 +355,7 @@ export function formatStateSummary(hub: BoardHub, opts: ReadOptions = {}, scope?
         for (const r of item.replies.slice(-2)) {
           lines.push(shortReplyLine(r));
         }
+        lines.push(...notPicked(item).map((line) => `    ${line}`));
       }
     }
   } else {
@@ -989,7 +994,7 @@ async function callTool(
       lines.push(`Replies (${replies.length}):`);
       for (const r of replies) lines.push(`- ${replyLine(r)}`);
     }
-    if (!delivering && (isAsker || post.dismissed)) lines.push(...taskStatus(post));
+    lines.push(...(!delivering && (isAsker || post.dismissed) ? taskStatus(post) : notPicked({ ...post, replies })));
     if (delivering) {
       lines.push(
         `${replies.length > 0 ? "Another answer" : "The human's answer"} is being delivered to your ${post.rexBlock ? "Rex pane" : "T3 thread"}${post.threadId ? ` (${post.threadId})` : ""}. If it doesn't arrive, call board_reply(post_id="${post.id}") again.`
@@ -1336,6 +1341,7 @@ Take "id" from the response and wait for the answer (up to 55 seconds per call):
     curl -s "${u}/api/posts/POST_ID?wait=55"
 
 - "replies" has entries: that is your answer, from the human when "source" is "human" or "cli".
+- "meaning" is there: they picked from several and left some out, and it says which are a no for now. It stays however much is written after their answer, until they pick again.
 - "dismissed" is true: the human dismissed the question without answering it, and "replies" has nothing about it. That is not a yes: what needs their approval is still not approved. Don't ask the same thing again unless something has changed.
 - "resolvedAt" is set, "replies" is empty and it wasn't dismissed: closed without a reply, for example because it expired. Use your own judgment.
 - Neither: not answered yet. Wait again, or carry on and check /api/read?for=web-orchestrator later.

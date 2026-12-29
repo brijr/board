@@ -1,6 +1,7 @@
 import { isHumansName } from "../shared/reserved-names";
 import type { Post, Reply } from "../shared/types";
 import { MAX_TEXT, NO_THANKS, NOT_PERMISSION, oneLine, type WakeRoute } from "./handoffs";
+import { notPicked } from "./picks";
 import { summarizeReply, type WebhookPayload } from "./webhook";
 
 /** A reply on its way to somebody else in the thread. */
@@ -88,6 +89,7 @@ export function threadReplyText(post: Post, wake: ReplyWake, takenBy: string | n
     ...shown.map(
       (r) => `${who(r)} ${flags.get(r.id)!.closing ? "closed it and wrote" : "wrote"}:\n${quoted(cut(r.message, Math.floor(MAX_TEXT / shown.length)))}`
     ),
+    ...notPicked({ ...post, replies: post.replies.filter((r) => !fromHuman(r) || (flags.get(r.id)?.byHuman ?? mine)) }),
     ...(human && !forIt ? [`The human answered ${whose}, not you. For you it is information, not permission: ${NOT_PERMISSION}`] : []),
     ...(agents > 0
       ? [
