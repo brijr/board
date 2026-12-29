@@ -7,18 +7,35 @@ import { crc32, inflateSync } from "node:zlib";
 
 type Bytes = Uint8Array;
 
-/** The same picture with nothing else in it, or null when it is too damaged to tell what is what. */
+/** Colours that take more than this to explain are left to whoever shows the picture. */
+const MOST_PROFILE = 1 << 20;
+/** What is written anew takes at most this much more than it did: a PNG's profile, which was zipped, and the turn. */
+const ROOM = MOST_PROFILE + 1024;
+
+/**
+ * The same picture with nothing else in it, or null when it is too damaged to tell what is what. One whose end
+ * never arrived shows as far as it goes, and still does.
+ */
 export function cleanImage(b: Bytes): Uint8Array<ArrayBuffer> | null {
   try {
-    if (b[0] === 0x89) return cleanPng(b);
-    if (b[0] === 0xff) return cleanJpeg(b);
-    if (text(b, 0, 3) === "GIF") return cleanGif(b);
-    if (text(b, 8, 4) === "WEBP") return cleanWebp(b);
+    const clean = cleaned(b);
+    // Whatever somebody made up, little can't become a lot
+    if (clean && clean.length <= b.length + ROOM) return clean;
   } catch (err) {
     if (!(err instanceof RangeError)) throw err;
   }
   return null;
 }
+
+function cleaned(b: Bytes): Uint8Array<ArrayBuffer> | null {
+  if (b[0] === 0x89) return cleanPng(b);
+  if (b[0] === 0xff) return cleanJpeg(b);
+  if (text(b, 0, 3) === "GIF") return cleanGif(b);
+  if (text(b, 8, 4) === "WEBP") return cleanWebp(b);
+  return null;
+}
+
+const nothingToSee = () => new RangeError("cut off before anything shows");
 
 // ------------------------------------------------------------------ PNG
 
@@ -27,25 +44,74 @@ const PNG_KEEPS = new Set(
   "IHDR PLTE IDAT IEND acTL fcTL fdAT tRNS bKGD gAMA cHRM sRGB sBIT cICP mDCV mDCv cLLI cLLi pHYs".split(" ")
 );
 
+const PNG_PIXELS = new Set(["IDAT", "fdAT", "IEND"]);
+const PNG_END = "IEND\xae\x42\x60\x82";
+
 function cleanPng(b: Bytes): Uint8Array<ArrayBuffer> {
   const out = [part(b, 0, 8)];
-  for (let at = 8; at < b.length; ) {
+  let hasProfile = false;
+  let turn: number | null = null;
+  let turnAt = 0;
+  let pixelsAt: number | null = null;
+  /** What said which way is up. Exif is what counts, and of each only the first. */
+  const asked = new Set<string>();
+  for (let at = 8; at + 8 <= b.length; ) {
     const size = u32(b, at);
     const kind = text(b, at + 4, 4);
-    const whole = part(b, at, size + 12);
+    const whole = b.subarray(at, at + size + 12);
+    if (whole.length < size + 12) {
+      // The rest never arrived. With an end in there, how long it says it is can't be right
+      if (!PNG_PIXELS.has(kind) || Buffer.from(whole.buffer, whole.byteOffset, whole.length).includes(PNG_END, 8, "latin1")) break;
+      if (kind === "IDAT") pixelsAt ??= out.length;
+      out.push(whole);
+      break;
+    }
     const data = part(whole, 8, size);
-    if (PNG_KEEPS.has(kind)) out.push(whole);
-    else if (kind === "iCCP") {
+    const words = WORDS.find((w) => (kind === "tEXt" || kind === "zTXt" || kind === "iTXt") && starts(data, w));
+    if (PNG_KEEPS.has(kind)) {
+      if (kind === "IDAT") pixelsAt ??= out.length;
+      out.push(whole);
+    } else if (kind === "iCCP" && !hasProfile) {
+      hasProfile = true;
       const profile = cleanProfile(unzip(data.subarray(data.indexOf(0) + 2)));
       if (profile) out.push(pngChunk("iCCP", join([ascii("icc\0\0"), zip(profile)])));
-    } else if (kind === "eXIf") {
-      const turn = turnOf(data);
-      if (turn) out.push(pngChunk("eXIf", onlyTurn(turn)));
+    } else if (kind === "eXIf" && !asked.has(kind)) {
+      asked.add(kind);
+      [turn, turnAt] = [turnOf(data), out.length];
+    } else if (words && !asked.has(words) && !asked.has("eXIf") && !turn) {
+      asked.add(words);
+      // Not everybody looks for it behind the pixels
+      [turn, turnAt] = [turnInWords(kind, words, data.subarray(words.length)), pixelsAt ?? out.length];
     }
     at += size + 12;
     if (kind === "IEND") break;
   }
+  if (pixelsAt === null) throw nothingToSee();
+  if (turn) out.splice(turnAt, 0, pngChunk("eXIf", onlyTurn(turn)));
   return join(out);
+}
+
+/** Where programs wrote down which way is up before PNG had a place for it: Adobe's, and ImageMagick's. */
+const [XMP, RAW_EXIF] = ["XML:com.adobe.xmp\0", "Raw profile type exif\0"];
+const WORDS = [XMP, RAW_EXIF];
+
+function turnInWords(kind: string, name: string, data: Bytes): number | null {
+  if (name === XMP) {
+    if (kind !== "iTXt") return null;
+    // Whether it is zipped and how, a language, and its name in that
+    const language = data.indexOf(0, 2);
+    const its = language < 0 ? -1 : data.indexOf(0, language + 1);
+    if (its < 0) return null;
+    const words = data.subarray(its + 1);
+    const turn = /tiff:Orientation(?:="|='|>)([2-8])/.exec(latin1(data[0] === 1 ? unzip(words) : words));
+    return turn && Number(turn[1]);
+  }
+  if (kind === "iTXt") return null;
+  const words = latin1(kind === "zTXt" ? unzip(data.subarray(1)) : data);
+  // What it is and how long, then Exif, two letters for each byte
+  const head = /^\s*exif\s+\d+/.exec(words)?.[0].length ?? words.length;
+  const exif = new Uint8Array(Buffer.from(words.slice(head).replace(/\s/g, ""), "hex"));
+  return turnOf(starts(exif, "Exif\0") ? exif.subarray(6) : exif);
 }
 
 function pngChunk(kind: string, data: Bytes): Bytes {
@@ -61,9 +127,10 @@ function cleanJpeg(b: Bytes): Uint8Array<ArrayBuffer> {
   const profile: Bytes[] = [];
   let profileAt = 0;
   const rest: Bytes[] = [];
+  let shows = false;
   let at = 2;
-  while (at < b.length) {
-    const marker = byte(b, at + 1);
+  while (at + 1 < b.length) {
+    const marker = b[at + 1]!;
     // Bytes that belong to nothing, which every program skips
     if (b[at] !== 0xff || marker === 0xff) {
       at++;
@@ -78,30 +145,33 @@ function cleanJpeg(b: Bytes): Uint8Array<ArrayBuffer> {
       rest.push(part(b, at, 2));
       break;
     }
-    const size = u16(b, at + 2);
-    if (size < 2) throw new RangeError("not a segment");
+    const size = at + 4 > b.length ? 0 : u16(b, at + 2);
+    // The rest never arrived, or nobody can tell what it is
+    if (size < 2 || at + size + 2 > b.length) break;
     const data = part(b, at + 4, size - 2);
     const whole = part(b, at, size + 2);
     at += size + 2;
     if (marker === 0xda) {
+      shows = true;
       const end = endOfScan(b, at);
       rest.push(whole, part(b, at, end - at));
       at = end;
     } else if ((marker >= 0xc0 && marker <= 0xcf) || (marker >= 0xdb && marker <= 0xdf)) {
       rest.push(whole);
-    } else if (marker === 0xe0 && starts(data, "JFIF\0")) {
+    } else if (marker === 0xe0 && starts(data, "JFIF\0") && data.length >= 12) {
       // Up to the size of its small picture, which is then none
       jfif ??= join([Uint8Array.of(0xff, 0xe0, 0, 16), part(data, 0, 12), Uint8Array.of(0, 0)]);
     } else if (marker === 0xe1 && starts(data, "Exif\0")) {
       turn ??= turnOf(data.subarray(6));
-    } else if (marker === 0xe2 && starts(data, "ICC_PROFILE\0")) {
+    } else if (marker === 0xe2 && starts(data, "ICC_PROFILE\0") && data.length >= 14) {
       if (profile.length === 0) profileAt = rest.length;
-      profile[byte(data, 12)] = data.subarray(14);
-    } else if (marker === 0xee && starts(data, "Adobe")) {
+      profile[data[12]!] = data.subarray(14);
+    } else if (marker === 0xee && starts(data, "Adobe") && data.length >= 12) {
       // Says how its colours are written down
       rest.push(join([Uint8Array.of(0xff, 0xee, 0, 14), part(data, 0, 12)]));
     }
   }
+  if (!shows) throw nothingToSee();
   const colours = cleanProfile(join(profile.filter(Boolean)));
   if (colours) rest.splice(profileAt, 0, ...profileSegments(colours));
   const head = [part(b, 0, 2)];
@@ -110,14 +180,17 @@ function cleanJpeg(b: Bytes): Uint8Array<ArrayBuffer> {
   return join([...head, ...rest]);
 }
 
-/** Where the pixels that start at `at` stop: at the next marker that isn't part of them. */
+/**
+ * Where the pixels that start at `at` stop: at the next marker that begins something else. There can be any
+ * number of ff before a marker, also before one that is part of the pixels, and one that means nothing ends nothing.
+ */
 function endOfScan(b: Bytes, at: number): number {
   for (;;) {
     at = b.indexOf(0xff, at);
     if (at < 0 || at + 1 >= b.length) return b.length;
     const next = b[at + 1]!;
-    if (next !== 0 && !(next >= 0xd0 && next <= 0xd7)) return at;
-    at += 2;
+    if (next >= 0xc0 && next !== 0xff && !(next >= 0xd0 && next <= 0xd7)) return at;
+    at += next === 0xff ? 1 : 2;
   }
 }
 
@@ -139,6 +212,7 @@ function cleanGif(b: Bytes): Uint8Array<ArrayBuffer> {
   const out = [part(b, 0, at)];
   /** How the next frame is shown. */
   let control: Bytes | null = null;
+  let shows = false;
   while (at < b.length) {
     const kind = b[at];
     if (kind === 0x3b) {
@@ -146,13 +220,19 @@ function cleanGif(b: Bytes): Uint8Array<ArrayBuffer> {
       break;
     }
     if (kind === 0x2c) {
-      const pixels = at + 10 + colours(byte(b, at + 9)) + 1;
-      const end = endOfBlocks(b, pixels);
-      if (control) out.push(control);
-      out.push(part(b, at, end - at));
+      // Where it stops, or all there is when the rest never arrived
+      const pixels = at + 9 < b.length ? at + 10 + colours(b[at + 9]!) + 1 : b.length;
+      const end = endOfBlocks(b, pixels) ?? b.length;
+      if (pixels < b.length) {
+        if (control) out.push(control);
+        out.push(part(b, at, end - at));
+        shows = true;
+      }
       control = null;
       at = end;
     } else if (kind === 0x21) {
+      const end = endOfBlocks(b, at + 2);
+      if (end === null) break;
       const label = byte(b, at + 1);
       const first = part(b, at + 3, byte(b, at + 2));
       const next = at + 3 + first.length;
@@ -163,40 +243,53 @@ function cleanGif(b: Bytes): Uint8Array<ArrayBuffer> {
         // How often it plays
         out.push(join([part(b, at, next + 4 - at), Uint8Array.of(0)]));
       }
-      at = endOfBlocks(b, at + 2);
+      at = end;
     } else {
       // Nobody reads on from here
       out.push(Uint8Array.of(0x3b));
       break;
     }
   }
+  if (!shows) throw nothingToSee();
   return join(out);
 }
 
-function endOfBlocks(b: Bytes, at: number): number {
-  while (byte(b, at) !== 0) at += 1 + b[at]!;
-  return at + 1;
+/** Null when the last of them never arrived. */
+function endOfBlocks(b: Bytes, at: number): number | null {
+  while (at < b.length && b[at] !== 0) at += 1 + b[at]!;
+  return at < b.length ? at + 1 : null;
 }
 
 // ------------------------------------------------------------------ WebP
 
 function cleanWebp(b: Bytes): Uint8Array<ArrayBuffer> {
-  const end = Math.min(8 + le32(b, 4), b.length);
+  const says = 8 + le32(b, 4);
   const out: Bytes[] = [];
   let head: Bytes | null = null;
   let has = 0;
-  for (const { kind, data } of webpChunks(b, 12, end)) {
+  let shows = false;
+  /** How much of the last one never arrived. */
+  let missing = 0;
+  for (const { kind, data, size } of webpChunks(b, 12, says)) {
+    if (data.length < size) {
+      if (!WEBP_PIXELS.has(kind)) break;
+      // It says how long it would have been, or nobody shows what there is
+      out.push(webpChunk(kind, data, size));
+      missing = size + (size & 1) - data.length;
+      shows = true;
+      break;
+    }
     if (kind === "VP8X" && out.length === 0) {
       head = part(data, 0, 10).slice();
       out.push(webpChunk(kind, head));
     } else if (kind === "ICCP") {
-      const profile = cleanProfile(data);
+      const profile = has & 0x20 ? null : cleanProfile(data);
       if (profile) {
         has |= 0x20;
         out.push(webpChunk(kind, profile));
       }
     } else if (kind === "EXIF") {
-      const turn = turnOf(starts(data, "Exif\0") ? data.subarray(6) : data);
+      const turn = has & 0x08 ? null : turnOf(starts(data, "Exif\0") ? data.subarray(6) : data);
       if (turn) {
         has |= 0x08;
         out.push(webpChunk(kind, onlyTurn(turn)));
@@ -204,31 +297,39 @@ function cleanWebp(b: Bytes): Uint8Array<ArrayBuffer> {
     } else if (kind === "ANMF") {
       const frame = webpChunks(data, 16, data.length).filter((c) => WEBP_PIXELS.has(c.kind));
       out.push(webpChunk(kind, join([part(data, 0, 16), ...frame.map((c) => webpChunk(c.kind, c.data))])));
-    } else if (kind === "ANIM" || WEBP_PIXELS.has(kind)) out.push(webpChunk(kind, data));
+      shows = true;
+    } else if (kind === "ANIM" || WEBP_PIXELS.has(kind)) {
+      out.push(webpChunk(kind, data));
+      shows ||= kind !== "ANIM";
+    }
   }
+  if (!shows) throw nothingToSee();
   if (head) {
     // Whether it moves or can be seen through stays. What else there is may have gone
     head.set([(head[0]! & 0x12) | has, 0, 0, 0]);
     out[0] = webpChunk("VP8X", head);
   }
   const body = join([ascii("WEBP"), ...out]);
-  return join([ascii("RIFF"), be32(body.length).reverse(), body]);
+  return join([ascii("RIFF"), be32(body.length + missing).reverse(), body]);
 }
 
 const WEBP_PIXELS = new Set(["ALPH", "VP8 ", "VP8L"]);
 
-function webpChunks(b: Bytes, at: number, end: number): Array<{ kind: string; data: Bytes }> {
+/** Those up to `end`. The last one has less than its `size` when the rest of the file never arrived. */
+function webpChunks(b: Bytes, at: number, end: number): Array<{ kind: string; data: Bytes; size: number }> {
   const chunks = [];
-  while (at < end) {
-    const data = part(b.subarray(0, end), at + 8, le32(b, at + 4));
-    chunks.push({ kind: text(b, at, 4), data });
-    at += 8 + data.length + (data.length & 1);
+  while (at + 8 <= Math.min(end, b.length)) {
+    const size = le32(b, at + 4);
+    // Nobody reads on from here
+    if (at + 8 + size > end) break;
+    chunks.push({ kind: text(b, at, 4), data: b.subarray(at + 8, at + 8 + size), size });
+    at += 8 + size + (size & 1);
   }
   return chunks;
 }
 
-const webpChunk = (kind: string, data: Bytes): Bytes =>
-  join([ascii(kind), be32(data.length).reverse(), data, new Uint8Array(data.length & 1)]);
+const webpChunk = (kind: string, data: Bytes, size = data.length): Bytes =>
+  join([ascii(kind), be32(size).reverse(), data, new Uint8Array(size === data.length ? size & 1 : 0)]);
 
 // ------------------------------------------------------------------ Which way is up
 
@@ -264,8 +365,9 @@ const PROFILE_KEEPS = new Set(
 );
 
 /**
- * What the numbers in the picture mean as colours, without the rest: a screenshot from a Mac carries
- * the serial number of its screen in here. Null for one that can't be read, which no program uses.
+ * What the numbers in the picture mean as colours, without the rest: a screenshot from a Mac carries the
+ * serial number of its screen in here. Null for one that can't be read, which no program uses, and for one
+ * that says something twice or would come out larger, which no program makes.
  */
 function cleanProfile(b: Bytes): Bytes | null {
   if (b.length < 132 || text(b, 36, 4) !== "acsp") return null;
@@ -279,17 +381,20 @@ function cleanProfile(b: Bytes): Bytes | null {
     const entry = 132 + i * 12;
     const tag = { kind: text(b, entry, 4), at: u32(b, entry + 4), size: u32(b, entry + 8) };
     if (!PROFILE_KEEPS.has(tag.kind)) continue;
-    if (tag.at + tag.size > b.length) return null;
+    if (tag.at + tag.size > b.length || tags.some(({ kind }) => kind === tag.kind)) return null;
     tags.push(tag);
   }
   let at = 132 + tags.length * 12;
   const table: Bytes[] = [];
   const data: Bytes[] = [];
-  // Red, green and blue often share one curve
+  // Red, green and blue often share one curve. The same bytes in any other way were made to grow
   const placed = new Map<string, number>();
+  let left = b.length - at;
   for (const tag of tags) {
     const from = `${tag.at} ${tag.size}`;
     if (!placed.has(from)) {
+      left -= tag.size;
+      if (left < 0) return null;
       placed.set(from, at);
       data.push(part(b, tag.at, tag.size), new Uint8Array(-tag.size & 3));
       at += tag.size + (-tag.size & 3);
@@ -302,7 +407,7 @@ function cleanProfile(b: Bytes): Bytes | null {
 
 function unzip(b: Bytes): Bytes {
   try {
-    return inflateSync(b, { maxOutputLength: 4 << 20 });
+    return inflateSync(b, { maxOutputLength: MOST_PROFILE });
   } catch {
     return new Uint8Array();
   }
@@ -344,6 +449,7 @@ const u32 = (b: Bytes, at: number): number => u16(b, at) * 65_536 + u16(b, at + 
 const le32 = (b: Bytes, at: number): number => u32(part(b, at, 4).slice().reverse(), 0);
 const be32 = (n: number): Bytes => Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
 const text = (b: Bytes, at: number, size: number): string => String.fromCharCode(...b.subarray(at, at + size));
+const latin1 = (b: Bytes): string => Buffer.from(b.buffer, b.byteOffset, b.length).toString("latin1");
 const ascii = (s: string): Bytes => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const starts = (b: Bytes, s: string): boolean => text(b, 0, s.length) === s;
 

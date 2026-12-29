@@ -49,9 +49,20 @@ struct CleanTests {
         (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyOrientation] as? Int ?? 1
     }
 
-    @Test func `the pictures are there`() { #expect(Self.names.count == 13) }
+    @Test func `the pictures are there`() { #expect(Self.names.count == 22) }
 
-    @Test(arguments: names.sorted { $0.key < $1.key }.map(\.key))
+    /// iOS opens no WebP whose end never arrived, so these don't go from a phone. A browser does.
+    private static let unopened: Set = ["cut.webp", "cut-moving.webp"]
+
+    @Test(arguments: unopened)
+    func `comes out as Board makes it, also when iOS can't open it`(_ name: String) throws {
+        let clean = try Clean.picture(Data(contentsOf: file(name)))
+        #expect(Shrink.id(clean) == Self.names[name])
+        #expect(try Clean.picture(clean) == clean)
+        #expect(throws: Shrink.Failure.self) { try Shrink(file(name)) }
+    }
+
+    @Test(arguments: names.keys.filter { !unopened.contains($0) }.sorted())
     func `comes out as Board makes it, and looks the same`(_ name: String) throws {
         let before = try Data(contentsOf: file(name))
         let picture = try Shrink(file(name)).write(to: folder)
@@ -134,5 +145,9 @@ struct CleanTests {
         let photo = try Data(contentsOf: file("photo.jpg"))
         #expect(throws: Clean.Damaged.self) { try Clean.picture(photo.prefix(300)) }
         #expect(throws: Clean.Damaged.self) { try Clean.picture(Data()) }
+    }
+
+    @Test func `little can't become a lot`() throws {
+        #expect(try Clean.picture(Data(contentsOf: file("swollen.png"))) == Data(contentsOf: file("plain.png")))
     }
 }

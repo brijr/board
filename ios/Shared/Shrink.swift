@@ -38,9 +38,12 @@ struct Shrink {
         let (data, type) = try ready()
         let made = folder.appending(path: "\(UUID().uuidString).\(type.preferredFilenameExtension ?? "")")
         try data.write(to: made)
-        // As `imageId` in src/server/image-files.ts makes it
-        let id = "img_" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(20)
-        return Parcel.Picture(file: made.lastPathComponent, id: id)
+        return Parcel.Picture(file: made.lastPathComponent, id: Self.id(data))
+    }
+
+    /// As `imageId` in src/server/image-files.ts makes it.
+    static func id(_ data: Data) -> String {
+        "img_" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(20)
     }
 
     private func ready() throws -> (Data, UTType) {

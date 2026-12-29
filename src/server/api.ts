@@ -37,6 +37,7 @@ import type { Peer } from "./peers";
 import { notPicked } from "./picks";
 import { appQuestion, waitingNow } from "./push";
 import { whyNotQuiet } from "./quiet";
+import { looksTheSame } from "./same-look";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
 import { linkTitles, readLinks, type SentLink } from "./links";
@@ -187,7 +188,9 @@ export async function handleApiRequest(
     const info = sniffImage(bytes);
     if (!info) return badRequest("That isn't a PNG, JPEG, GIF or WebP image.");
     const clean = cleanImage(bytes);
-    if (!clean) return badRequest("That picture is damaged, so what is hidden in it can't be taken out. Take a screenshot of it and send that.");
+    if (!clean || !(await looksTheSame(bytes, clean))) {
+      return badRequest("That picture is damaged, so what is hidden in it can't be taken out. Take a screenshot of it and send that.");
+    }
     // An older app calls it by what was in it before
     const image = hub.db.saveImage(clean, info, scope?.policy.name, imageId(bytes));
     return json({ ...image, url: `${effectiveBoardUrl}/api/images/${image.id}` }, 201);
