@@ -378,3 +378,21 @@ test("only the human sets them, and an agent that asks meanwhile is told to go o
   expect(await tool("board_reply", { post_id: postId })).toContain("No reply yet. The human has quiet hours and hears about this in 5h.");
   expect(await tool("board_ask", { agent: "shop-agent", repo: "shop", question: "The site is down. Restart it?", choices: ["Restart it", "Leave it"], urgent: true })).toContain("The human was alerted.");
 });
+
+test("agents read when to ask, how to ask for several things, and what to do without access", async () => {
+  const running = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
+  stops.push(() => running.stop());
+  const base = `http://127.0.0.1:${running.server.port}`;
+  const rpc = await fetch(`${base}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) });
+  const instructions = ((await rpc.json()) as any).result.instructions as string;
+  const guide = await (await fetch(`${base}/llms.txt`)).text();
+  for (const text of [instructions, guide]) {
+    expect(text).toContain("What they leave out is a no for now.");
+    expect(text).toMatch(/costs money, or touches a client's work, sign-in or a database gets a card of its own/);
+    expect(text).toMatch(/first try the other tools you (may already|are already allowed to) use/i);
+    expect(text).toMatch(/Never type a password, approve a sign-in for (them|the human), work around a refusal or give yourself more access\./);
+    expect(text).toContain("breaks or is lost unless they act");
+  }
+  // Every agent reads these each time it starts
+  expect(instructions.length).toBeLessThan(3300);
+});
