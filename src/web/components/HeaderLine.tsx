@@ -13,6 +13,8 @@ const OFFLINE_MS = 500;
 
 interface HeaderLineProps {
   offline: boolean;
+  /** Why there is no connection, when Board itself said so. */
+  closed: string | null;
   onRetry: () => void;
   /** What came in above where you had scrolled to, in words. */
   news: string | null;
@@ -22,7 +24,7 @@ interface HeaderLineProps {
 }
 
 /** The one line in the header where Board says something. On a phone it takes the place of the name. */
-export function HeaderLine({ offline: isOffline, onRetry, news, onNews, onLost }: HeaderLineProps) {
+export function HeaderLine({ offline: isOffline, closed, onRetry, news, onNews, onLost }: HeaderLineProps) {
   const [offline, setOffline] = useState(false);
   useEffect(() => {
     if (!isOffline) return setOffline(false);
@@ -70,12 +72,16 @@ export function HeaderLine({ offline: isOffline, onRetry, news, onNews, onLost }
       )}
       {!notice && offline && (
         <span
-          data-offline=""
+          {...(closed ? { "data-line": "" } : { "data-offline": "" })}
           className="ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground animate-in fade-in sm:-mr-2"
           role="status"
         >
           {/* On the narrowest phones the light says it alone */}
-          <span className="truncate max-[359px]:sr-only">Reconnecting…</span>
+          {closed ? (
+            <span className="line-clamp-2 leading-4 text-pretty whitespace-normal">{closed}</span>
+          ) : (
+            <span className="truncate max-[359px]:sr-only">Reconnecting…</span>
+          )}
           <Button variant="ghost" size="xs" onClick={onRetry}>
             Retry
           </Button>

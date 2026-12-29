@@ -4,6 +4,7 @@
  * what it keeps and for how long is in README.md. It writes no logs, and must not start to.
  */
 import { applePayload, bytes, fits, SUMMARY_TTL_SECONDS, TTL_SECONDS } from "../../src/shared/apple";
+import { networks } from "../../src/shared/networks";
 import { toApple } from "./apple";
 import type { Env } from "./env";
 import { fingerprint, makePass, PASS_MS, readPass, RENEW_MS } from "./pass";
@@ -27,23 +28,6 @@ const say = (status: number, body: object, more: Record<string, string> = {}) =>
 const refuse = (status: number, reason: string, from: "apple" | "relay" = "relay") => say(status, { reason, from });
 const tooMany = (reason: string, seconds: number) =>
   say(429, { reason, from: "relay" }, { "retry-after": String(seconds) });
-
-/**
- * Who may be behind an address, from one home or server to a whole provider. With IPv6 each home has more
- * addresses than anybody could count, which all start the same, and one server can have thousands of homes'.
- */
-export function networks(ip: string): [home: string, block: string, provider: string] {
-  if (!ip.includes(":")) {
-    const parts = ip.split(".");
-    return [ip, parts.slice(0, 3).join("."), parts.slice(0, 2).join(".")];
-  }
-  const [start = "", end] = ip.split("::");
-  const first = start ? start.split(":") : [];
-  const last = end ? end.split(":") : [];
-  const zeros = end === undefined ? [] : Array<string>(Math.max(0, 8 - first.length - last.length)).fill("0");
-  const all = [...first, ...zeros, ...last];
-  return [all.slice(0, 4).join(":"), all.slice(0, 3).join(":"), all.slice(0, 2).join(":")];
-}
 
 /** Null when it is too long, or no JSON object. */
 async function readBody(req: Request): Promise<Record<string, unknown> | null> {

@@ -12,7 +12,7 @@
     "binding": "ASSETS",
     "html_handling": "none",
     // The rest are files, which cost nothing to send
-    "run_worker_first": ["/", "/index.html", "/app.html", "/api/*", "!/api/images/*", "!/api/icons/*", "!/api/logos/*"]
+    "run_worker_first": ["/", "/api/*", "!/api/images/*", "!/api/icons/*", "!/api/logos/*"]
   },
   "routes": [
     { "pattern": "demo.board.systems", "custom_domain": true },
@@ -23,11 +23,18 @@
   "preview_urls": false,
   // Logs would say who was here
   "observability": { "enabled": false },
-  "durable_objects": { "bindings": [{ "name": "VISITOR", "class_name": "Visitor" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Visitor"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "VISITOR", "class_name": "Visitor" },
+      { "name": "DOOR", "class_name": "Door" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Visitor", "Door"] }],
   "kv_namespaces": [{ "binding": "KEPT" }],
   "ratelimits": [
-    { "name": "PER_VISITOR", "namespace_id": "4401", "simple": { "limit": 300, "period": 60 } },
-    { "name": "EVERYBODY", "namespace_id": "4402", "simple": { "limit": 6000, "period": 60 } }
-  ]
+    { "name": "PER_HOME", "namespace_id": "4401", "simple": { "limit": 300, "period": 60 } },
+    { "name": "PER_BLOCK", "namespace_id": "4402", "simple": { "limit": 1000, "period": 60 } }
+  ],
+  // Opening a board takes a tenth of that. Without a limit, one call may take 30 seconds and be paid for
+  "limits": { "cpu_ms": 3000 }
 }

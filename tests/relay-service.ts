@@ -13,7 +13,7 @@ mock.module("cloudflare:workers", () => ({
   },
 }));
 // Only once there is something by that name
-export const { default: worker, networks, Phone, Signer } = await import("../relay/src/index");
+export const { default: worker, Phone, Signer } = await import("../relay/src/index");
 
 /** What Cloudflare keeps for one object. */
 class Kept implements Storage {

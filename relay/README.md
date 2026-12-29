@@ -40,6 +40,18 @@ Whoever runs the service could change it to see which phone gets something, when
 
 The counts for a minute are Cloudflare's own, and each of its places has its own.
 
+## What it costs
+
+On Cloudflare's $5 plan, without what that includes, in December 2026: about 3 cents a day for a hundred phones with busy boards. The most that somebody could make of it:
+
+| | In a day |
+| --- | --- |
+| One phone's pass, used as often as it can be | 20 cents. A pass needs a real phone with the app |
+| Asking for passes for made-up phones | 20 cents. Nothing is kept for those |
+| Requests that are turned down | $0.32 a million, which nothing in here can stop |
+
+$20 is about 60 million requests that are turned down, or 700 every second for a whole day. Only a rule that Cloudflare applies before the service runs can stop those, and what it blocks is free. With one for more than 500 requests in 10 seconds, a single address can't cost more than $1.50 a day.
+
 ## What it answers
 
 | | |

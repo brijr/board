@@ -209,11 +209,13 @@ describe("the board that anybody can try", () => {
 
   test("a picture is looked at and forgotten", async () => {
     const { call, v } = visit();
-    const mine = new Uint8Array([...[...files.values()][0]!, 7, 7, 7]);
+    const mine = new Uint8Array(Buffer.concat([[...files.values()][0]!, Buffer.from("only mine ".repeat(10_000))]));
     const made = (await (await call("/api/images", "POST", mine)).json()) as { id: string; width: number };
     expect(made.width).toBeGreaterThan(0);
     const kept = v.hub.db.db.query("SELECT length(data) AS bytes FROM images WHERE id = ?1").get(made.id);
     expect(kept).toEqual({ bytes: 0 });
+    // Not in what SQLite has no use for any more either
+    expect(Buffer.from(v.save()).includes("only mine")).toBe(false);
     expect((await call(`/api/images/${made.id}`)).status).toBe(403);
   });
 

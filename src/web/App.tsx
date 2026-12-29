@@ -88,6 +88,8 @@ declare const __BOARD_BUILD__: string;
 const BUILD = typeof __BOARD_BUILD__ === "string" ? __BOARD_BUILD__ : "dev";
 /** How long the hub has to answer before the page says it can't be reached. */
 const ANSWER_WAIT_MS = 10_000;
+/** When the demo said that it is full, asking again so soon only makes it fuller. */
+const CLOSED_WAIT_MS = 5 * 60_000;
 /** How long there has to be no connection before the logo says so. The words next to it wait as long. */
 const LOST_AFTER_MS = 500;
 
@@ -112,6 +114,12 @@ export function App() {
   const [heard, setHeard] = useState(false);
   const heardAt = useRef(useMemo(readHeardAt, []));
   const [loadFailed, setLoadFailed] = useState(false);
+  /** Why the demo takes nobody right now, in its words. */
+  const [closed, setClosed] = useState<string | null>(null);
+  const isClosed = useRef(false);
+  isClosed.current = closed !== null;
+  const isDemo = useRef(false);
+  isDemo.current = state?.demo === true;
   const [scrolled, setScrolled] = useState(false);
   const [activeRepo, setRepo] = useState<string | null>(null);
   const [kind, setKind] = useState<PostKind | null>(null);
@@ -192,13 +200,18 @@ export function App() {
     setHeard(true);
     heardAt.current = Date.now();
     setLoadFailed(false);
+    setClosed(null);
   }, []);
 
   const fetchState = useCallback(async () => {
     try {
       const res = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS) });
       if (res.status === 401 && !inApp()) askToSignIn();
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const said = (await res.json().catch(() => null)) as { error?: string; closed?: boolean } | null;
+        setClosed(said?.closed ? (said.error ?? null) : null);
+        throw new Error(`HTTP ${res.status}`);
+      }
       takeState((await res.json()) as BoardState);
       return true;
     } catch {
@@ -256,7 +269,7 @@ export function App() {
       setConnected(on);
       clearTimeout(retry);
       // Board may take the call and never answer, or turn it down, and neither is tried again by itself
-      if (!on) retry = setTimeout(connect, ANSWER_WAIT_MS);
+      if (!on) retry = setTimeout(connect, isClosed.current ? CLOSED_WAIT_MS : ANSWER_WAIT_MS);
     };
 
     const connect = () => {
@@ -271,6 +284,8 @@ export function App() {
       next.onerror = () => {
         setLive(false);
         void checkSignedIn();
+        // The demo says why
+        if (isDemo.current) refresh();
       };
 
       next.addEventListener("state", (ev) => {
@@ -1196,6 +1211,7 @@ export function App() {
             </button>
             <HeaderLine
               offline={!connected && state !== null}
+              closed={closed}
               onRetry={() => void fetchState()}
               news={news}
               onNews={showNew}
@@ -1342,7 +1358,7 @@ export function App() {
             className="flex items-center justify-between gap-3 rounded-lg bg-muted/70 px-3 py-2 text-xs text-muted-foreground ring-1 ring-border"
             role="alert"
           >
-            <span>Could not reach Board.</span>
+            <span>{closed ?? "Could not reach Board."}</span>
             <Button variant="ghost" size="xs" onClick={() => void fetchState()}>
               Retry
             </Button>

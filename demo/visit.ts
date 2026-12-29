@@ -6,7 +6,8 @@ import { Database } from "bun:sqlite";
 import { handleApiRequest } from "../src/server/api";
 import { BoardDb } from "../src/server/db";
 import { BoardHub, byHuman, type HubEvent } from "../src/server/hub";
-import { sniffImage } from "../src/server/images";
+import { imageId } from "../src/server/image-files";
+import { type ImageInfo, sniffImage } from "../src/server/images";
 import { rejectCrossSite } from "../src/server/origin";
 import type { WhoCalls } from "../src/server/own-devices";
 import { PushSender } from "../src/server/push";
@@ -53,8 +54,13 @@ const WORKS: Array<[methods: string, path: RegExp]> = [
   ["DELETE", /^\/api\/push\/subscription$/],
 ];
 
+export const works = (method: string, pathname: string): boolean =>
+  WORKS.some(([methods, path]) => methods.split(" ").includes(method) && path.test(pathname));
+
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 export const refuse = (error: string, status = 403) => json({ error }, status);
+/** Nothing works any more for now. The page shows why, and doesn't ask again so soon. */
+export const closed = (error: string, status: number) => json({ error, closed: true }, status);
 export const NOT_HERE = "That doesn't work in the demo. It does on a Board of your own.";
 
 /** Whoever is here is the human. There are no devices to tell apart, so nothing has to be confirmed on one. */
@@ -115,10 +121,8 @@ export class Visit {
     });
     if (!kept) {
       board.atomic(() => {
-        for (const { id, mime, width, height } of Object.values(opts.pictures)) {
-          // Only what it is: the picture itself is a file next to the page. Two that were drawn the same are one
-          this.db.query("INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, x'')").run(id, minutesAgo(0, opts.since), mime, width, height);
-        }
+        // The pictures themselves are files next to the page
+        for (const { id, ...info } of Object.values(opts.pictures)) this.note(id, info as ImageInfo, opts.since);
         let n = 0;
         fill(this.hub, publicPosts, { now: opts.since, name: () => `demo${++n}`, picture: this.picture });
         this.t3.sync();
@@ -141,7 +145,7 @@ export class Visit {
   async handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const { method } = req;
-    if (!WORKS.some(([methods, path]) => methods.split(" ").includes(method) && path.test(url.pathname))) return refuse(NOT_HERE);
+    if (!works(method, url.pathname)) return refuse(NOT_HERE);
     const elsewhere = rejectCrossSite(req, this.hub.boardUrl);
     if (elsewhere) return refuse(elsewhere);
     if (url.pathname === "/api/access") return json({ addresses: [], you: null, entries: [] } satisfies AccessState);
@@ -166,15 +170,22 @@ export class Visit {
     return this.handle(new Request(`${this.hub.boardUrl}/api/events`, { headers: { "sec-fetch-site": "same-origin" } }));
   }
 
-  /** The agents can't look at a picture, so only what kind and size it is gets noted. */
+  /** What kind of picture it is, and never the picture: SQLite wouldn't wipe what is taken out again. */
+  private note(id: string, { mime, width, height }: ImageInfo, now = Date.now()): void {
+    this.db
+      .query("INSERT OR IGNORE INTO images (id, created_at, mime, width, height, data) VALUES (?1, ?2, ?3, ?4, ?5, x'')")
+      .run(id, minutesAgo(0, now), mime, width, height);
+  }
+
+  /** The agents can't look at a picture, so nothing more is needed. */
   private async lookAt(req: Request): Promise<Response> {
     const bytes = new Uint8Array(await req.arrayBuffer());
     const info = sniffImage(bytes);
     if (!info) return refuse("That isn't a PNG, JPEG, GIF or WebP image.", 400);
     // Of a large one, only the first part gets here
-    const image = this.hub.db.saveImage(bytes, info, null, req.headers.get("x-picture") ?? undefined);
-    this.db.query("UPDATE images SET data = x'' WHERE id = ?1").run(image.id);
-    return json({ ...image, url: `${this.hub.boardUrl}/api/images/${image.id}` }, 201);
+    const id = req.headers.get("x-picture") ?? imageId(bytes);
+    this.note(id, info);
+    return json({ id, width: info.width, height: info.height, url: `${this.hub.boardUrl}/api/images/${id}` }, 201);
   }
 
   /** The first time somebody looks at a new board, something comes in while they do. */

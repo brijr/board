@@ -2,7 +2,8 @@ import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { makePass, readPass } from "../relay/src/pass";
-import { networks, type SentToApple, startRelay, TOKEN, TOPIC, words, worker } from "./relay-service";
+import { networks } from "../src/shared/networks";
+import { type SentToApple, startRelay, TOKEN, TOPIC, words, worker } from "./relay-service";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
