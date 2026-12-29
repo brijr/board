@@ -94,6 +94,7 @@ const thread: Readers<T3Thread> = {
   lastRunOrdinal: (value) => (value === undefined ? undefined : typeof value === "number" ? value : null),
   latestAsk: maybeText,
   lastHumanMessageAt: maybeText,
+  humanMessageBeforeAt: maybeText,
   updatedAt: time(longAgo),
   pullRequests: list(pullRequest, "url"),
   pendingRequests: (value, said) => list(request, "id", { threadId: text(said.id) })(value),

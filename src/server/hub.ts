@@ -107,6 +107,10 @@ const DEFAULT_APPROVAL_COOLDOWN_MS = 10 * 60 * 1000;
 const DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES = 3;
 /** Turns finishing within 15 minutes of a direct human message are treated as interactive (subject to the grace window). */
 const INTERACTIVE_TURN_WINDOW_MS = 15 * 60 * 1000;
+/** Two messages of the human's this close together are a conversation, and they will be back for the answer. */
+const CONVERSATION_MS = 30 * 60 * 1000;
+/** How long they get to read and write back in one before a question there counts as left. */
+const CONVERSATION_GRACE_MS = 15 * 60 * 1000;
 
 export interface HubEvent {
   type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync" | "agent_event";
@@ -129,7 +133,7 @@ export interface BoardHubOptions {
   deliveryGaps?: number[];
   /** Coalesce per-thread tool approval alerts within this cooldown window (ms). */
   approvalCooldownMs?: number;
-  /** Suppress `t3stop` when the human sent a direct T3 message within this many minutes of the stop. */
+  /** How many minutes after a stop the human has to write back in T3 themselves before it alerts. */
   humanActiveWindowMinutes?: number;
 }
 
@@ -487,6 +491,7 @@ export class BoardHub {
             !isSubagentThreadId(t.id) &&
             !askedOnBoard.has(t.id) &&
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
+            !answeredAfterStop(t.lastHumanMessageAt, t.latestMessageAt || t.updatedAt) &&
             (t.latestMessageFull || t.latestMessage) &&
             nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
             !refersToBoard((t.latestMessageFull || t.latestMessage)!)
@@ -2549,8 +2554,10 @@ export class BoardHub {
    * active back-and-forth human chat. If the agent replied within 15 minutes of a
    * direct human message, we wait `humanActiveWindowMinutes` (default 3m) before
    * surfacing the unanswered question on the board — keeping live chat noise-free while
-   * still catching threads the human walked away from. Long unattended runs (>15m)
-   * and autonomous threads surface immediately.
+   * still catching threads the human walked away from. Somebody who has just written there
+   * twice is in a conversation, and reading an answer and writing back takes longer than that,
+   * so there it is 15 minutes. Long unattended runs (>15m) and autonomous threads surface
+   * immediately.
    */
   private isHumanActiveThread(t: T3Thread, nowMs: number): boolean {
     if (!t.lastHumanMessageAt || this.humanActiveWindowMinutes <= 0) return false;
@@ -2558,7 +2565,9 @@ export class BoardHub {
     const humanMs = Date.parse(t.lastHumanMessageAt);
     if (!Number.isFinite(stopMs) || !Number.isFinite(humanMs)) return false;
     if (stopMs - humanMs > INTERACTIVE_TURN_WINDOW_MS) return false;
-    return nowMs - stopMs < this.humanActiveWindowMinutes * 60_000;
+    const grace = this.humanActiveWindowMinutes * 60_000;
+    const talking = humanMs - Date.parse(t.humanMessageBeforeAt ?? "") <= CONVERSATION_MS;
+    return nowMs - stopMs < (talking ? Math.max(grace, CONVERSATION_GRACE_MS) : grace);
   }
 
   private sendMacosNotification(item: NeedsYouItem): void {
@@ -2598,10 +2607,10 @@ function stopAlertId(t: T3Thread): string {
   return `t3stop:${t.host}:${t.id}:msg:${digest}`;
 }
 
-/** Whether a question on the board for this thread was already answered/closed at or after this stop. */
-function answeredAfterStop(resolvedAt: string | undefined, stopUpdatedAt: string): boolean {
-  if (!resolvedAt) return false;
-  const resolvedMs = Date.parse(resolvedAt);
+/** Whether the human answered at or after this stop, on the board or in the thread itself. */
+function answeredAfterStop(answeredAt: string | null | undefined, stopUpdatedAt: string): boolean {
+  if (!answeredAt) return false;
+  const resolvedMs = Date.parse(answeredAt);
   const stopMs = Date.parse(stopUpdatedAt);
   return Number.isFinite(resolvedMs) && Number.isFinite(stopMs) && resolvedMs >= stopMs;
 }

@@ -243,6 +243,8 @@ export interface T3Thread {
   latestAsk?: string | null;
   /** When the human last sent a direct message in this thread (excludes Board replies and agent/system relays). */
   lastHumanMessageAt?: string | null;
+  /** The one of those before it, which tells a conversation from a task they left the thread with. */
+  humanMessageBeforeAt?: string | null;
   updatedAt: string;
   pullRequests: T3PullRequest[];
   pendingRequests: T3PendingRequest[];

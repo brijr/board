@@ -388,6 +388,7 @@ export class T3LocalReader {
         }
         let latestAsk: string | null = null;
         let lastHumanMessageAt: string | null = null;
+        let humanMessageBeforeAt: string | null = null;
         try {
           const userMsgs = userMsgQuery.all(t.thread_id) as Array<{
             created_at?: string | null;
@@ -401,7 +402,7 @@ export class T3LocalReader {
           }>;
           const ask = userMsgs.find((m) => typeof m.text === "string" && isAsk(m.text.trim()));
           if (ask?.text) latestAsk = ask.text.trim().replace(/\s+/g, " ").slice(0, 220);
-          const directHuman = userMsgs.find((m) =>
+          const [last, before] = userMsgs.filter((m) =>
             isDirectHumanMessage({
               text: m.text,
               createdBy: m.created_by,
@@ -412,9 +413,8 @@ export class T3LocalReader {
               hasScheduled: m.has_scheduled,
             })
           );
-          if (typeof directHuman?.created_at === "string" && directHuman.created_at) {
-            lastHumanMessageAt = directHuman.created_at;
-          }
+          lastHumanMessageAt = last?.created_at || null;
+          humanMessageBeforeAt = before?.created_at || null;
         } catch {
           // Non-fatal
         }
@@ -439,6 +439,7 @@ export class T3LocalReader {
           lastRunOrdinal,
           latestAsk,
           lastHumanMessageAt,
+          humanMessageBeforeAt,
           updatedAt: t.updated_at,
           pullRequests: prsByThread.get(t.thread_id) || [],
           pendingRequests: pendingByThread.get(t.thread_id) || [],

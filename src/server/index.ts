@@ -36,7 +36,7 @@ export interface StartServerOptions {
   deliveryGaps?: number[];
   /** Per-thread cooldown between tool-approval alerts (default 10 minutes). */
   approvalCooldownMs?: number;
-  /** Minutes after a direct human T3 message during which stop alerts are suppressed (default 15). */
+  /** Minutes the human has after a stop to write back in T3 themselves before it alerts (default 3, and 15 in a conversation). */
   humanActiveWindowMinutes?: number;
   /** Run automatic daily SQLite backups and retention pruning (default true for file DBs). */
   maintenance?: boolean;

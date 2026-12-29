@@ -317,6 +317,56 @@ describe("stop alert noise reduction", () => {
     }
   });
 
+  /** A thread that stopped on a question that many minutes ago, and when the human wrote there. */
+  const stopped = (id: string, stop: number, last: number | null, before: number | null, message = "m1") => {
+    const at = (minutes: number | null) => (minutes === null ? null : new Date(Date.now() - minutes * 60_000).toISOString());
+    return makeThread(id, {
+      runStatus: "completed", latestMessage: "The blue one is live. Want the green one too?", latestMessageId: `${id}-${message}`,
+      latestMessageAt: at(stop), updatedAt: at(stop)!, lastHumanMessageAt: at(last), humanMessageBeforeAt: at(before),
+    });
+  };
+  const board = () => {
+    const running = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
+    const alerts: string[] = [];
+    running.hub.subscribe((e) => {
+      const item = e.data as NeedsYouItem;
+      if (e.type === "needs_you" && item.kind === "t3-request") alerts.push(item.threadId);
+    });
+    return { running, alerts };
+  };
+
+  test("somebody who is writing in a thread has 15 minutes to read and write back", () => {
+    const { running, alerts } = board();
+    try {
+      syncThreads(running.hub, [
+        stopped("talking", 14, 16, 24),
+        stopped("left-talking", 16, 18, 26),
+        // Gave it a task and went
+        stopped("one-task", 4, 6, null),
+        stopped("another-task", 4, 6, 60),
+        // Wrote long before it was done
+        stopped("long-turn", 1, 20, 25),
+      ]);
+      expect(alerts.sort()).toEqual(["another-task", "left-talking", "long-turn", "one-task"]);
+    } finally {
+      running.stop();
+    }
+  });
+
+  test("a question that was answered in T3 itself never alerts, also when nothing was said after it", () => {
+    const { running, alerts } = board();
+    try {
+      syncThreads(running.hub, [stopped("answered", 5, 4, 30)]);
+      expect(alerts).toEqual([]);
+      expect(running.hub.getState().needsYou).toEqual([]);
+      // Its next question is a new one
+      syncThreads(running.hub, [stopped("answered", 3.5, 4, null, "m2")]);
+      expect(alerts).toEqual(["answered"]);
+    } finally {
+      running.stop();
+    }
+  });
+
   test("answering a question on the board for a stopped thread does not immediately trigger a spurious t3stop alert", () => {
     const running = startBoardServer({
       port: 0,
@@ -555,6 +605,10 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       "INSERT INTO orchestration_v2_projection_messages VALUES ('a1', 't-human', 'assistant', '2026-12-02T10:02:10.000Z', '2026-12-02T10:02:15.000Z', ?)"
     ).run(JSON.stringify({ text: "Want me to wire that up?" }));
 
+    db.query(
+      "INSERT INTO orchestration_v2_projection_messages VALUES ('u0', 't-human', 'user', '2026-12-02T09:50:00.000Z', '2026-12-02T09:50:00.000Z', ?)"
+    ).run(JSON.stringify({ createdBy: "user", creationSource: "web", text: "hi" }));
+
     // Thread 2: purely automated thread (only scheduled + PR watch messages)
     db.query(
       "INSERT INTO orchestration_v2_projection_threads VALUES ('t-auto', 'p', 'Watcher', 'claudeAgent', '2026-12-02T10:04:00.000Z', NULL, NULL, '{}')"
@@ -580,6 +634,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       expect(human.latestMessageAt).toBe("2026-12-02T10:02:15.000Z");
       expect(human.lastRunOrdinal).toBe(12);
       expect(human.lastHumanMessageAt).toBe("2026-12-02T10:00:00.000Z");
+      expect(human.humanMessageBeforeAt).toBe("2026-12-02T09:50:00.000Z");
 
       expect(auto.latestMessageId).toBe("a2");
       expect(auto.latestMessageAt).toBe("2026-12-02T10:03:55.000Z");
