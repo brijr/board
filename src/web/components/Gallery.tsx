@@ -5,6 +5,7 @@ import { cn } from "cn";
 import type { PostImage } from "../../shared/types";
 import { haptic } from "../haptics";
 import { useCover } from "../tabs";
+import { type Zoom, ZOOM_EASING, watchZoom } from "../zooming";
 
 const src = (image: PostImage) => `/api/images/${image.id}`;
 
@@ -32,7 +33,6 @@ const frame =
   "after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-border after:ring-inset";
 
 const ZOOM_MS = 340;
-const ZOOM_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** The keyframe that makes a full picture look like its thumbnail, crop, corners and all. */
@@ -50,6 +50,19 @@ function asThumb(rest: DOMRect, thumb: DOMRect, image: PostImage): Keyframe {
 }
 
 const FULL: Keyframe = { transform: "translate(0px, 0px) scale(1)", clipPath: "inset(0px 0px 0px 0px round 6px)" };
+
+/** Decodes a picture in full before you zoom in on it, which would hold that up. */
+const decodeWhole = (img?: HTMLImageElement) => void img?.decode().then(() => (img.decoding = "sync"), () => {});
+
+/** What the arrow keys show more of. */
+const ARROWS: Record<string, [x: number, y: number]> = {
+  ArrowLeft: [1, 0],
+  ArrowRight: [-1, 0],
+  ArrowUp: [0, 1],
+  ArrowDown: [0, -1],
+};
+const ARROW_STEP = 80;
+const KEY_ZOOM = 1.5;
 
 const inView = (r: DOMRect) =>
   r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
@@ -199,7 +212,7 @@ export function Gallery({
   );
 }
 
-/** The pictures full screen: swipe or use the arrow keys between them. */
+/** The pictures full screen: swipe or use the arrow keys between them, and zoom in to read them. */
 function Viewer({
   images,
   start,
@@ -216,6 +229,11 @@ function Viewer({
   const [at, setAt] = useState(0);
   const [dragY, setDragY] = useState(0);
   const drag = useRef({ active: false, locked: false, startX: 0, startY: 0, lastY: 0, lockTime: 0 });
+
+  const safe = useRef<HTMLDivElement>(null);
+  const zoom = useRef<Zoom | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const [said, setSaid] = useState("");
 
   const [closing, setClosing] = useState(false);
   const hiddenThumb = useRef<HTMLElement | null>(null);
@@ -235,14 +253,31 @@ function Viewer({
       el.scrollLeft = start * el.clientWidth;
       setAt(start);
       setClosing(false);
+      setZoomed(false);
+      setSaid("");
+      const watched = watchZoom(el, {
+        safe: safe.current!,
+        onTake: () => {
+          drag.current.active = false;
+          setDragY(0);
+        },
+        onChange: setZoomed,
+        onRest: (scale) => setSaid(scale > 1 ? `Zoomed in ${Number(scale.toFixed(1))} times` : "Zoomed out"),
+      });
+      zoom.current = watched;
       const thumb = frames.current[start];
       const img = el.querySelectorAll("img")[start];
-      if (!thumb || !img || reducedMotion()) return;
-      const from = thumb.getBoundingClientRect();
-      const rest = img.getBoundingClientRect();
-      if (rest.width === 0 || !inView(from)) return;
-      hideThumb(thumb);
-      img.animate([asThumb(rest, from, images[start]!), FULL], { duration: ZOOM_MS, easing: ZOOM_EASING });
+      decodeWhole(img);
+      const from = thumb?.getBoundingClientRect();
+      const rest = img?.getBoundingClientRect();
+      if (thumb && img && from && rest && rest.width > 0 && inView(from) && !reducedMotion()) {
+        hideThumb(thumb);
+        img.animate([asThumb(rest, from, images[start]!), FULL], { duration: ZOOM_MS, easing: ZOOM_EASING });
+      }
+      return () => {
+        watched.stop();
+        zoom.current = track.current = null;
+      };
     },
     // The pictures of a post don't change while one is open
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -263,6 +298,7 @@ function Viewer({
     };
     if (!el || !img || !thumb || reducedMotion()) return done();
     const now = img.getBoundingClientRect();
+    zoom.current?.stop();
     img.getAnimations().forEach((a) => a.cancel());
     // The strip follows along to the picture you swiped to
     const strip = thumb.parentElement;
@@ -273,6 +309,8 @@ function Viewer({
     if (!inView(to)) return done();
     el.style.transition = "none";
     el.style.transform = "none";
+    // As large as it was drawn when you had zoomed in, so it stays sharp on its way
+    img.style.transform = "none";
     const rest = img.getBoundingClientRect();
     hideThumb(thumb);
     setClosing(true);
@@ -289,12 +327,13 @@ function Viewer({
     const el = track.current;
     if (!el) return;
     const next = Math.max(0, Math.min(images.length - 1, i));
+    zoom.current?.reset();
     const reduced = instant || matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ left: next * el.clientWidth, behavior: reduced ? "instant" : "smooth" });
   };
 
   const onTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (e.touches.length !== 1 || zoom.current?.on) return;
     const t = e.touches[0]!;
     drag.current = { active: true, locked: false, startX: t.clientX, startY: t.clientY, lastY: 0, lockTime: 0 };
   };
@@ -343,8 +382,11 @@ function Viewer({
   };
 
   const many = images.length > 1;
-  const control =
-    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-[scale,background-color,opacity] duration-(--duration-state) ease-(--easing-state) hover:bg-white/20 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-white/50";
+  const control = cn(
+    "flex size-10 items-center justify-center rounded-full bg-white/10 text-white outline-none backdrop-blur-sm transition-[scale,background-color,opacity] duration-(--duration-state) ease-(--easing-state) hover:bg-white/20 active:scale-[0.97] focus-visible:ring-3 focus-visible:ring-white/50",
+    // Over the picture, which is often white
+    zoomed && "bg-black/55 hover:bg-black/70"
+  );
   const backdropOpacity = dragY > 0 ? Math.max(0.25, 1 - dragY / 320) : 1;
 
   return (
@@ -359,13 +401,27 @@ function Viewer({
           />
         }
         onKeyDown={(e) => {
-          if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          const arrow = ARROWS[e.key];
+          if (arrow && zoom.current?.on) {
             e.preventDefault();
-            go(at + (e.key === "ArrowRight" ? 1 : -1), true);
+            zoom.current.move(arrow[0] * ARROW_STEP, arrow[1] * ARROW_STEP);
+          } else if (arrow?.[0]) {
+            e.preventDefault();
+            go(at - arrow[0], true);
+          } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            // With one of those they are the browser's own
+            if (e.key === "+" || e.key === "=") zoom.current?.by(KEY_ZOOM);
+            else if (e.key === "-") zoom.current?.by(1 / KEY_ZOOM);
+            else if (e.key === "0") zoom.current?.reset();
           }
         }}
-        className="top-0 left-0 block size-full max-h-none max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none bg-transparent p-0 text-white shadow-none sm:max-w-none data-starting-style:scale-100 data-starting-style:opacity-100 data-ending-style:scale-100"
+        className="touch-pan-x top-0 left-0 block size-full max-h-none max-w-none translate-x-0 translate-y-0 overflow-hidden rounded-none bg-transparent p-0 text-white shadow-none sm:max-w-none data-starting-style:scale-100 data-starting-style:opacity-100 data-ending-style:scale-100"
       >
+        <div
+          ref={safe}
+          aria-hidden="true"
+          className="invisible absolute pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+        />
         <DialogTitle className="sr-only">{many ? `Image ${at + 1} of ${images.length}` : "Image"}</DialogTitle>
         <div
           ref={placed}
@@ -375,7 +431,10 @@ function Viewer({
           onTouchCancel={finishDrag}
           onScroll={(e) => {
             const el = e.currentTarget;
-            setAt(Math.round(el.scrollLeft / el.clientWidth));
+            const now = Math.round(el.scrollLeft / el.clientWidth);
+            if (now === at || zoom.current?.on) return;
+            setAt(now);
+            decodeWhole(el.querySelectorAll("img")[now]);
           }}
           style={
             closing
@@ -388,6 +447,7 @@ function Viewer({
           }
           className={cn(
             "flex size-full snap-x snap-mandatory overflow-x-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            zoomed ? "cursor-grab touch-none data-fits:cursor-zoom-out data-moving:cursor-grabbing" : "touch-pan-x",
             dragY === 0 && !closing && "transition-transform duration-(--duration-overlay) ease-(--easing-enter) motion-reduce:transition-none"
           )}
         >
@@ -395,8 +455,8 @@ function Viewer({
             <div
               key={image.id}
               // A tap beside the picture closes it
-              onClick={(e) => e.target === e.currentTarget && close()}
-              className="flex size-full shrink-0 snap-center items-center justify-center pt-16 pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(4rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:px-16"
+              onClick={(e) => e.target === e.currentTarget && !zoom.current?.moved && close()}
+              className="flex size-full shrink-0 snap-center items-center justify-center overflow-clip pt-16 pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(4rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] sm:px-16"
             >
               <img
                 src={src(image)}
@@ -404,7 +464,10 @@ function Viewer({
                 width={image.width}
                 height={image.height}
                 decoding="async"
-                className="max-h-full w-auto max-w-full origin-top-left rounded-md object-contain -outline-offset-1 outline-1 outline-white/12"
+                className={cn(
+                  "max-h-full w-auto max-w-full origin-top-left rounded-md object-contain -outline-offset-1 outline-1 outline-white/12",
+                  !zoomed && "cursor-zoom-in"
+                )}
               />
             </div>
           ))}
@@ -415,11 +478,32 @@ function Viewer({
             closing && "opacity-0"
           )}
         >
-          <span className="pl-2 text-[15px] tabular-nums text-white/80">{many && `${at + 1} / ${images.length}`}</span>
-          <button type="button" aria-label="Close" onClick={close} className={cn(control, "pointer-events-auto")}>
-            <XIcon className="size-5" />
-          </button>
+          <span
+            className={cn(
+              "pl-2 text-[15px] tabular-nums text-white/80 transition-opacity duration-(--duration-state)",
+              zoomed && "opacity-0"
+            )}
+          >
+            {many && `${at + 1} / ${images.length}`}
+          </span>
+          <div className="pointer-events-auto flex flex-row-reverse items-center gap-2">
+            <button type="button" aria-label="Close" onClick={close} className={control}>
+              <XIcon className="size-5" />
+            </button>
+            {/* For a screen reader, and for a keyboard, which sees it once it gets there */}
+            <button
+              type="button"
+              aria-keyshortcuts="Plus - 0"
+              onClick={() => zoom.current?.toggle()}
+              className={cn(control, "sr-only text-[15px] focus-visible:not-sr-only focus-visible:h-10 focus-visible:px-4")}
+            >
+              {zoomed ? "Zoom out" : "Zoom in"}
+            </button>
+          </div>
         </div>
+        <span role="status" className="sr-only">
+          {said}
+        </span>
         {many && !closing && (
           <>
             <button
