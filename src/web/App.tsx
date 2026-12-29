@@ -1051,13 +1051,23 @@ export function App() {
           style={{ top: inApp() ? 0 : "env(safe-area-inset-top, 0px)" }}
         />
         <div
-          className="relative z-10 mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3"
+          className={cn(
+            "relative z-10 mx-auto flex h-13 max-w-[680px] items-center justify-between gap-3",
+            // Beside the project there isn't room for the keys as well as what Board has to say
+            !page && "has-data-line:[&_kbd]:hidden has-data-offline:[&_kbd]:hidden"
+          )}
           style={{
             paddingRight: "calc(var(--board-page-x) + env(safe-area-inset-right, 0px))",
             paddingLeft: "calc(var(--board-page-x) + env(safe-area-inset-left, 0px))",
           }}
         >
-          <div className="group/brand flex min-w-0 shrink-[9999] items-center gap-1.5 has-data-line:min-w-40">
+          <div
+            className={cn(
+              "group/brand flex min-w-0 shrink-[9999] items-center gap-1.5 has-data-line:min-w-40",
+              // The project's name gives way first. A long message takes a second line before that.
+              !page && "sm:max-w-58 sm:shrink-0"
+            )}
+          >
             <button
               type="button"
               onClick={() => {
@@ -1067,7 +1077,7 @@ export function App() {
                 }
               }}
               className={cn(
-                "board-brand inline-flex items-center gap-1.5 rounded-md transition-[scale] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "board-brand inline-flex items-center gap-1.5 rounded-md sm:shrink-0 transition-[scale] duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                 scrolled ? "cursor-pointer active:scale-[0.97]" : "cursor-default"
               )}
             >

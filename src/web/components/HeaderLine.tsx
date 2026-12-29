@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "../haptics";
@@ -8,6 +8,8 @@ import { Button } from "./ui/button";
 const SHOW_MS = 4000;
 /** What went wrong takes longer to read. */
 const BAD_MS = 9000;
+/** Opening Board or coming back to it is without a connection for a moment, and that isn't worth saying. */
+const OFFLINE_MS = 500;
 
 interface HeaderLineProps {
   offline: boolean;
@@ -20,7 +22,14 @@ interface HeaderLineProps {
 }
 
 /** The one line in the header where Board says something. On a phone it takes the place of the name. */
-export function HeaderLine({ offline, onRetry, news, onNews, onLost }: HeaderLineProps) {
+export function HeaderLine({ offline: isOffline, onRetry, news, onNews, onLost }: HeaderLineProps) {
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (!isOffline) return setOffline(false);
+    const timer = setTimeout(() => setOffline(true), OFFLINE_MS);
+    return () => clearTimeout(timer);
+  }, [isOffline]);
+
   const top = useTopNotice();
   const notice = top?.kind === "update" && (offline || news) ? undefined : top;
   const { id, kind, text, bad, about } = notice ?? {};
@@ -52,7 +61,7 @@ export function HeaderLine({ offline, onRetry, news, onNews, onLost }: HeaderLin
         <Button
           variant="ghost"
           size="xs"
-          className="relative top-px shrink-0 text-[13px] pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-3"
+          className="relative top-px shrink-0 text-[13px] sm:-mr-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-3"
           aria-label={about && `${action.label}, ${about}`}
           onClick={action.run}
         >
@@ -60,7 +69,11 @@ export function HeaderLine({ offline, onRetry, news, onNews, onLost }: HeaderLin
         </Button>
       )}
       {!notice && offline && (
-        <span className="board-late ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground" role="status">
+        <span
+          data-offline=""
+          className="ml-1 flex min-w-0 items-center gap-1 truncate text-[13px] text-muted-foreground animate-in fade-in sm:-mr-2"
+          role="status"
+        >
           {/* On the narrowest phones the light says it alone */}
           <span className="truncate max-[359px]:sr-only">Reconnecting…</span>
           <Button variant="ghost" size="xs" onClick={onRetry}>
