@@ -21,7 +21,7 @@ import type {
   T3ActionRequest,
 } from "../shared/types";
 import { normalizeHookEvents, VALID_HOOK_EVENTS } from "./db";
-import { taskStatus, type BoardHub } from "./hub";
+import { byHuman, taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
@@ -788,8 +788,10 @@ export async function handleApiRequest(
     const checksOff = onBoard && reply.resolve && reply.message === DONE && post !== null && isTask(post);
     // On another device too, which comes to the same
     if (checksOff && post.resolvedAt && post.replies.at(-1)?.message === DONE) return json(post);
-    // Nothing else can happen between this and storing the reply. What you wrote on a task since doesn't undo it
-    const late = seen && hub.lateForPost(postId, checksOff ? { ...seen, replies: post.replies.map((r) => r.id) } : seen);
+    // What you wrote on a task since doesn't undo that you did it. Putting it back does
+    const putBack = checksOff && post.replies.some((r) => byHuman(r) && r.message === NOT_DONE && !seen?.replies?.includes(r.id));
+    // Nothing else can happen between this and storing the reply
+    const late = seen && hub.lateForPost(postId, checksOff && !putBack ? { ...seen, replies: post.replies.map((r) => r.id) } : seen);
     if (late) return json({ error: late }, 409);
     const result = hub.createReply(
       {

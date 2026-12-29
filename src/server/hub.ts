@@ -113,7 +113,7 @@ export interface BoardHubOptions {
   humanActiveWindowMinutes?: number;
 }
 
-const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
+export const byHuman = (r: Reply) => r.source === "human" || r.source === "cli";
 
 /** How an agent is told what was written on its post. A task it left isn't a question it asked, unless it was one. */
 function replyWords(post: Post): { did: string; about: string; reply: string } {

@@ -231,6 +231,25 @@ describe("checking off", () => {
     expect((await b.human("POST", `/api/posts/${other}/replies`, { message: DONE, author: "you", source: "human", resolve: true, key: newKey(), seen })).status).toBe(409);
   });
 
+  test("one checked off on a phone without a connection stays open when it was put back since", async () => {
+    const b = start();
+    const { id } = (await b.agentAdds()).body;
+    const late = (seen: string[]) =>
+      b.human("POST", `/api/posts/${id}/replies`, { message: DONE, author: "you", source: "human", resolve: true, key: newKey(), seen: { open: true, replies: seen } });
+    await b.check(id);
+    const back = newKey();
+    await b.reopen(id, back);
+    const refused = { status: 409, body: { error: `You already wrote “${NOT_DONE}”.` } };
+    expect(await late([])).toMatchObject(refused);
+    // What they wrote after that is no sign that it was done
+    await b.human("POST", `/api/posts/${id}/replies`, { message: "On Friday", author: "you", source: "human", key: newKey() });
+    expect((await late([])).status).toBe(409);
+    expect(b.open()).toEqual(["Sign the lease"]);
+    // This one knew that it was put back
+    expect((await late([`rep_${back}`])).status).toBe(201);
+    expect(b.open()).toEqual([]);
+  });
+
   test("putting it back tells its agent so, once, and it can be done again", async () => {
     const b = start();
     const { id } = (await b.agentAdds()).body;
