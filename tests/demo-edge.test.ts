@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { Door, FIRST, MOST } from "../demo/door";
 import { edge, type Env } from "../demo/edge";
 import { MOST_BYTES, MOST_IN_ALL, Visit } from "../demo/visit";
@@ -600,4 +601,10 @@ describe("what the demo costs", () => {
     await boards.get(id)!.board.alarm();
     expect(storage.kept.size).toBe(1);
   });
+});
+
+test("on Cloudflare no file of Board thinks it was started by itself", () => {
+  // They are one file there, which is the one that is started. Cloudflare refuses it if the part for that runs
+  const config = readFileSync(new URL("../demo/wrangler.jsonc", import.meta.url), "utf8");
+  expect(Bun.JSONC.parse(config)).toMatchObject({ define: { "import.meta.main": "false" } });
 });

@@ -6,6 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   // The same SQLite, which Cloudflare's servers can run
   "alias": { "bun:sqlite": "./sqlite.ts" },
+  // Some of Board's files do something else when they are started by themselves. Here all are one file, which
+  // is always the one that is started. `wrangler dev` doesn't show that: it starts a file of its own
+  "define": { "import.meta.main": "false" },
   "build": { "command": "bun ../scripts/build-demo.ts" },
   "assets": {
     "directory": "../dist/demo-site/site",
