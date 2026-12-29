@@ -30,11 +30,11 @@ final class Answers {
         queue = AnswerQueue(
             file: Kept.answers.file,
             send: { answer in
-                guard let board = Store.board else { return .unreachable }
+                guard let board = answer.board else { return .unreachable }
                 return await Board(url: board).send(answer)
             },
             wasSent: { answer in
-                guard let board = Store.board else { return nil }
+                guard let board = answer.board else { return nil }
                 return await Board(url: board).wasSent(answer.key)
             }
         )
@@ -47,6 +47,8 @@ final class Answers {
     private func tapped(_ answer: Answer) async {
         // It may be tapped again before the widget has changed
         guard let tag = answer.tag, !given.contains(answer.to) else { return }
+        // The widget still showed another board
+        guard answer.isHere else { return await give(answer) }
         onWidget.insert(tag)
         given.append(answer.to)
         Task {
@@ -83,7 +85,9 @@ final class Answers {
     func give(_ answer: Answer) async {
         let tapped = answer.tag.map(onWidget.contains) ?? false
         await queue.add(answer)
-        await Alerts.mark(answer.tag, answered: true, last: tapped ? .init(text: answer.text, outcome: .sending) : nil)
+        if answer.isHere {
+            await Alerts.mark(answer.tag, answered: true, last: tapped ? .init(text: answer.text, outcome: .sending) : nil)
+        }
         let task = UIApplication.shared.beginBackgroundTask()
         defer { UIApplication.shared.endBackgroundTask(task) }
 
@@ -106,9 +110,9 @@ final class Answers {
         await queue.waiting.contains { $0.key == answer.key }
     }
 
-    /// Tries all that wait.
-    func flush() async {
-        for (answer, heard) in await queue.flush() { await finish(answer, heard) }
+    /// Tries all that wait, but for those of the board that it is `leaving` alone.
+    func flush(leaving: URL? = nil) async {
+        for (answer, heard) in await queue.flush(leaving: leaving) { await finish(answer, heard) }
     }
 
     /// The page has these now, and sends them itself.
@@ -118,12 +122,11 @@ final class Answers {
         if !keys.isEmpty { WidgetCenter.shared.reloadAllTimelines() }
     }
 
-    /// What iOS still has goes to the old address.
+    /// What is on its way still goes to the board it was for. The widget now has another to show.
     func boardChanged() {
-        Task {
-            await later.cancelAll()
-            await flush()
-        }
+        onWidget = []
+        given = []
+        Task { await flush() }
     }
 
     // MARK: What became of it
@@ -144,8 +147,10 @@ final class Answers {
             await clear(answer.key)
             // It may have closed, and then it must not come back
             await Alerts.refresh()
-            await Alerts.mark(answer.tag, answered: false)
-            if !told { await Say.this("Not sent", "You answered “\(answer.text)”. \(why)", id: answer.key, item: answer.id, hasToBeRead: true) }
+            if answer.isHere { await Alerts.mark(answer.tag, answered: false) }
+            if !told {
+                await Say.this("Not sent", "You answered “\(answer.text)”. \(why)", id: answer.key, item: answer.isHere ? answer.id : nil, hasToBeRead: true)
+            }
         }
         // The widget said that it was waiting
         if answer.age > Self.tellAfter { WidgetCenter.shared.reloadAllTimelines() }
@@ -164,7 +169,7 @@ final class Answers {
         WidgetCenter.shared.reloadAllTimelines()
         await Say.this(
             "Not sent yet", "“\(answer.text)” goes out by itself once Board can be reached. Open Board to send it sooner.",
-            id: answer.key, item: answer.id)
+            id: answer.key, item: answer.isHere ? answer.id : nil)
     }
 
     // MARK: With the app closed
@@ -173,7 +178,7 @@ final class Answers {
 
     /// Leaves it to iOS. `after` a try that failed it waits a little longer each time.
     private func sendLater(_ answer: Answer, after wait: TimeInterval = 0) async {
-        guard let board = Store.board, let request = try? Board(url: board).posting(answer) else { return }
+        guard let board = answer.board, let request = try? Board(url: board).posting(answer) else { return }
         let file = Self.body(answer.key)
         do {
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)

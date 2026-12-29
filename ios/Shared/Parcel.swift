@@ -13,13 +13,15 @@ struct Parcel: Outgoing, Equatable {
 
     var key: String
     var at: Double
+    var board: URL?
     var to: Agent
     var text: String
     var pictures: [Picture]
 
-    init(_ text: String, pictures: [Picture] = [], to: Agent, key: String? = nil, now: Date = .now) {
-        self.key = key ?? Self.newKey(now)
+    init(_ text: String, pictures: [Picture] = [], to: Agent, on board: URL? = Store.board, now: Date = .now) {
+        key = Self.newKey(now)
         at = Self.milliseconds(now)
+        self.board = board
         self.to = to
         self.text = text
         self.pictures = pictures
@@ -48,13 +50,14 @@ final class Parcels {
     let queue: Outbox<Parcel>
     private let kept: Kept<[Parcel]>
     private let folder: URL
-    private let server: @Sendable () -> Board?
+    private let server: @Sendable (URL) -> Board
     private let say: Say
     private var laters: [(id: String, later: Later)] = []
 
     init(
         kept: Kept<[Parcel]> = .parcels, folder: URL = Parcel.folder,
-        server: @escaping @Sendable () -> Board? = { Store.board.map { Board(url: $0) } },
+        server: @escaping @Sendable (URL) -> Board = { Board(url: $0) },
+        on board: @escaping @Sendable () -> URL? = { Store.board },
         say: Say = Say()
     ) {
         self.kept = kept
@@ -64,10 +67,14 @@ final class Parcels {
         queue = Outbox(
             file: kept.file,
             send: { parcel in
-                guard let server = server() else { return .unreachable }
-                return await server.send(parcel, from: folder) { kept.isUp($0, of: parcel.key) }
+                guard let board = parcel.board else { return .unreachable }
+                return await server(board).send(parcel, from: folder) { kept.isUp($0, of: parcel.key) }
             },
-            wasSent: { await server()?.wasSent($0.key) }
+            wasSent: { parcel in
+                guard let board = parcel.board else { return nil }
+                return await server(board).wasSent(parcel.key)
+            },
+            board: board
         )
     }
 
@@ -150,7 +157,7 @@ final class Parcels {
 
     /// Has iOS send the first part that Board doesn't have.
     private func sendLater(_ parcel: Parcel, after wait: TimeInterval) async {
-        guard let later = laters.first?.later, let server = server() else { return }
+        guard let later = laters.first?.later, let server = parcel.board.map(server) else { return }
         let picture = parcel.pictures.first { !$0.isUp }
         let name = [parcel.key, picture?.id].compactMap(\.self).joined(separator: " ")
         await later.cancel(parcel.key, except: name)

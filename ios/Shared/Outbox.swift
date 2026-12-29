@@ -6,6 +6,8 @@ protocol Outgoing: Codable, Sendable {
     var key: String { get }
     /// When it was tapped, in milliseconds.
     var at: Double { get }
+    /// The board it is for, and no other gets it. Nil from a version of the app that didn't note it.
+    var board: URL? { get set }
 }
 
 extension Outgoing {
@@ -29,9 +31,31 @@ enum Heard: Equatable, Sendable {
     case refused(String)
 }
 
+extension Kept {
+    /// All there are. One that names no board is for the one that is set `now`, as `Store.board` sees to.
+    func all<Item: Outgoing>(now: () -> URL? = { Store.board }) -> [Item] where Value == [Item] {
+        // First this: the phone may move on before the file is read, which then says it
+        let now = now()
+        return read().map { item in
+            var item = item
+            item.board = item.board ?? now
+            return item
+        }
+    }
+
+    /// Notes whose they are on those that don't say, before the phone moves on.
+    func belong<Item: Outgoing>(to board: URL?) where Value == [Item] {
+        guard let board, read().contains(where: { $0.board == nil }) else { return }
+        _ = try? change { items in
+            for i in items.indices where items[i].board == nil { items[i].board = board }
+        }
+    }
+}
+
 /// Keeps things on this phone until Board has them, by the rules of src/web/queue.ts: each goes out under
 /// the key it got at the tap, oldest first, by itself for 12 hours and no longer. Two of these can share a
-/// file, also from two processes. Both may then send the same thing, which its key makes one.
+/// file, also from two processes. Both may then send the same thing, which its key makes one. What waits
+/// for a board that the phone has left still goes there.
 actor Outbox<Item: Outgoing> {
     static var keep: TimeInterval { 12 * 3600 }
 
@@ -41,6 +65,8 @@ actor Outbox<Item: Outgoing> {
     private let send: @Sendable (Item) async -> Heard
     /// Whether Board has one, or nil when it can't be asked.
     private let wasSent: @Sendable (Item) async -> Bool?
+    /// The one the phone is on.
+    private let board: @Sendable () -> URL?
     private let now: @Sendable () -> Date
     private var going: Set<String> = []
 
@@ -48,15 +74,17 @@ actor Outbox<Item: Outgoing> {
         file: URL,
         send: @escaping @Sendable (Item) async -> Heard,
         wasSent: @escaping @Sendable (Item) async -> Bool?,
+        board: @escaping @Sendable () -> URL? = { Store.board },
         now: @escaping @Sendable () -> Date = { .now }
     ) {
         kept = Kept(file: file, empty: [])
         self.send = send
         self.wasSent = wasSent
+        self.board = board
         self.now = now
     }
 
-    var waiting: [Item] { kept.read() + unkept }
+    var waiting: [Item] { kept.all(now: board) + unkept }
 
     /// Keeps one. Call before it is first sent.
     func add(_ item: Item) {
@@ -74,10 +102,22 @@ actor Outbox<Item: Outgoing> {
         return remove([key]) ? heard : .sent
     }
 
-    /// Tries all that wait, until one can't be sent.
-    func flush() async -> [(Item, Heard)] {
+    /// Tries all that wait, but for those of the board that it is `leaving` alone.
+    func flush(leaving: URL? = nil) async -> [(Item, Heard)] {
+        let boards = Set(waiting.compactMap(\.board)).filter { $0 != leaving }
+        // One that is away doesn't hold up the others
+        return await withTaskGroup(of: [(Item, Heard)].self) { group in
+            for board in boards { group.addTask { await self.flush(for: board) } }
+            var done: [(Item, Heard)] = []
+            for await some in group { done += some }
+            return done
+        }
+    }
+
+    /// Until one can't be sent.
+    private func flush(for board: URL) async -> [(Item, Heard)] {
         var done: [(Item, Heard)] = []
-        for item in waiting.sorted(by: { $0.at < $1.at }) where !going.contains(item.key) {
+        for item in waiting.filter({ $0.board == board }).sorted(by: { $0.at < $1.at }) where !going.contains(item.key) {
             // Another one got it there meanwhile
             guard waiting.contains(where: { $0.key == item.key }) else { continue }
             let heard = await deliver(item.key)
@@ -106,6 +146,8 @@ actor Outbox<Item: Outgoing> {
         switch await wasSent(item) {
         case true?: .sent
         case false?: .refused("That was over 12 hours ago, so it didn’t go out by itself.")
+        // The phone has left that board, and nobody knows whether it ever comes back
+        case nil where item.board != board(): .refused("That was over 12 hours ago, and the Board it was for can’t be reached.")
         case nil: .unreachable
         }
     }

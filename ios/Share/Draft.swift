@@ -28,7 +28,9 @@ final class Draft {
 
     @ObservationIgnored private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
 
-    let isSetUp = Store.board != nil
+    /// The agents are there, also when the phone moves on meanwhile.
+    private let board = Store.board
+    var isSetUp: Bool { board != nil }
 
     init() { show(Agent.kept.read()) }
 
@@ -40,7 +42,7 @@ final class Draft {
     func findAgents() async {
         guard isSetUp else { return }
         do {
-            show(try await Agent.refresh())
+            show(try await Agent.refresh(on: board))
             problem = agents.isEmpty ? "No agents are running in T3 right now." : nil
         } catch {
             if agents.isEmpty { problem = (error as? Board.Failure)?.errorDescription ?? "Can’t reach Board, and this phone doesn’t know your agents yet." }
@@ -94,7 +96,7 @@ final class Draft {
     func packed() -> Parcel? {
         guard canSend, let agent = agents.first(where: { $0.id == to }) else { return nil }
         let text = [line.trimmingCharacters(in: .whitespacesAndNewlines), words ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        var parcel = Parcel(text, to: agent)
+        var parcel = Parcel(text, to: agent, on: board)
         try? FileManager.default.createDirectory(at: Parcel.folder, withIntermediateDirectories: true)
         for n in shots.indices {
             guard var picture = shots[n].picture else { continue }

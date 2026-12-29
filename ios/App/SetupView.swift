@@ -108,8 +108,10 @@ struct SetupView: View {
         Task {
             defer { tryingDemo = false }
             let demo = Demo.address()
-            if await Board(url: demo).check() == .board { return app.connect(to: demo) }
-            problem = "The demo doesn’t answer. Check that this iPhone is online, or try again in a minute."
+            let answer = await Board(url: demo).check()
+            if answer == .board { return app.connect(to: demo) }
+            problem = answer == .demoIsFull
+                ? answer.problem : "The demo doesn’t answer. Check that this iPhone is online, or try again in a minute."
         }
     }
 

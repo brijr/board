@@ -27,7 +27,7 @@ struct Board: Sendable {
     }
 
     enum Check: Int {
-        case insecure, nothing, somethingElse, needsKey, board
+        case insecure, nothing, somethingElse, demoIsFull, needsKey, board
 
         /// The answer to go by, when what was typed could mean more than one address. Without http in it, iOS
         /// turning that down says nothing.
@@ -40,6 +40,7 @@ struct Board: Sendable {
             case .needsKey:
                 "That is Board, but on that network it wants a code, which this app can’t use yet. Use its Tailscale address here, or open it in Safari."
             case .somethingElse: "Something answers there, but it isn’t Board."
+            case .demoIsFull: "The demo is full right now. Try again later."
             case .insecure: "An iPhone only opens addresses with http on your own network or your tailnet. Use one with https."
             case .nothing:
                 "Nothing answers there. Check the address, and that the computer Board runs on is awake. If you use Tailscale, it has to be on, on this iPhone."
@@ -63,6 +64,8 @@ struct Board: Sendable {
             var mcpUrl: String
         }
         if let health = try? JSONDecoder().decode(Health.self, from: data), health.ok, health.mcpUrl.hasSuffix("/mcp") { return .board }
+        struct Closed: Decodable { var closed: Bool }
+        if (try? JSONDecoder().decode(Closed.self, from: data))?.closed == true { return .demoIsFull }
         // Other things have a sign-in too, so by its own words
         if (response as? HTTPURLResponse)?.statusCode == 401, case .refused(let why) = heard(response, data), why.hasPrefix("Board needs a key") {
             return .needsKey

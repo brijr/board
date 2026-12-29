@@ -2,6 +2,8 @@ import Foundation
 import Testing
 import UserNotifications
 
+private let home = URL(string: "https://home.test/")!
+private let demo = URL(string: "https://demo.test/")!
 private let to = Target(kind: .post, postId: "p1", resolve: true, seen: .init(replies: [], open: true))
 private let message = {
     var message = try! JSONDecoder().decode(Message.self, from: Data("{}".utf8))
@@ -18,28 +20,39 @@ private actor FakeBoard {
     var tries: [String] = []
     /// It gets there, and the word back is lost.
     var losesWord = false
+    /// The boards that can't be reached, and what got to the others.
+    var away: Set<URL> = []
+    var got: [URL: [String]] = [:]
 
+    func leave(_ away: Set<URL>) { self.away = away }
     func set(_ heard: Heard, losesWord: Bool = false) {
         self.heard = heard
         self.losesWord = losesWord
     }
     func take(_ answer: Answer) -> Heard {
+        guard let board = answer.board, !away.contains(board) else { return .unreachable }
         tries.append(answer.key)
+        got[board, default: []].append(answer.text)
         if heard == .sent || losesWord, !arrived.contains(answer.key) { arrived.append(answer.key) }
         return losesWord ? .unreachable : heard
     }
-    func has(_ key: String) -> Bool? { heard == .unreachable ? nil : arrived.contains(key) }
+    func has(_ answer: Answer) -> Bool? {
+        guard heard != .unreachable, let board = answer.board, !away.contains(board) else { return nil }
+        return arrived.contains(answer.key)
+    }
 }
 
 struct QueueTests {
     private let board = FakeBoard()
     private let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)/waiting.json")
 
-    private func queue(now: Date = .now) -> AnswerQueue {
+    private func queue(on now: URL = home) -> AnswerQueue {
         AnswerQueue(
-            file: file, send: { [board] in await board.take($0) }, wasSent: { [board] in await board.has($0.key) }, now: { now })
+            file: file, send: { [board] in await board.take($0) }, wasSent: { [board] in await board.has($0) }, board: { now })
     }
-    private func answer(_ text: String = "Yes", at: Date = .now) -> Answer { Answer(text: text, message: message, to: to, now: at) }
+    private func answer(_ text: String = "Yes", for board: URL? = home, at: Date = .now) -> Answer {
+        Answer(text: text, message: message, to: to, board: board, now: at)
+    }
 
     @Test func `each tap has a key of its own that Board accepts`() throws {
         let (a, b) = (answer(), answer())
@@ -119,6 +132,55 @@ struct QueueTests {
         #expect(await board.tries == [early.key])
         await board.set(.sent)
         #expect(await queue.flush().map(\.0.text) == ["A", "B"])
+    }
+
+    @Test func `what waits goes to the board it was for, wherever the phone is now`() async {
+        let queue = queue(on: demo)
+        await queue.add(answer("For home", at: .now.addingTimeInterval(-60)))
+        await queue.add(answer("For the demo", for: demo))
+        // One that is away holds up none of the others
+        await board.leave([home])
+        #expect(await queue.flush().map(\.0.text) == ["For the demo"])
+        #expect(await board.got == [demo: ["For the demo"]])
+        #expect(await queue.waiting.map(\.text) == ["For home"])
+        await board.leave([])
+        #expect(await queue.flush().map(\.0.text) == ["For home"])
+        #expect(await board.got == [demo: ["For the demo"], home: ["For home"]])
+    }
+
+    @Test func `the page's own are left to it, and the others go out`() async {
+        let queue = queue(on: demo)
+        await queue.add(answer("For home"))
+        await queue.add(answer("For the demo", for: demo))
+        #expect(await queue.flush(leaving: demo).map(\.0.text) == ["For home"])
+        #expect(await queue.waiting.map(\.text) == ["For the demo"])
+    }
+
+    /// As a version of the app left it that knew only one board.
+    @Test func `one that names no board belongs to the one that is set, also after that changes`() async throws {
+        let old = answer("From before", for: nil)
+        let kept = Kept<[Answer]>(file: file, empty: [])
+        try kept.change { $0 = [old] }
+        #expect(try !String(contentsOf: file, encoding: .utf8).contains("board"))
+        #expect(await queue().waiting.map(\.board) == [home])
+        // The phone moves on
+        kept.belong(to: home)
+        let queue = queue(on: demo)
+        #expect(await queue.waiting.map(\.board) == [home])
+        #expect(await queue.flush().count == 1)
+        #expect(await board.got == [home: ["From before"]])
+    }
+
+    @Test func `one for a board that is gone doesn't wait forever`() async {
+        let old = Date.now.addingTimeInterval(-12.5 * 3600)
+        await board.leave([home, demo])
+        let here = queue(on: home)
+        await here.add(answer(at: old))
+        #expect(await here.flush().isEmpty)
+        let done = await queue(on: demo).flush()
+        guard case .refused(let why) = done.first?.1 else { return #expect(Bool(false)) }
+        #expect(why.contains("can’t be reached"))
+        #expect(await here.waiting.isEmpty)
     }
 
     /// As the app and its widget would, each with a queue of its own on the same file.

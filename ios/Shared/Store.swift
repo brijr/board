@@ -14,7 +14,12 @@ enum Store {
     static var board: URL? {
         get { defaults.url(forKey: "board") }
         set {
-            if newValue != board { try? Agent.kept.change { $0 = [] } }
+            if newValue != board {
+                // What waits stays with the one it was for
+                Kept.answers.belong(to: board)
+                Kept.parcels.belong(to: board)
+                try? Agent.kept.change { $0 = [] }
+            }
             defaults.set(newValue, forKey: "board")
         }
     }

@@ -43,10 +43,6 @@ final class Later: NSObject {
         }
     }
 
-    func cancelAll() async {
-        for task in await session.allTasks { task.cancel() }
-    }
-
     /// Longer each time, for one that was tapped this long ago.
     static func pause(_ age: Duration) -> TimeInterval { min(max(age / .seconds(1) / 2, 30), 900) }
 

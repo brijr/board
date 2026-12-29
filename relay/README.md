@@ -14,7 +14,7 @@ A Board with an Apple key of its own never uses it. Neither does one with `"rela
 
 Whoever knows what Apple calls a phone can get a pass for it. That is the phone, and a Board that says it has an Apple key of its own, because such a Board sends without this service.
 
-A pass works for 180 days, and the app gets another one after 30. Turning notifications off, or moving the app to another Board, ends it at once.
+A pass works for 180 days, and the app gets another one after 30. Turning notifications off, or moving the app to another Board, ends it at once, or as soon as the phone has a connection. The app then also tells Apple that it takes no more, and forgets the key for the words. Once notifications are on again Apple calls the phone something else, so a Board that knew the old address can't get a pass with it anymore.
 
 ## What it sees and keeps
 

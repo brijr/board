@@ -34,8 +34,8 @@ extension Agent {
 
     /// Asks Board who there is now.
     @discardableResult
-    static func refresh() async throws -> [Agent] {
-        guard let board = Store.board else { return [] }
+    static func refresh(on board: URL? = Store.board) async throws -> [Agent] {
+        guard let board else { return [] }
         let now = try await Board(url: board).agents()
         if Store.board == board { try? kept.change { $0 = now } }
         return now

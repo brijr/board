@@ -85,8 +85,8 @@ final class AppModel {
         page?.open()
         page?.nudge()
         Task {
-            // Otherwise the page takes them over, and shows them
-            if page?.isShown != true { await answers.flush() }
+            // The page takes over those of its board, and shows them
+            await answers.flush(leaving: page?.isShown == true ? page?.board : nil)
             await alerts.refresh()
             if await alerts.returned() {
                 alertsChanged = true
@@ -107,7 +107,8 @@ final class AppModel {
         // Woken for a notification, the page is stopped again before it could send anything
         guard UIApplication.shared.applicationState == .active else { return Handover(item: nil, answers: []) }
         defer { (item, alertsChanged) = (nil, false) }
-        return Handover(item: item, answers: await answers.queue.waiting, alerts: alertsChanged)
+        let board = page?.board
+        return Handover(item: item, answers: await answers.queue.waiting.filter { $0.board == board }, alerts: alertsChanged)
     }
 
     func use(theme: String?) {

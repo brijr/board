@@ -162,6 +162,8 @@ struct RelayTests {
         #expect(try check(401, #"{"error":"Board needs a key from this network. Send it as `Authorization: Bearer board_...`."}"#) == .needsKey)
         #expect(try check(401, #"{"error":"Unauthorized"}"#) == .somethingElse)
         #expect(try check(200, "<html>") == .somethingElse)
+        #expect(try check(503, #"{"error":"The demo is full right now. Try again later.","closed":true}"#) == .demoIsFull)
+        #expect(try check(503, #"{"error":"Board is starting."}"#) == .somethingElse)
         #expect(Board.Check.board.problem == nil)
         // "bord.example.com" with https and then http, and an address that was typed with http
         #expect(Board.Check.best(of: [.nothing, .insecure]) == .nothing)

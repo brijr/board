@@ -78,19 +78,24 @@ struct ParcelTests {
     /// What the person was told.
     private final class Heard { var words: [String] = [] }
 
-    private func parcels() -> Parcels {
+    private func address(_ host: String) -> URL { URL(string: "https://\(host)/")! }
+
+    /// As the app has them while the phone is on `now`.
+    private func parcels(on now: String? = nil) -> Parcels {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FakeBoard.self]
-        let server = Board(url: URL(string: "https://\(host)/")!, session: URLSession(configuration: config))
+        let session = URLSession(configuration: config)
+        let now = address(now ?? host)
         return Parcels(
-            kept: Kept(file: folder.appending(path: "parcels.json"), empty: []), folder: folder, server: { server },
+            kept: Kept(file: folder.appending(path: "parcels.json"), empty: []), folder: folder,
+            server: { Board(url: $0, session: session) }, on: { now },
             say: Say(this: { [heard] title, body, _, _ in heard.words.append("\(title): \(body)") }, takeBack: { _ in }))
     }
     private func board<T>(_ body: (inout FakeBoard.State) -> T) -> T { FakeBoard.with(host, body) }
 
     /// With pictures that are really there.
     private func parcel(_ text: String, pictures: Int, at: Date = .now) throws -> Parcel {
-        var parcel = Parcel(text, to: agent("t1"), now: at)
+        var parcel = Parcel(text, to: agent("t1"), on: address(host), now: at)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for n in 0..<pictures {
             let data = Data("\(text) \(n)".utf8)
@@ -133,6 +138,23 @@ struct ParcelTests {
         await app.flush()
         #expect(board { $0.tries } == 1)
         #expect(heard.words.isEmpty)
+    }
+
+    @Test func `a picture that waits never goes to another board`() async throws {
+        let parcel = try parcel("Look", pictures: 1)
+        let demo = "demo-\(host)"
+        board { $0.isThere = false }
+        await parcels().queue.add(parcel)
+        // The phone moves on to one that is there
+        let app = parcels(on: demo)
+        await app.flush()
+        #expect(FakeBoard.with(demo) { $0.uploads + $0.tries } == 0)
+        #expect(files.count == 1)
+        board { $0.isThere = true }
+        await app.flush()
+        #expect(board { $0.messages.count } == 1)
+        #expect(FakeBoard.with(demo) { $0.uploads + $0.tries } == 0)
+        #expect(files.isEmpty)
     }
 
     @Test func `a picture that Board has doesn't go up again`() async throws {

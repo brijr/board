@@ -51,7 +51,7 @@ struct Questions: TimelineProvider {
             let told = Waiting.saved.last.map { Date.now < $0.at + $0.outcome.stays } ?? false
             let reached = if told { true } else { await Waiting.refresh(redraw: false, patience: 8) }
             let now = Date.now
-            let unsent = Kept.answers.read().map(\.text)
+            let unsent = Kept.answers.all().filter(\.isHere).map(\.text)
             let entries = Face.timeline(.saved, unsent: unsent, reached: reached, now: now).map { Moment(date: $0.at, face: $0.face) }
             completion(Timeline(entries: entries, policy: .after(now + next)))
         }

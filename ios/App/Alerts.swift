@@ -84,9 +84,11 @@ final class Alerts {
         }
         let passes = try await way(from: server)
         try await getPermission(byTap: byTap)
+        try isStill(on: server)
         let token = try await register()
         let topic = Bundle.main.bundleIdentifier ?? ""
         let endpoint = if let passes { "relay:\(try await passes.pass(for: token, topic: topic))" } else { "apple:\(token)" }
+        try isStill(on: server)
         let keys = try PushKeys.savedOrNew()
         try await server.subscribe(
             Board.Phone(
@@ -95,10 +97,21 @@ final class Alerts {
                 keys: .init(p256dh: keys.publicKey.base64URL, auth: keys.auth.base64URL),
                 showQuestion: showQuestion
             ))
+        do {
+            try isStill(on: server)
+        } catch {
+            try? await server.unsubscribe(Board.Phone(endpoint: endpoint))
+            throw error
+        }
         self.endpoint = endpoint
         (wanted, refused) = (true, false)
         // Board got a key of its own
         if passes == nil { giveBackPass() }
+    }
+
+    /// The phone may have moved on while this waited for somebody.
+    private func isStill(on server: Board) throws {
+        if Store.board != server.url { throw CancellationError() }
     }
 
     /// iOS shows its question only once. After that, only its Settings can change the answer.
@@ -157,10 +170,21 @@ final class Alerts {
 
     func turnOff() async throws {
         (wanted, refused) = (false, false)
-        // Works without Board too
-        giveBackPass()
+        letGo()
         guard let server, let endpoint else { return }
         try await server.unsubscribe(Board.Phone(endpoint: endpoint))
+        self.endpoint = nil
+    }
+
+    /// Whoever sent to this phone so far can't anymore, whatever they kept: not with a pass, not with what
+    /// Apple calls it, and not so that it could be read. Works without Board too. Notifications have to be
+    /// turned on again for Apple to know this phone, so an update alone must never get here.
+    private func letGo() {
+        giveBackPass()
+        UIApplication.shared.unregisterForRemoteNotifications()
+        PushKeys.forget()
+        // Nobody could answer these anymore, or the answers would go to another board
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
 
     func test() async throws {
@@ -173,11 +197,9 @@ final class Alerts {
     func forget(_ board: URL) {
         if wanted == true { wanted = nil }
         through = nil
-        giveBackPass()
-        PushKeys.forget()
-        // Their answers would go to the new one
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        letGo()
         guard let endpoint else { return }
+        self.endpoint = nil
         Task { try? await Board(url: board).unsubscribe(Board.Phone(endpoint: endpoint)) }
     }
 
@@ -220,7 +242,7 @@ final class Alerts {
 
     /// The board on the screen knows best.
     func use(count: Int, items: [String]?) async {
-        let onItsWay = Set(Kept.answers.read().compactMap(\.tag))
+        let onItsWay = Set(Kept.answers.all().filter(\.isHere).compactMap(\.tag))
         Waiting.change { $0.shows(count, items: items, onItsWay: onItsWay) }
         await Self.show()
     }
