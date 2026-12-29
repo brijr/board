@@ -2,7 +2,6 @@ import { type AppleMessage, appleHeaders } from "../../src/shared/apple";
 import type { Env } from "./env";
 import type { Signature } from "./signer";
 
-const PRODUCTION = "https://api.push.apple.com";
 /** Less than a board waits for this service. */
 const WAIT_MS = 8_000;
 
@@ -24,17 +23,18 @@ function read(status: number, reason: string): Heard {
   return { status, reason };
 }
 
-/** Only to Apple's production server: that is where phones with a copy from TestFlight or the App Store are. */
+/** To Apple's production server, where phones with a copy from TestFlight or the App Store are, or to a stand-in. */
 export async function toApple(
   env: Env,
   phone: string,
   message: Omit<AppleMessage, "topic">,
   payload: string
 ): Promise<Heard> {
+  if (!env.APNS_SERVER) throw new Error("APNS_SERVER isn't set");
   if (!signature || signature.until <= Date.now()) signature = await env.SIGNER.getByName("apple").signature();
   let answer: Response;
   try {
-    answer = await fetch(`${env.APNS_SERVER ?? PRODUCTION}/3/device/${phone}`, {
+    answer = await fetch(`${env.APNS_SERVER}/3/device/${phone}`, {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(WAIT_MS),

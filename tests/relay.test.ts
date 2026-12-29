@@ -2,7 +2,7 @@ import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { makePass, readPass } from "../relay/src/pass";
-import { network, type SentToApple, startRelay, TOKEN, TOPIC, words, worker } from "./relay-service";
+import { networks, type SentToApple, startRelay, TOKEN, TOPIC, words, worker } from "./relay-service";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -189,7 +189,7 @@ test("one network can't keep others out", async () => {
   expect((await ask("2001:db8:1:3::1")).status).toBe(201);
 
   service.limits.ALL_NEW_PHONES.most = 0;
-  expect((await ask("198.51.100.1")).status).toBe(429);
+  expect((await ask("203.0.115.1")).status).toBe(429);
   // That stops new phones, not the notifications of the others
   const pass = await makePass(service.env.PASS_KEY, { phone: TOKEN, at: Date.now() });
   expect((await service.send(pass, { sealed: await words() })).status).toBe(200);
@@ -197,12 +197,56 @@ test("one network can't keep others out", async () => {
   expect((await service.send(pass, { sealed: await words() })).body.reason).toBe("TooManyFromHere");
 });
 
-test("which addresses count as one network", () => {
-  expect(network("203.0.113.7")).toBe("203.0.113.7");
-  expect(network("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
-  expect(network("2001:db8::1")).toBe("2001:db8:0:0");
-  expect(network("::1")).toBe("0:0:0:0");
-  expect(network("2001:db8:1:2::")).toBe("2001:db8:1:2");
+test("one server, or a whole provider, can't use up what is there for everybody", async () => {
+  const service = await relay();
+  const ask = (ip: string) => service.call("POST", "/v1/pass", { token: TOKEN, topic: TOPIC }, { "cf-connecting-ip": ip });
+  const got = async (ips: string[]) => {
+    let passes = 0;
+    for (const ip of ips) if ((await ask(ip)).status === 201) passes++;
+    return passes;
+  };
+  const many = (of: (n: string) => string) => Array.from({ length: 700 }, (_, n) => of(n.toString(16)));
+  // What one server at an ordinary host has: 65,536 homes' worth
+  expect(await got(many((n) => `2001:db8:1:${n}::1`))).toBe(20);
+  // And a provider that gives somebody many of those
+  expect(await got(many((n) => `2001:db8:${n}:1::1`))).toBe(20);
+  expect(await got(many((n) => `198.51.${parseInt(n, 16) % 250}.${parseInt(n, 16) % 249}`))).toBe(40);
+  // A phone somewhere else gets its pass as ever
+  expect((await ask("2a00:1234:5678:1::1")).status).toBe(201);
+  expect((await ask("192.0.2.1")).status).toBe(201);
+});
+
+test("one pass can't keep the service busy", async () => {
+  const service = await relay();
+  const { pass } = (await service.pass(TOKEN)).body;
+  const sealed = await words();
+  service.limits.ONE_PHONE.most = 3;
+  for (let i = 0; i < 3; i++) expect((await service.send(pass, { sealed })).status).toBe(200);
+  expect((await service.send(pass, { sealed })).body).toEqual({ reason: "TooManyForThisPhone", from: "relay" });
+  expect((await service.pass(TOKEN, { pass })).status).toBe(429);
+  expect((await service.call("DELETE", "/v1/pass", { token: TOKEN, pass })).status).toBe(429);
+  expect(service.sent).toHaveLength(4);
+});
+
+test("which addresses count as one home, one block and one provider", () => {
+  expect(networks("203.0.113.7")).toEqual(["203.0.113.7", "203.0.113", "203.0"]);
+  expect(networks("2001:db8:1:2:3:4:5:6")).toEqual(["2001:db8:1:2", "2001:db8:1", "2001:db8"]);
+  expect(networks("2001:db8::1")).toEqual(["2001:db8:0:0", "2001:db8:0", "2001:db8"]);
+  expect(networks("::1")).toEqual(["0:0:0:0", "0:0:0", "0:0"]);
+  expect(networks("2001:db8:1:2::")).toEqual(["2001:db8:1:2", "2001:db8:1", "2001:db8"]);
+});
+
+test("without being told where Apple is, nothing is sent anywhere", async () => {
+  const service = await relay();
+  const { pass } = (await service.pass(TOKEN)).body;
+  service.env.APNS_SERVER = "";
+  const out = spyOn(globalThis, "fetch");
+  stops.push(() => out.mockRestore());
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  stops.push(() => errors.mockRestore());
+  expect((await service.pass(OTHER)).body.reason).toBe("NotWorking");
+  expect((await service.send(pass, { sealed: await words() })).body.reason).toBe("NotWorking");
+  expect(out).not.toHaveBeenCalled();
 });
 
 test("everything is sent under one signature, which changes every 45 minutes", async () => {

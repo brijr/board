@@ -13,7 +13,7 @@ mock.module("cloudflare:workers", () => ({
   },
 }));
 // Only once there is something by that name
-export const { default: worker, network, Phone, Signer } = await import("../relay/src/index");
+export const { default: worker, networks, Phone, Signer } = await import("../relay/src/index");
 
 /** What Cloudflare keeps for one object. */
 class Kept implements Storage {
@@ -94,7 +94,7 @@ export async function startRelay(answer: (sent: SentToApple) => [number, string?
   });
   const phones = objects(Phone, () => env);
   const signer = objects(Signer, () => env);
-  const limits = { SENDERS: limit(300), NEW_PHONES: limit(10), ALL_NEW_PHONES: limit(120) };
+  const limits = { SENDERS: limit(300), NEW_PHONES: limit(10), NEW_PHONES_BLOCK: limit(20), NEW_PHONES_PROVIDER: limit(40), ALL_NEW_PHONES: limit(300), ONE_PHONE: limit(240) };
   const env: Env = {
     APNS_KEY: `-----BEGIN PRIVATE KEY-----\n${der.match(/.{1,64}/g)!.join("\n")}\n-----END PRIVATE KEY-----\n`,
     APNS_KEY_ID: "ABC123DEFG",

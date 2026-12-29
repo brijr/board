@@ -21,7 +21,7 @@ A pass works for 180 days, and the app gets another one after 30. Turning notifi
 - **What a question or an answer says:** never. It is scrambled on the computer that Board runs on, and only the phone has the key.
 - **What it sees while it passes something on:** what Apple calls the phone, how long the scrambled text is, whether it is a quiet one, whether it is the summary after quiet hours, which Apple keeps longer for a phone that is off, a name without meaning that lets a later notification replace an earlier one, and the network address that asks.
 - **What it keeps:** for each phone, under a fingerprint that only the service's own key leads to, how many more notifications it may get and when the last one went out. That is deleted at most 8 hours after the last one. If a pass was taken back, the time that pass was made is kept too, until the pass would have run out, which is at most 180 days.
-- **What it doesn't keep:** phones, passes, texts, network addresses. It counts requests per network address for a minute, in memory. It writes no logs, and Cloudflare's own are turned off in `wrangler.jsonc`.
+- **What it doesn't keep:** phones, passes, texts, network addresses. It counts requests per network address, and per phone under that fingerprint, for a minute and in memory. It writes no logs, and Cloudflare's own are turned off in `wrangler.jsonc`.
 - **Cloudflare:** can restore what was deleted for 30 days, and keeps its own traffic figures.
 
 Whoever runs the service could change it to see which phone gets something, when, and from which network address. They could not read any of it.
@@ -31,9 +31,14 @@ Whoever runs the service could change it to see which phone gets something, when
 | | |
 | --- | --- |
 | One phone | 200 notifications at once, and 25 more each hour. A busy board needs about 200 in a whole day |
-| One network address | 300 requests and 10 new passes a minute |
-| New passes for everybody | 120 a minute, in each of Cloudflare's places. That can only hold up new phones |
+| One phone's passes | 240 requests a minute, whatever comes back |
+| One network address | 300 requests and 10 new passes a minute. With IPv6 that is a home's network, a `/64` |
+| Many addresses of one owner | 20 new passes a minute for an IPv6 `/48`, and 40 for a provider's `/32` or an IPv4 `/16` |
+| New passes for everybody | 300 a minute. That can only hold up new phones |
+| One request | 200 ms of computing |
 | Apple's signature | made in one place, and again every 45 minutes. Apple allows one in 20 to 60 minutes |
+
+The counts for a minute are Cloudflare's own, and each of its places has its own.
 
 ## What it answers
 
@@ -51,12 +56,10 @@ You need a Cloudflare account with the domain on it, and a key from Apple for th
 
 ```bash
 cd relay
-export APNS_KEY="$(cat AuthKey_ABCDE12345.p8)" APNS_KEY_ID=ABCDE12345 APNS_TEAM=ABCDE12345 APNS_TOPIC=com.yourname.board
-export PASS_KEY="$(openssl rand -base64 32)"
-bun -e 'console.log(JSON.stringify(Object.fromEntries(["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM", "APNS_TOPIC", "PASS_KEY"].map((name) => [name, process.env[name]]))))' > secrets.json
-bunx wrangler@4 deploy --secrets-file secrets.json
-rm secrets.json
+bun first-deploy.ts path/to/AuthKey_ABCDE12345.p8 ABCDE12345 com.yourname.board
 ```
+
+After the key come your team ID and the app's bundle ID. That makes a `PASS_KEY` too, puts all of it in a `secrets.json` that only you can read, and deletes it again however the deploy ends. It prints names and lengths, and never a value.
 
 Later deploys leave the secrets alone: `bunx wrangler@4 deploy`. For another address, change `routes` in `wrangler.jsonc`, and put it in the config of the Boards that should use it.
 
@@ -70,4 +73,6 @@ curl -s https://push.board.systems/v1/pass -d '{"token":"'$(printf 'a1%.0s' {1..
 
 Another `PASS_KEY` ends every pass at once. Each phone gets a new one within a day, when its app is opened.
 
-`wrangler dev` runs all of it except Apple, which only speaks HTTP/2 and wrangler on your computer doesn't. `bun test tests/relay.test.ts` runs it with a stand-in.
+## Trying it on your computer
+
+`bun local.ts` runs it at `http://127.0.0.1:8787` with a key that nobody has and a stand-in for Apple, which prints what it gets. `wrangler dev` alone has no secrets, and sends nothing. Apple itself only speaks HTTP/2, which wrangler on your computer doesn't. `bun test tests/relay.test.ts` runs all of it without wrangler.

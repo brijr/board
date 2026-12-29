@@ -12,7 +12,7 @@
   "observability": { "enabled": false, "logs": { "enabled": false }, "traces": { "enabled": false }, "issues": { "enabled": false } },
   "logpush": false,
 
-  "secrets": { "required": ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM", "APNS_TOPIC", "PASS_KEY"] },
+  "secrets": { "required": ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM", "APNS_TOPIC", "APNS_SERVER", "PASS_KEY"] },
 
   "durable_objects": {
     "bindings": [
@@ -28,6 +28,11 @@
   "ratelimits": [
     { "name": "SENDERS", "namespace_id": "7801", "simple": { "limit": 300, "period": 60 } },
     { "name": "NEW_PHONES", "namespace_id": "7802", "simple": { "limit": 10, "period": 60 } },
-    { "name": "ALL_NEW_PHONES", "namespace_id": "7803", "simple": { "limit": 120, "period": 60 } }
-  ]
+    { "name": "NEW_PHONES_BLOCK", "namespace_id": "7804", "simple": { "limit": 20, "period": 60 } },
+    { "name": "NEW_PHONES_PROVIDER", "namespace_id": "7805", "simple": { "limit": 40, "period": 60 } },
+    { "name": "ALL_NEW_PHONES", "namespace_id": "7803", "simple": { "limit": 300, "period": 60 } },
+    { "name": "ONE_PHONE", "namespace_id": "7806", "simple": { "limit": 240, "period": 60 } }
+  ],
+  // It needs a few of these. Without a limit, one call may take 30 seconds and be paid for
+  "limits": { "cpu_ms": 200 }
 }

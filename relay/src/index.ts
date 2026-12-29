@@ -28,14 +28,21 @@ const refuse = (status: number, reason: string, from: "apple" | "relay" = "relay
 const tooMany = (reason: string, seconds: number) =>
   say(429, { reason, from: "relay" }, { "retry-after": String(seconds) });
 
-/** One home or office. With IPv6 each has more addresses than anybody could count, which all start the same. */
-export function network(ip: string): string {
-  if (!ip.includes(":")) return ip;
+/**
+ * Who may be behind an address, from one home or server to a whole provider. With IPv6 each home has more
+ * addresses than anybody could count, which all start the same, and one server can have thousands of homes'.
+ */
+export function networks(ip: string): [home: string, block: string, provider: string] {
+  if (!ip.includes(":")) {
+    const parts = ip.split(".");
+    return [ip, parts.slice(0, 3).join("."), parts.slice(0, 2).join(".")];
+  }
   const [start = "", end] = ip.split("::");
   const first = start ? start.split(":") : [];
   const last = end ? end.split(":") : [];
   const zeros = end === undefined ? [] : Array<string>(Math.max(0, 8 - first.length - last.length)).fill("0");
-  return [...first, ...zeros, ...last].slice(0, 4).join(":");
+  const all = [...first, ...zeros, ...last];
+  return [all.slice(0, 4).join(":"), all.slice(0, 3).join(":"), all.slice(0, 2).join(":")];
 }
 
 /** Null when it is too long, or no JSON object. */
@@ -65,6 +72,12 @@ function isSealed(text: unknown): text is string {
   return data.length > 86 + 16 && data[20] === 65 && data[21] === 4;
 }
 
+/** What is kept about a phone, or null when it is asked for so often that only somebody hostile can be behind it. */
+async function keptOf(env: Env, phone: string) {
+  const key = await fingerprint(env.PASS_KEY, phone);
+  return (await env.ONE_PHONE.limit({ key })).success ? env.PHONES.getByName(key) : null;
+}
+
 /** A board sends something to the phone that gave it this pass. */
 async function send(req: Request, env: Env): Promise<Response> {
   const pass = await readPass(env.PASS_KEY, req.headers.get("authorization")?.replace(/^Bearer /i, ""));
@@ -78,7 +91,9 @@ async function send(req: Request, env: Env): Promise<Response> {
   const payload = applePayload(sealed, quiet);
   if (!fits(payload)) return refuse(413, "TooLong");
 
-  const may = await env.PHONES.getByName(await fingerprint(env.PASS_KEY, pass.phone)).take(pass.at);
+  const kept = await keptOf(env, pass.phone);
+  if (!kept) return tooMany("TooManyForThisPhone", 60);
+  const may = await kept.take(pass.at);
   if (may === "withdrawn") return refuse(410, "PassWithdrawn");
   if (may === "too many") return tooMany("TooManyForThisPhone", 300);
   const heard = await toApple(env, pass.phone, { quiet, name, ttl: long ? SUMMARY_TTL_SECONDS : TTL_SECONDS }, payload);
@@ -86,19 +101,27 @@ async function send(req: Request, env: Env): Promise<Response> {
 }
 
 /** The app gets a pass to hand to its board, or the one it has again. */
-async function pass(req: Request, env: Env, from: string): Promise<Response> {
+async function pass(req: Request, env: Env, [home, block, provider]: ReturnType<typeof networks>): Promise<Response> {
   const { token, topic, pass: had } = (await readBody(req)) ?? {};
   if (typeof token !== "string" || !PHONE.test(token)) return refuse(400, "BadPhone");
   if (topic !== env.APNS_TOPIC) return refuse(403, "NotThisApp");
 
   const old = had === undefined ? null : await readPass(env.PASS_KEY, had);
   if (old?.phone === token && old.at + RENEW_MS > Date.now()) {
-    const holds = await env.PHONES.getByName(await fingerprint(env.PASS_KEY, token)).holds(old.at);
-    if (holds) return say(200, { pass: had });
+    const kept = await keptOf(env, token);
+    if (!kept) return tooMany("TooManyForThisPhone", 60);
+    if (await kept.holds(old.at)) return say(200, { pass: had });
   }
 
-  if (!(await env.NEW_PHONES.limit({ key: from })).success) return tooMany("TooManyNewPhones", 60);
-  if (!(await env.ALL_NEW_PHONES.limit({ key: "all" })).success) return tooMany("TooManyNewPhones", 60);
+  // The narrowest first, so what is refused there takes nothing from its neighbours. The last one is everybody's
+  for (const [limit, key] of [
+    [env.NEW_PHONES, home],
+    [env.NEW_PHONES_BLOCK, block],
+    [env.NEW_PHONES_PROVIDER, provider],
+    [env.ALL_NEW_PHONES, "all"],
+  ] as const) {
+    if (!(await limit.limit({ key })).success) return tooMany("TooManyNewPhones", 60);
+  }
   // Only Apple knows whether that is a phone with this app. It shows nothing there
   const heard = await toApple(env, token, { quiet: true, ttl: 0 }, `{"aps":{"content-available":1}}`);
   if (heard.status !== 200) return refuse(heard.status, heard.reason, "apple");
@@ -110,7 +133,10 @@ async function withdraw(req: Request, env: Env): Promise<Response> {
   const { token, pass: text } = (await readBody(req)) ?? {};
   const pass = await readPass(env.PASS_KEY, text);
   if (pass && pass.phone !== token) return refuse(403, "NotYourPass");
-  if (pass) await env.PHONES.getByName(await fingerprint(env.PASS_KEY, pass.phone)).withdraw(pass.at);
+  if (!pass) return say(200, { ok: true });
+  const kept = await keptOf(env, pass.phone);
+  if (!kept) return tooMany("TooManyForThisPhone", 60);
+  await kept.withdraw(pass.at);
   return say(200, { ok: true });
 }
 
@@ -120,8 +146,8 @@ export default {
     if (protocol !== "https:" && hostname !== "127.0.0.1") return refuse(403, "UseHttps");
     if (req.method === "GET" && pathname === "/") return new Response(ABOUT, { headers });
     try {
-      const from = network(req.headers.get("cf-connecting-ip") ?? "");
-      if (!(await env.SENDERS.limit({ key: from })).success) return tooMany("TooManyFromHere", 60);
+      const from = networks(req.headers.get("cf-connecting-ip") ?? "");
+      if (!(await env.SENDERS.limit({ key: from[0] })).success) return tooMany("TooManyFromHere", 60);
       switch (`${req.method} ${pathname}`) {
         case "POST /v1/send":
           return await send(req, env);
