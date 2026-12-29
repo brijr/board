@@ -132,8 +132,11 @@ function scopePostSql(
 }
 
 /** Everything about a post that a search looks in, one field to a line. The browser's filter reads the same ones. */
-const SEARCHED = ["message", "details", "repo", "agent", "topic", "branch", "action_url", "rex_block", "rex_session"]
-  .map((col) => `coalesce(posts.${col}, '')`)
+const SEARCHED = [
+  ...["message", "details", "repo", "agent", "topic", "branch", "action_url", "rex_block", "rex_session"].map((col) => `posts.${col}`),
+  `(SELECT group_concat(json_extract(l.value, '$.url') || char(10) || coalesce(json_extract(l.value, '$.name'), ''), char(10)) FROM json_each(posts.links_json) l)`,
+]
+  .map((text) => `coalesce(${text}, '')`)
   .join(` || char(10) || `);
 
 /**

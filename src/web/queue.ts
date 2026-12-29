@@ -37,6 +37,10 @@ export function createAnswerQueue({
   let again = false;
 
   const find = (key: string) => outbox.all().find((o) => o.key === key);
+  const isAdd = ({ to }: Outgoing) => to.kind === "task" && to.change === "add";
+  /** A task you added has to be on the list before anything else can happen to it. */
+  const isEarly = ({ to }: Outgoing) =>
+    "postId" in to && outbox.all().some((o) => isAdd(o) && `post_${o.key}` === to.postId);
   const markWaiting = (key: string) => {
     if (outbox.update(key, { waiting: true })) onChange();
   };
@@ -45,6 +49,10 @@ export function createAnswerQueue({
   async function deliver(answer: Outgoing, tellAfter?: number): Promise<Outcome> {
     const { key, to, text, at } = answer;
     if (going.has(key)) return "waiting";
+    if (isEarly(answer)) {
+      markWaiting(key);
+      return "waiting";
+    }
     const attempt = new AbortController();
     going.set(key, attempt);
     const slow = tellAfter === undefined ? undefined : setTimeout(() => markWaiting(key), tellAfter);
@@ -68,7 +76,7 @@ export function createAnswerQueue({
       clearTimeout(slow);
       going.delete(key);
       onChange();
-      if (attempt.signal.aborted) void flush();
+      if (attempt.signal.aborted || (isAdd(answer) && !find(key) && outbox.all().some((o) => o.waiting))) void flush();
     }
   }
 
@@ -139,9 +147,9 @@ export function createAnswerQueue({
       onChange();
       return answer;
     },
-    /** Drops one that waits for the same card, for the answer you gave since. */
-    replace(id: string) {
-      for (const { key } of outbox.all().filter((o) => o.id === id && o.waiting)) {
+    /** Drops one that waits for the same card, for the answer you gave since. Or one on its way too. */
+    replace(id: string, onItsWay = false) {
+      for (const { key } of outbox.all().filter((o) => o.id === id && (o.waiting || onItsWay))) {
         outbox.remove(key);
         going.get(key)?.abort();
       }

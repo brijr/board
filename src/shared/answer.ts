@@ -1,4 +1,4 @@
-import type { NeedsYouItem, Post, SeenCard, SeenPost } from "./types";
+import type { NeedsYouItem, Post, PostLink, SeenCard, SeenPost } from "./types";
 
 export interface PostTarget {
   kind: "post";
@@ -7,6 +7,16 @@ export interface PostTarget {
   seen: SeenPost;
 }
 
+/** A change to your tasks. Checking one off is a reply on it instead. */
+export type TaskTarget = { kind: "task" } & (
+  /** Its text is what you typed, addresses and all. */
+  | { change: "add" }
+  /** Its text is the title. All of it is sent, so the last one there is what stays. */
+  | { change: "edit"; postId: string; instructions: string; links: PostLink[] }
+  | { change: "reopen"; postId: string }
+  | { change: "delete"; postId: string }
+);
+
 /**
  * Where an answer goes, and what you had in front of you when you gave it. Kept with one that is on
  * its way, so it can go out after a reload.
@@ -14,7 +24,8 @@ export interface PostTarget {
 export type AnswerTarget =
   | PostTarget
   | { kind: "t3-question"; host: string; runId: string; waitName: string; seen: SeenCard | undefined }
-  | { kind: "t3-request"; host: string; threadId: string; seen: SeenCard | undefined };
+  | { kind: "t3-request"; host: string; threadId: string; seen: SeenCard | undefined }
+  | TaskTarget;
 
 /** `onItsWay` has the keys of what you wrote on it that Board doesn't show yet. */
 export function postTarget(

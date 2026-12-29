@@ -1,25 +1,22 @@
 import React, { useRef, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
-import { RexTarget } from "./RexTarget";
 import { isAlwaysYes } from "../../shared/always";
 import { kindOf, type PostKind } from "../../shared/kinds";
 import type { Post } from "../../shared/types";
-import { errorText, newSendKey, replyToPost } from "../api";
-import { withReply } from "../feed";
 import { foldIntoDone, groupRepeats, isAutoAnswered, lastSaid } from "../fold";
-import { useDrafts, useIsPhone } from "../hooks";
-import { handoffLabel, linkLabel, timeAgo } from "../utils";
+import { useIsPhone } from "../hooks";
+import { useReplies } from "../replies";
+import { handoffLabel, timeAgo } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Meta } from "./Icons";
-import { ClampedMarkdown, Markdown, plainText } from "./Markdown";
+import { plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
-import { galleryBleed, postText, type RowStatus } from "./Post";
+import { galleryBleed, type RowStatus } from "./Post";
+import { postParts } from "./PostParts";
 import { FeedRow, RowDivider, listClass } from "./Row";
 import { PostPage } from "./PostPage";
 import { AgentAvatar, Thread, ThreadPost, replyInThread } from "./Thread";
-import { Button } from "./ui/button";
 
 interface StreamSectionProps {
   posts: Post[];
@@ -54,15 +51,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
   const phone = useIsPhone();
   const lastOpen = useRef<Post | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [drafts, setDraft] = useDrafts("bodo:drafts:stream");
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [sent, setSent] = useState(0);
-  const written = useRef<Record<string, string[]>>({});
-  const [given, setGiven] = useState<Record<string, Post>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  // The feed takes a moment to have what you just wrote
-  const latest = (p: Post) => withReply(p, given[p.id]);
+  const { drafts, setDraft, busyId, sent, errors, latest, sendReply } = useReplies("bodo:drafts:stream", onRefresh);
   const posts = feed.map(latest);
 
   // A row you opened or are writing in doesn't disappear under you
@@ -70,29 +59,6 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
   // Asking for what is usually folded away unfolds it
   const { rows: unfolded, partsBy } = foldIntoDone(posts, kind && kind !== "done" ? () => true : held);
   const { rows, earlierBy } = groupRepeats(kind ? unfolded.filter((p) => kindOf(p) === kind) : unfolded, held);
-
-  async function sendReply(p: Post) {
-    const { id: postId, state } = p;
-    const text = (drafts[postId] || "").trim();
-    if (!text) return;
-    setBusyId(postId);
-    setErrors((e) => ({ ...e, [postId]: "" }));
-    try {
-      const key = newSendKey();
-      const earlier = written.current[postId] ?? [];
-      // Whatever you add to a question is an answer its agent should get
-      const back = await replyToPost(p, text, state === "needs-you" || state === "blocked", key, earlier);
-      written.current[postId] = [...earlier, key];
-      if (back) setGiven((g) => ({ ...g, [postId]: back }));
-      setDraft(postId, "");
-      setSent((n) => n + 1);
-      onRefresh();
-    } catch (err) {
-      setErrors((e) => ({ ...e, [postId]: `Not sent. ${errorText(err)}` }));
-    } finally {
-      setBusyId(null);
-    }
-  }
 
   function renderPost(p: Post, asPage = false) {
     const state = postState(p);
@@ -129,47 +95,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
       />
     );
 
-    const posts = (
-      <>
-        {thread.flatMap((s) => [
-          <ThreadPost key={s.id} name={s.agent} provider={s.provider} time={timeAgo(s.createdAt)}>
-            <ClampedMarkdown
-              text={s.message}
-              details={s.details}
-              open={s === p ? true : undefined}
-              lines={0}
-              label={`from ${s.agent}`}
-              className={postText}
-            />
-            <Gallery images={s.images} bleed={galleryBleed} className="mt-2" />
-            {s.actionUrl && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                render={<a href={s.actionUrl} target="_blank" rel="noreferrer" />}
-              >
-                {linkLabel(s.actionUrl)}
-                <ArrowUpRight data-icon="inline-end" className="size-3.5" />
-              </Button>
-            )}
-            {s === p && p.rexBlock && (
-              <div className="mt-2">
-                <RexTarget target={p} />
-              </div>
-            )}
-          </ThreadPost>,
-          ...s.replies.map((r) => {
-            const you = r.source === "human";
-            return (
-              <ThreadPost key={r.id} you={you} name={isAlwaysYes(r) ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
-                <Markdown text={r.message} className={postText} />
-              </ThreadPost>
-            );
-          }),
-        ])}
-      </>
-    );
+    const posts = <>{thread.flatMap((s) => postParts(s, s === p))}</>;
     const replyForm = (className?: string) => (
       <ReplyForm
         label={`Reply to ${p.agent}`}
@@ -178,7 +104,8 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
         className={className}
         value={drafts[p.id] || ""}
         onChange={(v) => setDraft(p.id, v)}
-        onSend={() => void sendReply(p)}
+        // Whatever you add to a question is an answer its agent should get
+        onSend={() => void sendReply(p, drafts[p.id] || "", p.state === "needs-you" || p.state === "blocked")}
         busy={busyId === p.id}
         error={errors[p.id]}
       />

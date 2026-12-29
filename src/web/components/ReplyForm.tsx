@@ -16,6 +16,9 @@ interface ReplyFormProps {
   quiet?: boolean;
   /** With more room to tap, for when it is all there is. */
   large?: boolean;
+  /** What the button does, when that isn't sending. It is for one after the other then, so you stay in the box. */
+  verb?: string;
+  maxLength?: number;
 }
 
 /** Auto-growing composer: starts at one line, expands as you type, Enter sends and Shift+Enter adds a newline. */
@@ -31,6 +34,8 @@ export function ReplyForm({
   className,
   quiet = false,
   large = false,
+  verb,
+  maxLength,
 }: ReplyFormProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const canSend = value.trim().length > 0;
@@ -66,7 +71,9 @@ export function ReplyForm({
   }, [syncHeight]);
 
   const submit = (byKey: boolean) => {
-    if (canSend && !busy) onSend(byKey);
+    if (!canSend || busy) return;
+    onSend(byKey);
+    if (verb) textareaRef.current?.focus();
   };
 
   return (
@@ -104,7 +111,8 @@ export function ReplyForm({
             data-reply=""
             aria-label={label}
             aria-invalid={error ? true : undefined}
-            enterKeyHint="send"
+            enterKeyHint={verb ? "enter" : "send"}
+            maxLength={maxLength}
             autoComplete="off"
             placeholder={placeholder}
             value={value}
@@ -123,7 +131,7 @@ export function ReplyForm({
           />
           <button
             type="submit"
-            aria-label={busy ? "Sending" : "Send"}
+            aria-label={busy ? "Sending" : (verb ?? "Send")}
             data-pending={busy || undefined}
             disabled={busy || !canSend}
             className={cn(

@@ -20,6 +20,17 @@ export const STILL_NEEDED = "Still needed?";
 /** They took back that it was done, and it is on their list again. */
 export const NOT_DONE = "Not done yet";
 
+/** Whether a closed task was done, by the human or by the agent that left it. Otherwise it was taken back. */
+export function wasDone({ agent, resolvedAt, resolvedBy, replies }: Pick<Post, "agent" | "resolvedAt" | "resolvedBy" | "replies">): boolean {
+  if (!resolvedAt || !resolvedBy) return false;
+  const by = resolvedBy.toLowerCase();
+  return (
+    by === "you" ||
+    replies.some((r) => (r.source === "human" || r.source === "cli") && r.author === resolvedBy) ||
+    (by === agent.toLowerCase() && replies.at(-1)?.message === DONE)
+  );
+}
+
 /** The human's last word on a post, unless its agent has written back since. */
 export function lastWord({ agent, replies }: Pick<Post, "agent" | "replies">): Reply | null {
   const byAgent = (r: Reply) => r.author.toLowerCase() === agent.toLowerCase();

@@ -268,6 +268,8 @@ test("what a phone or browser has saved is found again after the update", async 
     "bodo:drafts:needs-you",
     "bodo:drafts:now",
     "bodo:drafts:stream",
+    "bodo:drafts:task",
+    "bodo:drafts:tasks",
     "bodo:heard:v1",
     // Answers that wait for a connection
     "bodo:outbox",
@@ -275,6 +277,7 @@ test("what a phone or browser has saved is found again after the update", async 
     "bodo:state:v1",
     "bodo:swapped-to",
     "bodo:tab",
+    "bodo:tasks-seen",
     "bodo:theme",
     "bodoTabs",
   ]);

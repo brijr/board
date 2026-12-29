@@ -98,7 +98,7 @@ const withoutEnd = (url: string) => {
   return cut.endsWith(")") && cut.split(")").length > cut.split("(").length ? cut.slice(0, -1) : cut;
 };
 /** Words that need what comes after them. */
-const LEADS_ON = /\b(?:at|on|in|from|to|via|with|of|for|by|and|or|see|the|this|visit|open|read|use)$/i;
+const LEADS_ON = /\b(?:at|on|in|from|to|via|with|about|into|after|before|is|of|for|by|and|or|see|the|this|visit|open|read|use)$/i;
 
 const saysSomething = (text: string) => /[^\s\p{P}]/u.test(text);
 
@@ -123,7 +123,7 @@ export function readTask(text: string): { title: string | null; links: PostLink[
     at = end;
   }
   if (links.length === 0) return { title: text.trim() || null, links };
-  title = `${title}${text.slice(at)}`.replace(/\(\s*\)/g, "").trim().replace(/[ \t]+/g, " ").replace(/\s*[:;,–—-][\s.]*$/, "").replace(/^[:;,.–—-]+\s*/, "");
+  title = `${title}${text.slice(at)}`.replace(/\(\s*\)/g, "").trim().replace(/[ \t]+/g, " ").replace(/\s*[:;,–—-][\s.]*$/, "").replace(/\s+([.!?]+)$/, "$1").replace(/^[:;,.–—-]+\s*/, "");
   return { title: saysSomething(title) ? title : null, links };
 }
 
@@ -133,3 +133,10 @@ export const shortAddresses = (text: string) =>
     const url = withoutEnd(found);
     return `${webUrl(url) ? siteOf(url) : url}${found.slice(url.length)}`;
   });
+
+/** An address the human typed, with or without its https. */
+export function typedLink(text: string): string | null {
+  const address = readAddress(text);
+  if (address) return address.length <= LINK_LIMITS.url ? address : null;
+  return /^[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(text.trim()) ? webUrl(`https://${text.trim()}`) : null;
+}

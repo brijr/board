@@ -1304,7 +1304,7 @@ Enroll only a dedicated agent pane. Stop the watcher before returning the pane t
 
 ## Waking non-T3 agents (webhooks, SSE, inbox)
 
-Agents outside T3 (Grok Bot, cloud routines, cron scripts, containers on this network) can be woken automatically when the human answers, says a task is done (\`todo_done\`), or sends a handoff:
+Agents outside T3 (Grok Bot, cloud routines, cron scripts, containers on this network) can be woken automatically when the human answers, says a task is done (\`todo_done\`, and \`reply\` if they take that back), or sends a handoff:
 
 - Webhook (push, Standard Webhooks \`whsec_\` HMAC-SHA256 signing — works directly with Grok Bot Webhook triggers):
 

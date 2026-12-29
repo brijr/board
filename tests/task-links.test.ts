@@ -281,6 +281,18 @@ describe("the human's own", () => {
   });
 });
 
+test("a search finds a task by where its links lead and what they are called", async () => {
+  const { agentAdds, call } = start();
+  const { body } = await agentAdds([{ url: "https://forms.example/lease", name: "Rental agreement" }, { url: PULL }]);
+  await agentAdds([]);
+  const id = body.id ?? body.task?.id;
+  for (const words of ["rental", "forms.example", "pull/12", "agreement lease"]) {
+    const found = await call("GET", `/api/search?q=${encodeURIComponent(words)}`);
+    expect([words, found.body.posts.map((p: Post) => p.id)]).toEqual([words, [id]]);
+  }
+  expect((await call("GET", "/api/search?q=url")).body.posts).toEqual([]);
+});
+
 test("a board from before links opens, and an older version can still write to it", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "board-links-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

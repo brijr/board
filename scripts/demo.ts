@@ -34,6 +34,8 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 // ---------------------------------------------------------------- data
 
 type DemoPost = Omit<CreatePostInput, "source" | "host" | "images"> & {
+  /** Minutes since you checked it off. */
+  done?: number;
   host?: string;
   /** Made-up screenshots to attach. */
   shots?: Array<() => Uint8Array>;
@@ -125,7 +127,43 @@ const history: DemoPost[] = [
   })),
 ];
 
-const todos: DemoPost[] = [
+/** What only you can do. `post:` in a link is followed by words from the post it goes to. */
+const tasks: DemoPost[] = [
+  {
+    agent: "release-lead",
+    repo: "mobile",
+    state: "todo",
+    threadId: "t1",
+    age: 35,
+    message: "Sign the new App Store agreement",
+    details:
+      "The next build can't go out until it is signed, and only the account holder can.\n\n1. Sign in to App Store Connect\n2. Open **Business**, then Agreements\n3. Read the new terms and tap Agree\n\nIt takes about two minutes. What changed is at https://example.com/changes",
+    links: [
+      { url: "https://appstoreconnect.example.com/business", name: "App Store agreements" },
+      { url: "https://github.com/example/mobile/pull/88", name: null },
+      { url: "post:Try the new sign-in", name: null },
+      { url: "t3-thread://v2/studio/t1", name: null },
+    ],
+  },
+  { agent: "you", state: "todo", age: 55, message: "Book the venue for the team day" },
+  { agent: "docs-lead", repo: "docs", state: "todo", age: 49, message: "Turn on two-factor sign-in for the docs account", actionUrl: "https://example.com/settings/security" },
+  {
+    agent: "you",
+    state: "todo",
+    age: 300,
+    message: "Why buttons should answer the finger",
+    links: [{ url: "https://example.com/writing/why-buttons-should-answer-the-finger", name: null }],
+  },
+  {
+    agent: "release-lead",
+    repo: "mobile",
+    state: "todo",
+    threadId: "t1",
+    age: 310,
+    message: "Approve the App Store privacy label. It is filled in and only needs your signature, and the build that waits for it has everything else it needs.",
+    details: "Crash logs stay on the phone, and no analytics are bundled.",
+    shots: [() => phoneShot("#8b5cf6", 1)],
+  },
   // You asked, and its agent wrote back
   {
     agent: "ops-agent",
@@ -140,27 +178,6 @@ const todos: DemoPost[] = [
       { author: "ops-agent", message: "Yes. It renews on the 14th, and the storage line has doubled since August." },
     ],
   },
-  // A question saved for later
-  {
-    agent: "antigravity",
-    repo: "docs",
-    state: "todo",
-    threadId: "t2",
-    age: 1560,
-    message: "Which domain should the new docs move to?",
-    choices: ["docs.example.com", "example.com/docs", "Keep the old one"],
-    recommended: "docs.example.com",
-  },
-  {
-    agent: "release-lead",
-    repo: "mobile",
-    state: "todo",
-    threadId: "t1",
-    age: 310,
-    message: "Approve the App Store privacy label. It is filled in and only needs your signature.",
-    details: "Crash logs stay on the phone, and no analytics are bundled.",
-    shots: [() => phoneShot("#8b5cf6", 1)],
-  },
   // You asked, and it hasn't answered yet
   {
     agent: "shop-lead",
@@ -171,13 +188,22 @@ const todos: DemoPost[] = [
     message: "Send me the new product photos when you have them",
     replies: [{ author: "you", message: "Still needed?", human: true }],
   },
+  { agent: "you", state: "todo", age: 700, done: 90, message: "Renew the passport" },
+  { agent: "docs-lead", repo: "docs", state: "todo", age: 1900, done: 1200, message: "Accept the invite to the design file" },
+  { agent: "you", state: "todo", age: 4000, done: 2700, message: "Send the lamp back" },
+];
+
+const todos: DemoPost[] = [
+  // A question saved for later
   {
-    agent: "docs-lead",
+    agent: "antigravity",
     repo: "docs",
     state: "todo",
-    age: 49,
-    message: "Turn on two-factor sign-in for the docs account",
-    actionUrl: "https://example.com/settings/security",
+    threadId: "t2",
+    age: 1560,
+    message: "Which domain should the new docs move to?",
+    choices: ["docs.example.com", "example.com/docs", "Keep the old one"],
+    recommended: "docs.example.com",
   },
 ];
 
@@ -216,7 +242,7 @@ const stuck: DemoPost[] = [
 const scenarios: Scenario[] = [
   {
     name: "busy",
-    about: "questions, tasks that can wait, running threads, and a long feed",
+    about: "questions, tasks, running threads, and a long feed",
     posts: [
       {
         agent: "claude",
@@ -278,6 +304,7 @@ const scenarios: Scenario[] = [
         replies: [{ author: "claude", message: "The install page gets 4x the traffic, if that helps." }],
       },
       ...todos,
+      ...tasks,
       ...history,
     ],
     threads: [
@@ -341,13 +368,17 @@ function startScenario(s: Scenario, port: number): string {
 
   const activeAges = new Map<string, number>();
 
-  for (const { age, replies, answered, pickedUp, retryIn, taken, finished, shots, ...post } of s.posts.toReversed()) {
+  for (const { age, done, replies, answered, pickedUp, retryIn, taken, finished, shots, ...post } of s.posts.toSorted((a, b) => b.age - a.age)) {
     const images = (shots ?? []).map((make) => {
       const bytes = make();
       return hub.db.saveImage(bytes, sniffImage(bytes)!).id;
     });
     // Straight into the database: a handoff here must not look for a real agent to wake
-    const { id } = hub.db.createPost({ host: "studio", ...post, images, source: "mcp" }, "studio");
+    const links = post.links?.map((link) => {
+      const words = /^post:(.+)/.exec(link.url)?.[1];
+      return words ? { ...link, url: `post:${hub.db.listPosts({ limit: 500 }).find((p) => p.message.includes(words))!.id}` } : link;
+    });
+    const { id } = hub.db.createPost({ host: "studio", ...post, links, images, source: post.agent === "you" ? "human" : "mcp" }, "studio");
     for (const [i, r] of (replies ?? []).entries()) {
       hub.createReply({ postId: id, author: r.author, message: r.message, source: r.human ? "human" : "mcp", resolve: r.human && post.state !== "todo" });
       // Some time between the post and now, and long since read
@@ -369,6 +400,7 @@ function startScenario(s: Scenario, port: number): string {
         gaveUpAt: retryIn === null ? ago(0) : null,
       });
     }
+    if (done !== undefined) sql.query("UPDATE posts SET resolved_at = ?1, resolved_by = 'you' WHERE id = ?2").run(ago(done), id);
     if (post.to) sql.query("UPDATE posts SET woken_at = ?1 WHERE id = ?2").run(ago(age), id);
     if (taken !== undefined) sql.query("UPDATE posts SET taken_at = ?1, taken_by = to_target WHERE id = ?2").run(ago(taken), id);
     if (finished !== undefined) {

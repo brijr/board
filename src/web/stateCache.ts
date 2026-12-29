@@ -1,3 +1,4 @@
+import { isTask } from "../shared/tasks";
 import type { BoardState, Post, T3NodeSummary, T3Thread } from "../shared/types";
 
 export const STATE_CACHE_KEY = "bodo:state:v1";
@@ -46,7 +47,9 @@ export function trimStateForCache(state: BoardState): BoardState {
     mcpUrl: state.mcpUrl,
     hubHost: state.hubHost,
     needsYou: state.needsYou,
-    todos: (state.todos ?? []).map(stripPostDetails),
+    // What a task says to do is there without a connection, and can be changed
+    todos: (state.todos ?? []).map((p) => (isTask(p) ? p : stripPostDetails(p))),
+    ...(state.doneTasks && { doneTasks: state.doneTasks }),
     now: {
       t3Threads: state.now.t3Threads.map(stripThreadFullMessage),
       agents: state.now.agents,

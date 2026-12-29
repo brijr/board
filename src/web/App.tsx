@@ -1,24 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowDown, ChevronDown, Loader2, Plus, Search, Settings, X } from "lucide-react";
+import { ArrowDown, ChevronDown, CircleCheck, Loader2, Plus, Search, Settings, X } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
-import { tasksFrom, type Card } from "./cards";
+import { laterFrom, type Card } from "./cards";
 import { useOlderPosts, withOlder } from "./feed";
 import { type BoardCopy, copyBoard, keepsHistory, useSwipeBack } from "./back";
 import { alertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
-import { lastWord, STILL_NEEDED } from "../shared/tasks";
+import { isTask, lastWord, STILL_NEEDED } from "../shared/tasks";
 import { askToSignIn, checkSignedIn } from "./access";
 import { errorText } from "./api";
 import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
 import { addNotice, say, seeLost } from "./notices";
-import { type Tab } from "./tabs";
+import { type Tab, TABS } from "./tabs";
+import { isTaskAction, lastFromAgents, newTasks, taskList } from "./taskList";
 import { readTheme } from "./theme";
-import { ago, formatCount, isActiveT3Status, isFailedT3Status } from "./utils";
+import { ago, formatCount, isActiveT3Status, isFailedT3Status, readStored, writeStored } from "./utils";
 import type { BoardState, NeedsYouItem, Post, Reply, T3Project } from "../shared/types";
 import { ComposerModal, type ComposerMode } from "./components/ComposerModal";
 import { Logo } from "./components/Logo";
@@ -36,6 +37,7 @@ import { BEHIND_PAGE, WaitingContext, closePost } from "./components/PostPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
+import { Tasks } from "./components/Tasks";
 import { UndeliveredAnswers } from "./components/UndeliveredAnswers";
 import { TabBar } from "./components/TabBar";
 import { LostAnswers, WaitingAnswers } from "./components/WaitingAnswers";
@@ -80,6 +82,8 @@ const ANSWER_WAIT_MS = 10_000;
 const LOST_AFTER_MS = 500;
 
 const NO_ITEMS: NeedsYouItem[] = [];
+/** When the last task you have seen from an agent was added, on this device. */
+const TASKS_SEEN = "bodo:tasks-seen";
 const jumpClass =
   "relative cursor-pointer rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5";
 
@@ -107,6 +111,8 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [showRunning, setShowRunning] = useState(false);
   const { page, openPage, closePage } = useBoardPage();
+  /** The task whose details show. */
+  const [openTask, setOpenTask] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const openSearch = useCallback(() => {
@@ -362,9 +368,10 @@ export function App() {
 
   const cardsRef = useRef<CardsHandle>(null);
   const singleTaps = useSingleTaps();
-  const { acting: hidden, defer, send, undo, waiting, undoWaiting, adopt } = useUndoableActions(
+  const { acting: hidden, defer, send, undo, takeBack, waiting, undoWaiting, adopt } = useUndoableActions(
     () => void fetchState(),
     (id, byKey) => {
+      if (isTaskAction(id)) return;
       // The answer before it may be right under the finger now, with an Undo of its own
       singleTaps();
       cardsRef.current?.undone(id.replace(/^later:/, ""), byKey);
@@ -415,6 +422,7 @@ export function App() {
     enabled: Boolean(state) && !composerOpen && !shortcutsOpen,
     onCompose: () => openComposer(),
     onSearch: startSearch,
+    onTasks: () => tabRef.current("tasks"),
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
   });
@@ -502,10 +510,26 @@ export function App() {
     () => orderedNeedsYou.filter((i) => !hidden.has(i.id) && !hidden.has(`later:${i.id}`)),
     [orderedNeedsYou, hidden]
   );
-  const openTasks = useMemo(() => {
+  const openLater = useMemo(() => {
     const putOff = orderedNeedsYou.flatMap((i) => (i.kind === "post" && hidden.has(`later:${i.id}`) ? i : []));
-    return tasksFrom(state?.todos ?? [], putOff).filter((t) => !hidden.has(t.id));
+    return laterFrom(state?.todos ?? [], putOff).filter((t) => !hidden.has(t.id));
   }, [state?.todos, orderedNeedsYou, hidden]);
+
+  const tasks = useMemo(() => taskList(state ?? { todos: [] }, hidden), [state, hidden]);
+  const [tasksSeen, setTasksSeen] = useState(() => readStored(TASKS_SEEN));
+  const freshTasks = newTasks(tasks.open, tasksSeen);
+  useEffect(() => {
+    if (page !== "tasks" || !heard || freshTasks === 0) return;
+    const look = () => {
+      if (document.hidden) return;
+      const last = lastFromAgents(tasks.open);
+      setTasksSeen(last);
+      writeStored(TASKS_SEEN, last);
+    };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [page, heard, freshTasks, tasks.open]);
 
   const needsYouCount = openNeedsYou.length;
   const needsYouIds = openNeedsYou.map((i) => i.id).join("\n");
@@ -552,7 +576,7 @@ export function App() {
       if (isActive) active.add(id);
     };
     for (const i of state.needsYou) add(i.repo, true);
-    for (const p of state.todos ?? []) add(p.repo, true);
+    for (const p of state.todos ?? []) if (!isTask(p)) add(p.repo, true);
     for (const a of state.now.agents) add(a.repo, true);
     for (const t of state.now.t3Threads) {
       if (t.isSubagent) continue;
@@ -597,7 +621,7 @@ export function App() {
       if (i.kind === "post") needsYouPostIds.add(i.postId);
       else if (i.kind === "t3-request") needsYouThreads.add(`${i.host}:${i.threadId}`);
     }
-    for (const i of [...openNeedsYou, ...openTasks]) {
+    for (const i of [...openNeedsYou, ...openLater]) {
       const entry = get(i.repo);
       if (entry) entry.waiting += 1;
     }
@@ -617,7 +641,7 @@ export function App() {
       else if (failed) entry.failed += 1;
     }
     return map;
-  }, [state, openNeedsYou, openTasks, orderedNeedsYou]);
+  }, [state, openNeedsYou, openLater, orderedNeedsYou]);
 
   // The state saved from last time is cut short, so it can't say where older posts start
   const live = state !== initialCachedState;
@@ -667,6 +691,7 @@ export function App() {
         p.actionUrl,
         p.rexBlock,
         p.rexSession,
+        ...(p.links ?? []).flatMap((l) => [l.url, l.name]),
         ...said(p.replies)
       );
 
@@ -678,8 +703,12 @@ export function App() {
           : []));
     // Asking for one kind of post is asking for the feed
     const needsYou = kind ? [] : openNeedsYou.filter(waits);
-    const tasks = kind ? [] : openTasks.filter(waits);
-    const waiting = kind ? [...openNeedsYou, ...openTasks].filter(waits).length : needsYou.length + tasks.length;
+    const later = kind ? [] : openLater.filter(waits);
+    const waiting = kind ? [...openNeedsYou, ...openLater].filter(waits).length : needsYou.length + later.length;
+    // They have a page of their own, and are here only when you look for one
+    const found = tokens.length > 0 && !kind ? taskList(state, hidden, older.posts) : { open: [], done: [] };
+    const isFound = (p: Post) => matchRepo(p.repo) && matchPost(p);
+    const tasks = { open: found.open.filter(isFound), done: found.done.filter(isFound) };
 
     // An agent waiting on you is shown only by its question, including while the answer can still be undone
     const needsYouPostIds = new Set<string>();
@@ -695,7 +724,7 @@ export function App() {
         matchRepo(p.repo) &&
         !hidden.has(`post:${p.id}`) &&
         // Its card says so
-        !(p.resolvedAt === null && lastWord(p)?.message === STILL_NEEDED) &&
+        !(p.resolvedAt === null && p.deferred && lastWord(p)?.message === STILL_NEEDED) &&
         matchPost(p)
     );
 
@@ -723,7 +752,7 @@ export function App() {
     );
 
     // What is still open has a card instead
-    const stream = withOlder(state.stream, older.posts).filter((p) => kindOf(p) && matchRepo(p.repo) && matchPost(p));
+    const stream = withOlder(state.stream, older.posts).filter((p) => kindOf(p) && !isTask(p) && matchRepo(p.repo) && matchPost(p));
 
     const threads = t3Threads.filter((t) => !t.isSubagent);
     const isLive = (t: (typeof threads)[number]) =>
@@ -731,8 +760,8 @@ export function App() {
     const working =
       agents.filter((a) => a.state === "working" && !a.quiet).length + threads.filter(isLive).length;
     const failed = threads.filter((t) => isFailedT3Status(t.runStatus) && !isLive(t)).length;
-    return { needsYou, tasks, waiting, undelivered, t3Threads, agents, stream, working, failed };
-  }, [state, activeRepo, kind, openNeedsYou, openTasks, orderedNeedsYou, hidden, searchQuery, older.posts]);
+    return { needsYou, later, tasks, waiting, undelivered, t3Threads, agents, stream, working, failed };
+  }, [state, activeRepo, kind, openNeedsYou, openLater, orderedNeedsYou, hidden, searchQuery, older.posts]);
 
   // Tick faster (10s) when agents are actively running so durations feel live
   const hasLiveWork = (filtered?.working ?? 0) > 0;
@@ -782,7 +811,8 @@ export function App() {
       if (live || failed) known.set(`${id}:${failed ? "failed" : "live"}`, id);
     }
     // From all posts, so one whose card you answered isn't news
-    for (const p of state?.todos ?? []) known.set(`n:post:${p.id}`, `n:post:${p.id}`);
+    for (const p of state?.todos ?? []) if (!isTask(p)) known.set(`n:post:${p.id}`, `n:post:${p.id}`);
+    for (const p of [...(state?.todos ?? []), ...(state?.doneTasks ?? [])]) if (isTask(p)) known.set(`t:${p.id}`, `t:${p.id}`);
     for (const p of state?.stream ?? []) known.set(`p:${p.id}`, `p:${p.id}`);
     return known;
   }, [state, orderedNeedsYou]);
@@ -790,7 +820,7 @@ export function App() {
   /** The row, or the stack that has the card somewhere under the top one. */
   const placeOf = (id: string) =>
     rowFor(id) ??
-    ([...(filtered?.needsYou ?? []), ...(filtered?.tasks ?? [])].some((i) => `n:${i.id}` === id)
+    ([...(filtered?.needsYou ?? []), ...(filtered?.later ?? [])].some((i) => `n:${i.id}` === id)
       ? document.querySelector<HTMLElement>("[data-stack]")
       : null);
   const topOf = (id: string) => placeOf(id)?.getBoundingClientRect().top ?? 0;
@@ -872,11 +902,20 @@ export function App() {
   openItemRef.current = openItem;
 
   useEffect(() => {
-    if (!pendingItem || ![...openNeedsYou, ...openTasks].some((i) => i.id === pendingItem)) return;
+    if (!pendingItem) return;
+    const task = [...tasks.open, ...tasks.done].find((p) => `post:${p.id}` === pendingItem);
+    if (!task && ![...openNeedsYou, ...openLater].some((i) => i.id === pendingItem)) return;
     setPendingItem(null);
-    // Outside the effect, where it can switch the repo filter at once
-    queueMicrotask(() => openItem(pendingItem));
-  }, [pendingItem, openNeedsYou, openTasks]);
+    // Outside the effect, where it can switch the page or the repo filter at once
+    queueMicrotask(() => {
+      if (!task) return openItem(pendingItem);
+      const go = () => {
+        flushSync(() => tabRef.current("tasks"));
+        setOpenTask(task.id);
+      };
+      if (!closePost(go)) go();
+    });
+  }, [pendingItem, openNeedsYou, openLater, tasks]);
 
   // By what you wrote, since you can write on a task again. "1" is from before that
   const isCleared = (p: Post) => ["1", lastSaid(p)?.id].includes(clearedAnswers[p.id] ?? "");
@@ -889,13 +928,14 @@ export function App() {
     !kind &&
     !hasSearch &&
     filtered.waiting === 0 &&
+    tasks.open.length + tasks.done.length === 0 &&
     filtered.agents.length === 0 &&
     filtered.t3Threads.length === 0 &&
     filtered.stream.length === 0;
 
   const nothingFound =
     filtered &&
-    filtered.waiting + filtered.agents.length + filtered.stream.length === 0 &&
+    filtered.waiting + filtered.tasks.open.length + filtered.tasks.done.length + filtered.agents.length + filtered.stream.length === 0 &&
     !filtered.t3Threads.some((t) => !t.isSubagent);
 
   // Not worth saying about a board from moments ago
@@ -916,7 +956,7 @@ export function App() {
     // Where you already are, it takes you back to the top
     if (next === tab && next !== "search") return toTop(true);
     if (next !== "home") keepBoard();
-    if (next === "settings") {
+    if (next === "settings" || next === "tasks") {
       clearSearch();
       openPage(next);
       return;
@@ -933,6 +973,24 @@ export function App() {
     flushSync(openSearch);
     toTop(false);
     searchInputRef.current?.focus();
+  };
+
+  const tabRef = useRef(selectTab);
+  tabRef.current = selectTab;
+  useEffect(() => setOpenTask(null), [tab]);
+
+  // One that is only saved from last time can't say what you may do here
+  const readOnly = live && (!state?.settings || !state.doneTasks);
+  const taskChanges = waiting.filter((o) => isTaskAction(o.id));
+  const taskView = {
+    openId: openTask,
+    onOpen: setOpenTask,
+    readOnly,
+    send,
+    takeBack,
+    waiting: taskChanges,
+    onRefresh: () => void fetchState(),
+    onAnswer: (postId: string) => openItem(`post:${postId}`),
   };
 
   useSwipeBack(tab !== "home" && !keepsHistory(), boardCopy, () => {
@@ -1027,7 +1085,7 @@ export function App() {
               onNews={showNew}
               onLost={() => {
                 seeLost();
-                if (page) flushSync(closePage);
+                if (page === "settings") flushSync(closePage);
                 jumpToSection("not-sent");
               }}
             />
@@ -1049,6 +1107,27 @@ export function App() {
                 onEverything={() => look(showEverything)}
                 onCompose={() => openComposer()}
               />
+            )}
+            {state && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={freshTasks > 0 && page !== "tasks" ? `Tasks, ${freshTasks} new` : "Tasks"}
+                aria-current={page === "tasks" ? "page" : undefined}
+                className={cn("gap-1.5 text-muted-foreground max-sm:hidden", page === "tasks" && "bg-muted text-foreground")}
+                onClick={() => (page === "tasks" ? closePage() : selectTab("tasks"))}
+              >
+                <span className="relative">
+                  <CircleCheck className="size-3.5" aria-hidden="true" />
+                  {freshTasks > 0 && page !== "tasks" && (
+                    <span aria-hidden="true" className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-foreground ring-2 ring-background" />
+                  )}
+                </span>
+                <span>Tasks</span>
+                <Kbd aria-hidden="true" className="pointer-coarse:hidden">
+                  T
+                </Kbd>
+              </Button>
             )}
             {state && (
               <Button
@@ -1139,7 +1218,7 @@ export function App() {
         }}
       >
       {/* The other pages show their name */}
-      {!page && <h1 className="sr-only">{tab === "search" ? "Search" : "Home"}</h1>}
+      {!page && <h1 className="sr-only">{TABS.find((t) => t.id === tab)!.label}</h1>}
 
       {!filtered ? (
         loadFailed ? (
@@ -1187,6 +1266,11 @@ export function App() {
               onToggleQuestion={(on) => void toggleQuestion(on)}
               onTestAlert={() => void sendTestAlert()}
             />
+          ) : page === "tasks" ? (
+            <>
+              <LostAnswers />
+              <Tasks {...tasks} {...taskView} onBack={closePage} />
+            </>
           ) : isBrandNewEmpty ? (
             <Empty variant="outline">
               <EmptyHeader>
@@ -1276,7 +1360,7 @@ export function App() {
             <NeedsYou
               ref={cardsRef}
               items={filtered.needsYou}
-              tasks={filtered.tasks}
+              later={filtered.later}
               searching={hasSearch}
               scope={`${activeRepo ?? ""} ${kind ?? ""}`}
               live={live}
@@ -1288,12 +1372,13 @@ export function App() {
             />
             {/* These come and go by themselves, so they are under the questions and not over them */}
             <LostAnswers />
-            <WaitingAnswers answers={waiting} connected={connected} onUndo={undoWaiting} />
+            <WaitingAnswers answers={waiting.filter((o) => !isTaskAction(o.id))} connected={connected} onUndo={undoWaiting} />
             <UndeliveredAnswers
               posts={undelivered}
               onClear={(p) => setClearedAnswer(p.id, lastSaid(p)?.id ?? "1")}
               onRefresh={() => void fetchState()}
             />
+            {hasSearch && <Tasks searching {...filtered.tasks} {...taskView} />}
             {(!kind || showRunning) && (
               <NowSection
                 t3Threads={filtered.t3Threads}
@@ -1350,7 +1435,7 @@ export function App() {
       <p className="sr-only" role="status">
         {state && (needsYouCount === 1 ? "1 item needs you" : `${needsYouCount} items need you`)}
       </p>
-      {state && <TabBar current={tab} waiting={needsYouCount} onSelect={selectTab} />}
+      {state && <TabBar current={tab} waiting={needsYouCount} tasks={freshTasks} onSelect={selectTab} />}
     </div>
   );
 }

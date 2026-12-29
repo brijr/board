@@ -3,30 +3,34 @@ import UIKit
 /// The system's own tab bar, over the page. It does what the page says.
 final class TabBar: UITabBar, UITabBarDelegate {
     private let tapped: (Tabs.Tab) -> Void
-    private let tabs: [(tab: Tabs.Tab, item: UITabBarItem)]
+    private let itemOf: [Tabs.Tab: UITabBarItem]
+    private var tabs: [Tabs.Tab] = []
     private var isShown = false
     private var isWanted = false
     private var isTyping = false
 
     init(tapped: @escaping (Tabs.Tab) -> Void) {
         self.tapped = tapped
-        tabs = Tabs.Tab.allCases.map { tab in
+        itemOf = Dictionary(uniqueKeysWithValues: Tabs.Tab.allCases.map { tab in
             let (title, image, selected) =
                 switch tab {
-                case .home: ("Home", "house", "house.fill")
+                case .home: ("Feed", "house", "house.fill")
+                case .tasks: ("Tasks", "checkmark.circle", "checkmark.circle.fill")
                 case .search: ("Search", "magnifyingglass", "magnifyingglass")
                 case .settings: ("Settings", "gearshape", "gearshape.fill")
                 }
             let item = UITabBarItem(title: title, image: UIImage(systemName: image), selectedImage: UIImage(systemName: selected))
             // A dot, as on the page. A badge with nothing in it is as big as one with a number
             item.badgeColor = .clear
-            item.setBadgeTextAttributes([.foregroundColor: UIColor(resource: .warning), .font: UIFont.systemFont(ofSize: 11)], for: .normal)
+            // Only a question has the color
+            let color = tab == .home ? UIColor(resource: .warning) : .label
+            item.setBadgeTextAttributes([.foregroundColor: color, .font: UIFont.systemFont(ofSize: 11)], for: .normal)
             return (tab, item)
-        }
+        })
         super.init(frame: .zero)
-        items = tabs.map(\.item)
+        put(Tabs.Tab.allCases)
         // Where a page starts, so it isn't seen being picked
-        selectedItem = items?.first
+        selectedItem = itemOf[.home]
         tintColor = .label
         delegate = self
         isHidden = true
@@ -40,13 +44,24 @@ final class TabBar: UITabBar, UITabBarDelegate {
     /// Nothing, until a page has said that it leaves the tabs to the app.
     func show(_ new: Tabs?, animated: Bool) {
         if let new {
-            selectedItem = tabs.first { $0.tab == new.current }?.item
-            let home = tabs[0].item
-            home.badgeValue = new.waiting > 0 ? "●" : nil
-            home.accessibilityValue = new.waiting > 0 ? "\(new.waiting) waiting on you" : nil
+            put(new.all)
+            selectedItem = new.current.flatMap { itemOf[$0] }
+            mark(.home, new.waiting, "waiting on you")
+            mark(.tasks, new.tasks ?? 0, "new")
         }
         isWanted = new?.isShown == true
         move(animated: animated)
+    }
+
+    private func put(_ new: [Tabs.Tab]) {
+        guard new != tabs else { return }
+        tabs = new
+        items = new.compactMap { itemOf[$0] }
+    }
+
+    private func mark(_ tab: Tabs.Tab, _ count: Int, _ what: String) {
+        itemOf[tab]?.badgeValue = count > 0 ? "●" : nil
+        itemOf[tab]?.accessibilityValue = count > 0 ? "\(count) \(what)" : nil
     }
 
     /// It would shine through the keyboard.
@@ -80,7 +95,7 @@ final class TabBar: UITabBar, UITabBarDelegate {
     }
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        guard let tab = tabs.first(where: { $0.item == item })?.tab else { return }
+        guard let tab = tabs.first(where: { itemOf[$0] == item }) else { return }
         tapped(tab)
     }
 }

@@ -6,7 +6,7 @@ import { rexJumpCommand } from "../../shared/rex";
 import { lastWord, STILL_NEEDED } from "../../shared/tasks";
 import type { NeedsYouItem } from "../../shared/types";
 import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, resolvePost, sendAnswer, setAlwaysYes, t3Action } from "../api";
-import type { Card, Task } from "../cards";
+import type { Card, Later } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
 import { useDrafts, useReplySheet, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
@@ -55,7 +55,7 @@ interface NeedsYouProps {
   /** What needs an answer now. */
   items: NeedsYouItem[];
   /** What can wait, under it. */
-  tasks: Task[];
+  later: Later[];
   /** Lists everything that was found, and leaves the stack as it is. */
   searching: boolean;
   /** What is being looked at. Each project has a stack of its own. */
@@ -98,8 +98,8 @@ async function copy(text: string, done: string) {
 const about = (item: Card) => aboutWhat(item.repo, plainText(item.message));
 
 /** Everything that waits on you, each on a card you answer it from: in a stack, or spread out in a list. */
-export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defer, send, singleTaps, acting, ref }: NeedsYouProps) {
-  const cards: Card[] = [...items, ...tasks];
+export function NeedsYou({ items, later: canWait, searching, scope, live, multiHost, defer, send, singleTaps, acting, ref }: NeedsYouProps) {
+  const cards: Card[] = [...items, ...canWait];
   const ids = cards.map((i) => i.id);
   const [spread, setSpread] = useState(() => readStored(SPREAD_KEY) === "spread");
   // Whatever comes or goes meanwhile, the card you are at looks the same and stays where it is
@@ -264,7 +264,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
   }
 
   /** Its card stays where it is, waiting for the agent. */
-  function ask(item: Task) {
+  function ask(item: Later) {
     if (item.notSent) {
       nudge(item.postId).then(
         () => say("Asked again"),
@@ -341,7 +341,6 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
 
   function card(item: Card) {
     const task = item.state === "todo" ? item : null;
-    const own = task?.actor.toLowerCase() === "you";
     const isBlocked = item.state === "blocked";
     const isT3Approval = item.kind === "t3-request" && item.requestKind !== "waiting";
     const canPeekThread = item.kind === "post" && Boolean(item.threadId) && !isT3Approval;
@@ -398,7 +397,7 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
     const canAnswer = choices.length > 0 || !isT3Approval;
     const draft = drafts[item.id] || "";
     const writing =
-      isT3Approval || own
+      isT3Approval
         ? null
         : writes({ taps: choices.length > 0 || Boolean(task), sheet, replying: replying === item.id, details: open, draft });
     const setOpen = (next: boolean) => animateLayout(() => setOpenDetails((o) => ({ ...o, [item.id]: next })));
@@ -415,9 +414,8 @@ export function NeedsYou({ items, tasks, searching, scope, live, multiHost, defe
       >
         {task && choices.length === 0 && (
           <TaskAnswers
-            own={own}
             asked={asked && !task.notSent ? ago(asked) : null}
-            onAnswer={(e, choice) => (own ? act(e, item, "Done", () => resolvePost(task.postId)) : answer(e, item, choice))}
+            onAnswer={(e, choice) => answer(e, item, choice)}
             onAsk={() => ask(task)}
           />
         )}

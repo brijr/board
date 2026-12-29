@@ -15,10 +15,12 @@ interface PostPageProps {
   reply?: React.ReactNode;
   /** Goes up with each reply sent from here, which is then scrolled to. */
   sent?: number;
+  /** Lies over another one, which a way back returns to. */
+  over?: boolean;
   children: React.ReactNode;
 }
 
-/** Questions waiting on Home. The page covers what else says so. */
+/** Questions waiting on the feed. The page covers what else says so. */
 export const WaitingContext = createContext(0);
 
 /** The part of the app a page slides over. */
@@ -26,17 +28,54 @@ export const BEHIND_PAGE = "behind-page";
 
 const CLOSE = "bodo:close-post";
 
-/** Closes the post that is open, if there is one, and then does the rest. */
+/** How many posts the browser's history has open, one over the other. */
+const postsOpen = (): number => Number(history.state?.post ?? 0);
+
+/** Closes the post that is open, if there is one, with any it lies over, and then does the rest. */
 export function closePost(then: () => void): boolean {
   if (!document.querySelector("[data-post-page][data-open]")) return false;
-  if (history.state?.post) {
+  if (postsOpen() > 0) {
     window.addEventListener("popstate", () => setTimeout(then), { once: true });
-    history.back();
+    history.go(-postsOpen());
   } else {
     flushSync(() => window.dispatchEvent(new Event(CLOSE)));
     setTimeout(then);
   }
   return true;
+}
+
+/** Lets the browser's own back close what is `open`. */
+export function useBackCloses(open: boolean, onClose: () => void): void {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    if (!keepsHistory()) {
+      const onClose = () => close.current();
+      window.addEventListener(CLOSE, onClose);
+      return () => window.removeEventListener(CLOSE, onClose);
+    }
+    // The page holds its own scroll position while this covers it
+    const { scrollRestoration } = history;
+    history.scrollRestoration = "manual";
+    const level = postsOpen() + 1;
+    history.pushState({ ...history.state, post: level }, "");
+    let left = false;
+    const onPop = () => {
+      // Only one that lay over it was closed
+      if (postsOpen() >= level) return;
+      left = true;
+      history.scrollRestoration = scrollRestoration;
+      close.current();
+    };
+    window.addEventListener("popstate", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      if (left) return;
+      window.addEventListener("popstate", () => (history.scrollRestoration = scrollRestoration), { once: true });
+      history.back();
+    };
+  }, [open]);
 }
 
 const BACK = matchMedia("(prefers-reduced-motion: reduce)").matches ? undefined : { translate: ["0px", "-28vw"] };
@@ -59,41 +98,16 @@ function Behind({ ref }: { ref?: React.Ref<HTMLElement> }) {
  * A post as its own page on a phone. It slides in over the board, which stays where it was
  * scrolled to; a swipe, the back button or the browser's own back closes it.
  */
-export function PostPage({ open, onClose, title, action, reply, sent = 0, children }: PostPageProps) {
+export function PostPage({ open, onClose, title, action, reply, sent = 0, over = false, children }: PostPageProps) {
   const waiting = useContext(WaitingContext);
   const scroller = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  close.current = onClose;
   // A drawer that is open from the start is simply there; opened a moment later, it slides in
   const [shown, setShown] = useState(false);
   useLayoutEffect(() => setShown(open), [open]);
   useEdgeOverRows(shown, scroller);
   useCover(shown);
 
-  useEffect(() => {
-    if (!open) return;
-    if (!keepsHistory()) {
-      const onClose = () => close.current();
-      window.addEventListener(CLOSE, onClose);
-      return () => window.removeEventListener(CLOSE, onClose);
-    }
-    // The board holds its own scroll position while this covers it
-    history.scrollRestoration = "manual";
-    history.pushState({ post: true }, "");
-    let left = false;
-    const onPop = () => {
-      left = true;
-      history.scrollRestoration = "auto";
-      close.current();
-    };
-    window.addEventListener("popstate", onPop);
-    return () => {
-      window.removeEventListener("popstate", onPop);
-      if (left) return;
-      window.addEventListener("popstate", () => (history.scrollRestoration = "auto"), { once: true });
-      history.back();
-    };
-  }, [open]);
+  useBackCloses(open, onClose);
 
   // Your reply lands at the end, once the board has it
   useEffect(() => {
@@ -112,7 +126,7 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, childr
 
   return (
     <Drawer side="right" open={shown} onOpenChange={(next) => !next && onClose()}>
-      <DrawerOutlet keyframes={BACK} render={(props) => <Behind ref={props.ref} />} />
+      {!over && <DrawerOutlet keyframes={BACK} render={(props) => <Behind ref={props.ref} />} />}
       <DrawerBackdrop className="fixed inset-0 bg-black/25 dark:bg-black/60" />
       <DrawerContent
         data-post-page=""

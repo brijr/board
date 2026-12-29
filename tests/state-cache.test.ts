@@ -129,7 +129,6 @@ describe("client state cache persistence (Safari WebApp WAL guard)", () => {
     expect(trimmed.hooks).toBeUndefined();
     expect(trimmed.stream).toHaveLength(MAX_CACHED_STREAM_POSTS);
     expect(trimmed.stream.every((p) => p.details === null)).toBe(true);
-    expect(trimmed.todos.every((p) => p.details === null)).toBe(true);
     expect(trimmed.now.t3Threads[0]?.latestMessageFull).toBeUndefined();
     expect(trimmed.nodes[0]?.syncedAt).toBe("");
   });

@@ -6,7 +6,7 @@ import path from "node:path";
 import { startBoardServer, type StartServerOptions } from "../src/server";
 import { GAPS, nextTry, nextUp, outcomeOf, startedRun, type Delivery } from "../src/server/delivery";
 import { executeLocalT3Action } from "../src/t3/actions";
-import { tasksFrom } from "../src/web/cards";
+import { laterFrom } from "../src/web/cards";
 import { isUndelivered } from "../src/web/fold";
 import type { BoardState, Post, T3ActionRequest, T3Run, T3SignInStatus, T3Thread } from "../src/shared/types";
 
@@ -280,7 +280,7 @@ test("an answered question that isn't picked up has a row of its own, and never 
   b.hub.deferToTodo(later);
   const waits = async () => {
     const { needsYou, todos, undelivered } = (await b.http<BoardState>("GET", "/api/state")).json;
-    return { cards: [...needsYou, ...tasksFrom(todos, [])].map((c) => c.id), rows: undelivered.filter((p) => isUndelivered(p)).map((p) => p.id).sort() };
+    return { cards: [...needsYou, ...laterFrom(todos, [])].map((c) => c.id), rows: undelivered.filter((p) => isUndelivered(p)).map((p) => p.id).sort() };
   };
   expect((await waits()).cards).toEqual([`post:${id}`, `post:${later}`]);
   await b.answer(id);
@@ -295,13 +295,13 @@ test("an answered question that isn't picked up has a row of its own, and never 
   expect(await waits()).toEqual({ cards: [], rows: [id, later].sort() });
 });
 
-test("a task that asks whether it is still needed only says it wasn't sent while nothing is on its way", async () => {
+test("a question that can wait and asks whether it is still needed only says it wasn't sent while nothing is on its way", async () => {
   const b = start({ deliveryGaps: NEVER });
   b.sync([b.thread("t1")]);
   b.t3.runs.r1 = REFUSED;
-  const id = await b.ask({ state: "todo", message: "Rotate the key" });
+  const id = await b.ask({ state: "todo", message: "Rotate the key now, or on Monday?", choices: ["Now", "Monday"] });
   await b.http("POST", `/api/posts/${id}/replies`, { message: "Still needed?", author: "you", source: "human", resolve: false }, { origin: b.base });
-  const card = async () => tasksFrom((await b.http<BoardState>("GET", "/api/state")).json.todos, [])[0]!;
+  const card = async () => laterFrom((await b.http<BoardState>("GET", "/api/state")).json.todos, [])[0]!;
   await b.until(async () => (await card()).notSent);
   b.t3.next = { status: "queued", ranMs: null };
   b.due();

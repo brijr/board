@@ -1,28 +1,44 @@
 import { useEffect } from "react";
 import { inApp, tellApp } from "./native";
 
-export type Tab = "home" | "search" | "settings";
+/** The feed is called what it was at first, since the iPhone app and this page can each be older than the other. */
+export type Tab = "home" | "tasks" | "search" | "settings";
+
+/** The tabs in their order, by the names people read. */
+export const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
+  { id: "home", label: "Feed" },
+  { id: "tasks", label: "Tasks" },
+  { id: "search", label: "Search" },
+  { id: "settings", label: "Settings" },
+];
 
 /**
  * The iPhone app draws the tabs itself, over the page, and the page says what is in them. Either can be
  * older than the other, so neither takes the other's word for granted: the app says before the page
  * starts that it has them, or the page keeps its own, and it shows them only once the page has sent
- * a `tabs`. The other side is ios/Shared/Tabs.swift.
+ * a `tabs`. An app from before Tasks says only `bodoTabs`, and hears nothing, so the page draws all four
+ * where it would have drawn three. The other side is ios/Shared/Tabs.swift.
  */
-export const appHasTabs = (): boolean => inApp() && (globalThis as { bodoTabs?: unknown }).bodoTabs === true;
+export const appHasTabs = (): boolean => {
+  const app = globalThis as { bodoTabs?: unknown; bodoTasks?: unknown };
+  return inApp() && app.bodoTabs === true && app.bodoTasks === true;
+};
 
 /** A tap on one of the app's tabs, named in its `detail`. */
 export const TAB_EVENT = "bodo:tab";
 
 export interface AppTabs {
   current: Tab;
-  /** Questions waiting on Home, marked while you are somewhere else. */
+  /** Questions waiting on the feed, marked while you are somewhere else. */
   waiting: number;
+  /** Tasks that agents added since you last looked at them. */
+  tasks: number;
   shown: boolean;
 }
 
-export const tellTabs = ({ current, waiting, shown }: AppTabs): void =>
-  tellApp("tabs", { current, waiting: current === "home" ? 0 : waiting, shown });
+/** The app shows Tasks only to a page that says how many are new. */
+export const tellTabs = ({ current, waiting, tasks, shown }: AppTabs): void =>
+  tellApp("tabs", { current, waiting: current === "home" ? 0 : waiting, tasks: current === "tasks" ? 0 : tasks, shown });
 
 let covers = 0;
 const listeners = new Set<() => void>();

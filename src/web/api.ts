@@ -1,5 +1,5 @@
 import type { AlwaysKind } from "../shared/always";
-import { postTarget, type AnswerTarget, type PostTarget } from "../shared/answer";
+import { postTarget, type AnswerTarget, type PostTarget, type TaskTarget } from "../shared/answer";
 import type { AgentHookSummary, BoardSettings, HookEvent, Post, SeenCard, T3ActionRequest } from "../shared/types";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
@@ -23,11 +23,18 @@ export interface Sending {
 }
 
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
-export const post = (path: string, body: unknown, fallback: string, relays = false, signal?: AbortSignal): Promise<Response> =>
+export const post = (
+  path: string,
+  body: unknown,
+  fallback: string,
+  relays = false,
+  signal?: AbortSignal,
+  method = "POST"
+): Promise<Response> =>
   call(
     path,
     {
-      method: "POST",
+      method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body ?? {}),
       keepalive: true,
@@ -149,6 +156,14 @@ export async function t3Action(
   return json.output;
 }
 
+/** Null when Board doesn't have it, or not for you. */
+export async function fetchPost(postId: string, signal?: AbortSignal): Promise<Post | null> {
+  const res = await fetch(`/api/posts/${encodeURIComponent(postId)}`, { cache: "no-store", signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not load the post"));
+  return (await res.json()) as Post;
+}
+
 /** Gives back the post with the reply on it. */
 async function writeOn(
   { postId, resolve, seen }: PostTarget,
@@ -167,11 +182,22 @@ async function writeOn(
   return (res.json() as Promise<Post>).catch(() => undefined);
 }
 
+function changeTask(to: TaskTarget, title: string, key?: string, signal?: AbortSignal): Promise<Response> {
+  const send = (method: string, path: string, body: object = {}) =>
+    post(`/api/tasks${path}`, { ...body, key }, "Could not change your tasks", false, signal, method);
+  if (to.change === "add") return send("POST", "", { title });
+  const at = `/${encodeURIComponent(to.postId)}`;
+  if (to.change === "reopen") return send("POST", `${at}/reopen`);
+  if (to.change === "delete") return send("DELETE", at);
+  return send("PATCH", at, { title, instructions: to.instructions, links: to.links.map(({ url, name }) => ({ url, name })) });
+}
+
 /** Sends an answer to wherever the question came from. Board turns it down when it is no longer the question you saw. */
 export async function sendAnswer(to: AnswerTarget, text: string, key?: string, sending: Sending = {}): Promise<void> {
   const { signal } = sending;
   const send = (): Promise<unknown> => {
     if (to.kind === "post") return writeOn(to, text, key, signal);
+    if (to.kind === "task") return changeTask(to, text, key, signal);
     const answer = { host: to.host, key, seen: to.seen };
     return to.kind === "t3-question"
       ? t3Action(

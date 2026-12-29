@@ -9,12 +9,12 @@ import {
 } from "react";
 import { errorText, newSendKey, Unreachable, type AnswerTarget } from "./api";
 import { keepsHistory } from "./back";
-import { ANSWER_DRAFTS, createOutbox, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
+import { ANSWER_DRAFTS, createOutbox, didWhat, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
 import { haptic, isSwitchClick } from "./haptics";
 import { addNotice, dropNotice, say } from "./notices";
 import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
 import { createKeyGuard, createTapGuard } from "./strays";
-import { answeredLabel, oldestFirst } from "./utils";
+import { oldestFirst } from "./utils";
 
 /**
  * Keeps items where the user first saw them. The server re-sorts by recency on
@@ -75,6 +75,8 @@ export interface Acting {
   /** What Board knows it by. A reply is stored as `rep_<key>`. */
   key: string;
   at: number;
+  /** The answer itself, if it is one. */
+  answer?: Outgoing;
 }
 
 interface PendingAction {
@@ -98,6 +100,10 @@ interface Answer {
   /** The draft it was typed in, if it was. */
   draftKey?: string;
   onSent?: () => void;
+  /** For something that needs no moment to take it back. */
+  atOnce?: true;
+  /** Goes out under this one. */
+  key?: string;
 }
 
 export type Defer = (id: string, label: string, run: (key: string) => Promise<void>, about: string) => void;
@@ -165,11 +171,11 @@ export function useUndoableActions(
 
   const became = useCallback(
     (answer: Outgoing, outcome: Outcome) => {
-      const { id, key, about, text, draftKey, waiting } = answer;
+      const { id, key, about, text, to, draftKey, waiting } = answer;
       if (outcome === "sent") return settle(id, key);
       if (outcome === "arrived") {
         settledRef.current();
-        say(`${answeredLabel(text, "").trim()} had already been sent`);
+        say(answer.label ? `${answer.label}, too late to undo` : `${didWhat(answer, "")} had already been sent`);
         return;
       }
       if (typeof outcome === "string") return;
@@ -179,7 +185,10 @@ export function useUndoableActions(
       settledRef.current();
       // The card it goes back to may be gone, so the message holds on to what you wrote. What you
       // tapped a while ago it only reminds you of
-      failed(about, outcome.refused, draftKey ? text : waiting ? `You answered “${text}”.` : undefined, Boolean(draftKey));
+      const words = to.kind === "task" && to.change === "edit" ? [text, to.instructions, ...to.links.map((l) => l.url)].filter(Boolean).join("\n") : text;
+      const typed = Boolean(draftKey) || (to.kind === "task" && words !== "");
+      const reminder = waiting && !answer.label ? `You answered “${text}”.` : undefined;
+      failed(typed && !draftKey ? "" : about, outcome.refused, typed ? words : reminder, typed);
     },
     [failed, giveBack, settle, stop]
   );
@@ -190,7 +199,12 @@ export function useUndoableActions(
       outbox,
       onChange: () => setWaiting(queue.waiting()),
       onOutcome: (answer, outcome) => becameRef.current(answer, outcome),
-      onSent: (sent) => say(sent.length === 1 ? answeredLabel(sent[0]!.text, "Sent") : `${sent.length} answers sent`),
+      onSent: (sent) =>
+        say(
+          sent.length === 1
+            ? didWhat(sent[0]!, "Sent")
+            : `${sent.length} ${sent.every((s) => s.label) ? "changes" : sent.some((s) => s.label) ? "things" : "answers"} sent`
+        ),
     });
     return queue;
   });
@@ -238,7 +252,7 @@ export function useUndoableActions(
       for (const answer of answers) {
         if (known.has(answer.key)) continue;
         outbox.add(answer);
-        start(answer.id, { key: answer.key, at: answer.at });
+        start(answer.id, { key: answer.key, at: answer.at, answer });
       }
       setWaiting(queue.waiting());
       void queue.flush();
@@ -287,7 +301,7 @@ export function useUndoableActions(
       const notice = addNotice({ kind: "undo", text, about, action: { label: "Undo", run: () => undo(id) } });
       const timer = setTimeout(() => void commit(id), UNDO_MS);
       pending.current.set(id, { ...action, timer, notice });
-      start(id, { key: action.key, at: Date.now() });
+      start(id, { key: action.key, at: Date.now(), answer: action.answer });
     },
     [commit, start, undo]
   );
@@ -301,16 +315,33 @@ export function useUndoableActions(
   );
 
   const send: Send = useCallback(
-    ({ id, label, about, to, text, draftKey, onSent }) => {
+    ({ id, label, about, to, text, draftKey, onSent, atOnce, key = newSendKey() }) => {
       if (pending.current.has(id)) return;
-      queue.replace(id);
-      const key = newSendKey();
-      const answer: Outgoing = { key, id, text, about, to, draftKey, at: Date.now() };
+      queue.replace(id, atOnce);
+      const at = Date.now();
+      const isTask = id.startsWith("task:") || to.kind === "task";
+      const answer: Outgoing = { key, id, text, about, to, draftKey, at, ...(isTask && { label }) };
       outbox.add(answer);
       if (draftKey) draftStore(ANSWER_DRAFTS).set(draftKey, "");
-      begin(id, { key, label, about, run: async () => onSent?.(), answer });
+      const run = async () => onSent?.();
+      if (!atOnce) return begin(id, { key, label, about, run, answer });
+      haptic("light");
+      start(id, { key, at, answer });
+      void deliver(id, { key, about, run, answer });
     },
-    [begin, outbox, queue]
+    [begin, deliver, outbox, queue, start]
+  );
+
+  /** Takes back what you did to one item, if nobody has heard of it yet. */
+  const takeBack = useCallback(
+    (id: string): boolean => {
+      const waits = queue.waiting().find((o) => o.id === id);
+      if (!pending.current.has(id) && !waits) return false;
+      if (waits) undoWaiting(waits.key);
+      else undo(id);
+      return true;
+    },
+    [queue, undo, undoWaiting]
   );
 
   // Left from a page that closed before it heard back
@@ -320,7 +351,7 @@ export function useUndoableActions(
       const { id, key, about, at } = answer;
       // After this long it is only looked up, and nobody is waiting for it to go
       const late = isStale(at, Date.now(), KEEP_MS);
-      if (!late) start(id, { key, at });
+      if (!late) start(id, { key, at, answer });
       // Those go with the others that wait
       if (answer.waiting) return [];
       const resume = () => {
@@ -378,7 +409,7 @@ export function useUndoableActions(
     };
   }, [commit]);
 
-  return { acting, defer, send, undo, waiting, undoWaiting, adopt };
+  return { acting, defer, send, undo, takeBack, waiting, undoWaiting, adopt };
 }
 
 /**
@@ -435,6 +466,7 @@ interface HotkeyOptions {
   enabled: boolean;
   onCompose: () => void;
   onSearch: () => void;
+  onTasks: () => void;
   onUndo: () => void;
   onHelp: () => void;
 }
@@ -446,9 +478,9 @@ const NAV_ITEM = "[data-nav-item]";
  * actions with data-choice, data-done, data-reply and data-toggle, so keys do
  * exactly what the visible control does.
  */
-export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }: HotkeyOptions) {
-  const opts = useRef({ enabled, onCompose, onSearch, onUndo, onHelp });
-  opts.current = { enabled, onCompose, onSearch, onUndo, onHelp };
+export function useBoardHotkeys(options: HotkeyOptions) {
+  const opts = useRef(options);
+  opts.current = options;
   const [guard] = useState(() => createKeyGuard());
 
   useEffect(() => {
@@ -476,7 +508,7 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const { enabled, onCompose, onSearch, onUndo, onHelp } = opts.current;
+      const { enabled, onCompose, onSearch, onTasks, onUndo, onHelp } = opts.current;
       const target = e.target as HTMLElement | null;
       const typing =
         target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
@@ -526,6 +558,9 @@ export function useBoardHotkeys({ enabled, onCompose, onSearch, onUndo, onHelp }
       } else if (e.key === "/") {
         e.preventDefault();
         onSearch();
+      } else if (e.key === "t") {
+        e.preventDefault();
+        onTasks();
       } else if (e.key === "z") {
         e.preventDefault();
         onUndo();
@@ -788,12 +823,13 @@ export function useDrafts(storageKey: string) {
 }
 
 /** What can take the board's place. */
-export type BoardPage = "settings";
+export type BoardPage = "tasks" | "settings";
 
 // Any other page is one there used to be, and the board shows instead
-const pageInHistory = (): BoardPage | null => (history.state?.page === "settings" ? "settings" : null);
+const pageInHistory = (): BoardPage | null =>
+  (["tasks", "settings"] as const).find((page) => page === history.state?.page) ?? null;
 
-/** Settings as a page of its own, so the browser's back leaves it. The board is put back where it was scrolled to. */
+/** Tasks and settings as pages of their own, so the browser's back leaves them. The board is put back where it was scrolled to. */
 export function useBoardPage() {
   const [page, setPage] = useState(pageInHistory);
   // Kept with the page, so it survives a reload
@@ -809,6 +845,8 @@ export function useBoardPage() {
       setPage(next);
     };
     window.addEventListener("popstate", onPop);
+    // A post that was open over it isn't any more after a reload
+    if (history.state?.post) history.go(-Number(history.state.post));
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
@@ -819,14 +857,20 @@ export function useBoardPage() {
     window.scrollTo({ top: page ? 0 : boardScroll.current, behavior: "instant" });
   }, [page]);
 
-  const openPage = useCallback((next: BoardPage) => {
-    boardScroll.current = window.scrollY;
+  const openPage = useCallback((next: BoardPage): void => {
+    // The way back from the last page would take this one with it
+    if (leaving.current) return window.addEventListener("popstate", () => openPage(next), { once: true });
+    const from = pageInHistory();
+    if (!from) boardScroll.current = window.scrollY;
+    const entry = { page: next, from: boardScroll.current };
     // Without an entry of its own it still survives a reload
-    if (!keepsHistory()) history.replaceState({ page: next, from: window.scrollY, inPlace: true }, "");
+    if (!keepsHistory()) history.replaceState({ ...entry, inPlace: true }, "");
+    // From one page to another, and back is still the board
+    else if (from) history.replaceState(entry, "");
     else {
       // Or the browser scrolls the board after us on the way back
       history.scrollRestoration = "manual";
-      history.pushState({ page: next, from: window.scrollY }, "");
+      history.pushState(entry, "");
     }
     setPage(next);
   }, []);

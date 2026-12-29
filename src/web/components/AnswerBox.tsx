@@ -137,8 +137,6 @@ export function AnswerBox({
 }
 
 interface TaskAnswersProps {
-  /** You left it for yourself, so there is nobody to ask. */
-  own: boolean;
   /** When you asked whether it is still needed, until its agent writes back. */
   asked: string | null;
   onAnswer: (e: React.MouseEvent, answer: typeof DONE | typeof YOU_DO_IT) => void;
@@ -146,7 +144,7 @@ interface TaskAnswersProps {
 }
 
 /** One tap for a task that came without choices, on a single row. */
-export function TaskAnswers({ own, asked, onAnswer, onAsk }: TaskAnswersProps) {
+export function TaskAnswers({ asked, onAnswer, onAsk }: TaskAnswersProps) {
   const button = (label: string, key: number, props: Partial<React.ComponentProps<typeof Button>>) => (
     <Button
       variant="outline"
@@ -164,10 +162,10 @@ export function TaskAnswers({ own, asked, onAnswer, onAsk }: TaskAnswersProps) {
   );
   return (
     // Each keeps its width whatever it says
-    <div className={cn("grid max-w-md gap-1.5", own ? "grid-cols-3" : "grid-cols-[4fr_5fr_7fr]")}>
+    <div className="grid max-w-md grid-cols-[4fr_5fr_7fr] gap-1.5">
       {button(DONE, 1, { onClick: (e) => onAnswer(e, DONE) })}
-      {!own && button(YOU_DO_IT, 2, { onClick: (e) => onAnswer(e, YOU_DO_IT) })}
-      {!own && button(asked ? `Asked ${asked}` : STILL_NEEDED, 3, { disabled: asked !== null, onClick: onAsk })}
+      {button(YOU_DO_IT, 2, { onClick: (e) => onAnswer(e, YOU_DO_IT) })}
+      {button(asked ? `Asked ${asked}` : STILL_NEEDED, 3, { disabled: asked !== null, onClick: onAsk })}
     </div>
   );
 }

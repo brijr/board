@@ -61,6 +61,12 @@ export const withReply = (p: Post, back: Post | undefined): Post =>
 export const endOf = (stream: Post[]): string | null =>
   stream.length < STREAM_LIMIT ? null : `${stream.at(-1)!.createdAt},~`;
 
+/**
+ * Where to look for more. A search goes through everything, because the board's own posts leave out the
+ * tasks that were done a while ago.
+ */
+export const startOf = (stream: Post[], words: string[]): string | null => (words.length > 0 ? "9999,~" : endOf(stream));
+
 /** What the board had and no longer does, as newer posts take its place. Null when so many came that some may be missing in between. */
 export function fellOff(before: Post[], now: Post[]): Post[] | null {
   const last = now.at(-1);
@@ -94,8 +100,9 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
   }, [key]);
 
   // Each change picks up where the last one got to, if it can only find fewer
-  const known = older && narrows(older.filter, filter) ? older : null;
-  const next = known ? known.next : stream && endOf(stream);
+  const goesOn = (before: FeedFilter) => narrows(before, filter) && (before.words.length > 0 || words.length === 0);
+  const known = older && goesOn(older.filter) ? older : null;
+  const next = known ? known.next : stream && startOf(stream, words);
   useEffect(() => () => setRequest((r) => (r?.stop.abort(), null)), [key]);
 
   // The board keeps only its newest posts. What drops off the end stays while you are reading there
@@ -113,7 +120,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
     fetchPage(filter, next, PAGE, stop.signal).then(
       (page) => {
         if (stop.signal.aborted) return;
-        setOlder((o) => ({ filter, posts: [...(o && narrows(o.filter, filter) ? o.posts : []), ...page.posts], next: page.next }));
+        setOlder((o) => ({ filter, posts: [...(o && goesOn(o.filter) ? o.posts : []), ...page.posts], next: page.next }));
         setRequest(null);
       },
       () => !stop.signal.aborted && setRequest({ stop, failed: true })
@@ -125,7 +132,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
   /** Brings the older posts up to date in place, after somebody wrote on one of them. */
   const refresh = async () => {
     const { stream, filter } = latest.current;
-    let cursor = stream && endOf(stream);
+    let cursor = stream && startOf(stream, filter.words);
     if (!latest.current.known || !cursor) return;
     const posts: Post[] = [];
     try {

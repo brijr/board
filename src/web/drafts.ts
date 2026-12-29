@@ -1,5 +1,6 @@
 import type { AnswerTarget } from "./api";
 import { browserStorage, type StorageLike } from "./stateCache";
+import { answeredLabel } from "./utils";
 
 const MAX_SAVED_DRAFTS = 40;
 
@@ -63,6 +64,8 @@ export interface Outgoing {
   text: string;
   /** Which question or task it is for, in case it can't be sent. */
   about: string;
+  /** What you did, when that isn't an answer. */
+  label?: string;
   to: AnswerTarget;
   /** The draft it goes back to, if it was typed. */
   draftKey?: string;
@@ -127,6 +130,10 @@ export function createOutbox(storage: StorageLike | null = browserStorage()): Ou
     },
   };
 }
+
+/** What you did, in a few words. */
+export const didWhat = ({ label, text }: Pick<Outgoing, "label" | "text">, did?: string): string =>
+  label ?? answeredLabel(text, did).trim();
 
 /** What a draft becomes when something sent comes back to it, after you may have typed more. */
 export const putBack = (sent: string, since = "") =>
