@@ -17,6 +17,13 @@ export type TaskTarget = { kind: "task" } & (
   | { change: "delete"; postId: string }
 );
 
+/** A question you closed without answering it. Its agent is told that, and that it is no yes. */
+export interface DismissTarget {
+  kind: "dismiss";
+  postId: string;
+  seen: SeenPost;
+}
+
 /**
  * Where an answer goes, and what you had in front of you when you gave it. Kept with one that is on
  * its way, so it can go out after a reload.
@@ -25,6 +32,7 @@ export type AnswerTarget =
   | PostTarget
   | { kind: "t3-question"; host: string; runId: string; waitName: string; seen: SeenCard | undefined }
   | { kind: "t3-request"; host: string; threadId: string; seen: SeenCard | undefined }
+  | DismissTarget
   | TaskTarget;
 
 /** `onItsWay` has the keys of what you wrote on it that Board doesn't show yet. */

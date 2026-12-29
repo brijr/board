@@ -1,7 +1,6 @@
 import React from "react";
 import { dropNotice, useNotices } from "../notices";
-import { answeredLabel } from "../utils";
-import type { Outgoing } from "../drafts";
+import { didWhat, type Outgoing } from "../drafts";
 import { useAnimateLayout } from "./BoardMotion";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
@@ -27,20 +26,20 @@ export function WaitingAnswers({ answers, connected, onUndo }: WaitingAnswersPro
           ? "Sending…"
           : answers.length === 1
             ? "Sends when you’re back online"
-            : `${answers.length} answers send when you’re back online`}
+            : `All ${answers.length} send when you’re back online`}
       </p>
       <ul>
-        {answers.map(({ key, text, about }) => (
+        {answers.map(({ key, label, text, about }) => (
           <li key={key} className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-11">
             <p className="min-w-0 flex-1 truncate text-[15px] text-foreground">
-              {answeredLabel(text, "").trim()}
-              {about && <span className="text-muted-foreground">{` to ${about}`}</span>}
+              {didWhat({ label, text }, "")}
+              {about && <span className="text-muted-foreground">{label ? ` ${about}` : ` to ${about}`}</span>}
             </p>
             <Button
               variant="ghost"
               size="sm"
               className="relative shrink-0 text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2 pointer-coarse:after:inset-x-0"
-              aria-label={`Undo ${answeredLabel(text, "").trim()}`}
+              aria-label={`Undo ${didWhat({ label, text }, "")}`}
               onClick={() => animateLayout(() => onUndo(key))}
             >
               Undo

@@ -1,18 +1,18 @@
 import React, { useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Clock, Ellipsis } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { cn } from "cn";
 import { rexJumpCommand } from "../../shared/rex";
 import { lastWord, STILL_NEEDED } from "../../shared/tasks";
 import type { NeedsYouItem } from "../../shared/types";
-import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, resolvePost, sendAnswer, setAlwaysYes, t3Action } from "../api";
+import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, sendAnswer, setAlwaysYes, t3Action } from "../api";
 import type { Card, Later } from "../cards";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
 import { useDrafts, useReplySheet, useShiftGuard, type Acting, type Defer, type Send } from "../hooks";
 import { say } from "../notices";
 import { writes } from "../replying";
-import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../stack";
+import { NEW_STACK, fit, goesRound, putDown, show, turn, under, type Stack } from "../stack";
 import { useCover } from "../tabs";
 import {
   aboutWhat,
@@ -239,15 +239,26 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   }
 
   // What you just wrote was in front of you too, though the board doesn't have it yet
-  const target = (item: Card, close = true) =>
-    item.kind === "post"
-      ? postTarget({ id: item.postId, replies: item.replies, resolvedAt: null }, close, [...acting.values()].map((a) => a.key))
-      : answerTarget(item);
+  const postTo = (item: Extract<Card, { kind: "post" }>, close = true) =>
+    postTarget({ id: item.postId, replies: item.replies, resolvedAt: null }, close, [...acting.values()].map((a) => a.key));
+  const target = (item: Card, close = true) => (item.kind === "post" ? postTo(item, close) : answerTarget(item));
 
   /** Whether a tap was meant for the card it landed on, and not for one that had just moved away. */
   function meant(e: React.MouseEvent): boolean {
     // detail is 0 for keyboard clicks, which target a known item
     return e.detail === 0 || !guard.justShifted();
+  }
+
+  /** T3's own approvals and questions are dealt with in T3. That a thread stopped is only news. */
+  const canDismiss = (item: Card) => item.kind === "post" || item.id.startsWith("t3stop:");
+
+  /** Closes a question without an answer, which its agent is told. */
+  function dismiss(item: Card, byKey = false) {
+    leaving(byKey);
+    const it = { id: item.id, label: "Dismissed", about: about(item) };
+    if (item.kind !== "post") return defer(it.id, it.label, () => dismissItem(item.id), it.about);
+    const { postId, seen } = postTo(item);
+    send({ ...it, to: { kind: "dismiss", postId, seen }, text: "" });
   }
 
   /** One-tap actions: gone at once, sent after the undo window. */
@@ -387,12 +398,9 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
     const rexBlock = item.kind === "post" ? item.rexBlock : null;
     const rexJump = item.kind === "post" && rexBlock ? rexJumpCommand(item) : null;
     const openT3Url = isT3Approval ? null : item.t3Url;
-    const dismiss =
-      item.kind === "post"
-        ? () => resolvePost(item.postId)
-        : item.id.startsWith("t3stop:")
-          ? () => dismissItem(item.id)
-          : null;
+    const dismissable = canDismiss(item);
+    const onDismiss = (e: React.MouseEvent) => meant(e) && dismiss(item, e.detail === 0);
+    const hasMore = item.kind === "post" || Boolean(openT3Url);
     const threaded = detailsOpen || threadOpen || replies.length > 0;
     const canAnswer = choices.length > 0 || !isT3Approval;
     const draft = drafts[item.id] || "";
@@ -486,7 +494,16 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
           time={timeAgo(item.createdAt)}
           note={item.kind === "post" && rexBlock && !item.rexConnected && "watcher offline"}
         >
-          {(canPeekThread || openT3Url || rexBlock || dismiss) && (
+          {/* Up here, away from the answers. On a phone you pull the card aside instead */}
+          {dismissable && (
+            <button type="button" data-done="" onClick={onDismiss} className={cn(quietAction, "self-center max-sm:hidden")}>
+              Dismiss
+              <span className="sr-only">
+                {item.kind === "post" ? ` ${item.actor}’s question without answering` : ` ${threadTitle ?? item.actor}`}
+              </span>
+            </button>
+          )}
+          {(hasMore || dismissable) && (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -494,7 +511,7 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
                     variant="ghost"
                     size="icon-sm"
                     aria-label="More actions"
-                    className="-my-1.5 -mr-1.5 shrink-0 text-muted-foreground"
+                    className={cn("-my-1.5 -mr-1.5 shrink-0 text-muted-foreground", !hasMore && "sm:hidden")}
                   />
                 }
               >
@@ -538,22 +555,13 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
                     {STILL_NEEDED}
                   </DropdownMenuItem>
                 )}
-                {dismiss && (
-                  <DropdownMenuItem onClick={(e) => act(e, item, "Dismissed", dismiss)}>
+                {dismissable && (
+                  <DropdownMenuItem onClick={onDismiss} className="sm:hidden">
                     Dismiss
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-          )}
-          {/* The E key's target, since the menu's items only exist while it is open */}
-          {dismiss && (
-            <button
-              type="button"
-              hidden
-              data-done=""
-              onClick={(e) => act(e, item, "Dismissed", dismiss)}
-            />
           )}
         </PostHeader>
 
@@ -695,16 +703,11 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
         {card(item)}
       </div>
     );
-    if (item.kind !== "post") return body;
+    if (!canDismiss(item)) return body;
     return (
       <SwipeCard
-        direction="left"
-        enabled={item.state !== "todo"}
-        actionLabel="Later"
-        actionIcon={<Clock className="size-4" />}
-        actionClassName="bg-muted text-foreground"
-        radiusClassName="sm:rounded-lg"
-        onTrigger={() => later(item)}
+        onLater={item.kind === "post" && item.state !== "todo" ? () => later(item) : undefined}
+        onDismiss={() => dismiss(item)}
       >
         {body}
       </SwipeCard>
@@ -712,18 +715,16 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
   }
 
   const byId = new Map(cards.map((i) => [i.id, i]));
-  const pick = (from: readonly string[]) => from.map((id) => byId.get(id)!);
-  const next = under(stack, ids);
-  const turnButton = (by: 1 | -1, label: string, Icon: typeof ChevronLeft, there: boolean) => (
+  const top = byId.get(stack.top!)!;
+  const turnButton = (by: 1 | -1, label: string, Icon: typeof ChevronLeft) => (
     <Button
       variant="ghost"
       size="icon-sm"
       aria-label={label}
-      data-turn={by}
-      // Still there at the end, or it would take the focus with it
-      aria-disabled={!there}
-      className={cn("text-muted-foreground max-sm:sr-only", by === 1 && "pointer-coarse:ml-3.5", !there && "cursor-default opacity-35 hover:bg-transparent")}
-      onClick={(e) => there && look(by, e.detail === 0)}
+      // At either end the keys go on into the feed. This goes round
+      data-turn={goesRound(stack, ids, by) ? undefined : by}
+      className={cn("text-muted-foreground max-sm:sr-only", by === 1 && "pointer-coarse:ml-3.5")}
+      onClick={(e) => look(by, e.detail === 0)}
     >
       <Icon aria-hidden="true" className="size-4" />
     </Button>
@@ -742,8 +743,8 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
                 <p role="status" className="mr-1.5">
                   {listed ? `All ${cards.length}` : `${stack.passed.length + 1} of ${cards.length}`}
                 </p>
-                {!listed && turnButton(-1, "Previous card", ChevronLeft, stack.passed.length > 0)}
-                {!listed && turnButton(1, "Next card", ChevronRight, next.length > 0)}
+                {!listed && turnButton(-1, "Previous card", ChevronLeft)}
+                {!listed && turnButton(1, "Next card", ChevronRight)}
                 <button type="button" data-spread="" onClick={(e) => setListed(!listed, e.detail === 0)} className={cn(quietAction, "ml-auto self-center")}>
                   {listed ? "Stack" : "Show all"}
                 </button>
@@ -763,11 +764,11 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
         ) : (
           <CardStack
             key={scope}
-            top={byId.get(stack.top!)!}
-            under={pick(next)}
-            passed={pick(stack.passed)}
+            top={top}
+            under={under(stack, ids).map((id) => byId.get(id)!)}
             move={move}
-            onTurn={look}
+            onTurn={() => look(1)}
+            onDismiss={canDismiss(top) ? () => dismiss(top) : undefined}
             onSpread={() => setListed(true)}
           >
             {card}

@@ -276,7 +276,9 @@ test("what an agent read on an open question isn't sent again once it closes or 
     const id = b.make({ state: "needs-you", message: "Which plan?" });
     await b.reply(id, "Give me a day", { resolve: false });
     expect(await b.mcp("board_reply", { post_id: id })).toContain("Give me a day");
-    await b.send(`/api/posts/${id}/${next}`);
+    // Closed by itself. The human closing it is news to the agent
+    if (next === "resolve") b.hub.resolvePost(id, "expired");
+    else await b.send(`/api/posts/${id}/todo`);
     expect(b.post(id).pickup).toBe("picked-up");
     await b.reply(id, "The small one", { resolve: true });
     await Bun.sleep(GRACE * 3);

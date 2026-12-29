@@ -112,7 +112,8 @@ export async function runPost(opts: {
   for (const a of created.answers ?? []) {
     console.log(`\nYou asked: ${a.question}`);
     for (const r of a.replies) console.log(`${ansi.cyan("↳")} ${ansi.dim(r.author)} ${r.message}`);
-    if (a.replies.length === 0) console.log(ansi.dim("Closed without a reply."));
+    if (a.dismissed) console.log(ansi.dim(a.meaning ?? "Dismissed without an answer. This is not a yes."));
+    else if (a.replies.length === 0) console.log(ansi.dim("Closed without a reply."));
   }
 }
 
@@ -188,6 +189,7 @@ export async function runTail(opts: {
     for (const r of p.replies) {
       console.log(`     ${ansi.cyan("↳")} ${ansi.bold(r.author)} ${r.message}`);
     }
+    if (p.dismissed) console.log(`     ${ansi.dim("Dismissed without an answer")}`);
   }
   console.log("");
 }
@@ -397,8 +399,9 @@ async function runAgentWatch(opts: {
     if (opts.json) {
       console.log(raw);
     } else {
-      const label =
-        ev.event === "reply"
+      const label = ev.dismissed
+        ? ansi.dim("DISMISSED")
+        : ev.event === "reply"
           ? ansi.cyan("REPLY")
           : ev.event === "handoff"
             ? ansi.bold("HANDOFF")

@@ -196,3 +196,25 @@ test("an answer says what you had in front of you", () => {
   const seen = { card: "t3stop:studio:t1:m1", replies: [] };
   expect(answerTarget({ kind: "t3-request", host: "studio", threadId: "t1", seen } as unknown as NeedsYouItem)).toMatchObject({ seen });
 });
+
+test("three questions dismissed in a row all count, each once, but not the one you took back", async () => {
+  const timers: Array<() => void> = [];
+  spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => timers.push(run)) as unknown as typeof setTimeout));
+  spies.push(spyOn(globalThis, "clearTimeout").mockImplementation((id) => void (typeof id === "number" && (timers[id - 1] = () => {}))));
+  let actions!: ReturnType<typeof useUndoableActions>;
+  renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
+  const seen = { replies: [], open: true };
+  for (const id of ["p1", "p2", "p3"]) {
+    actions.send({ id: `post:${id}`, label: "Dismissed", about: "shop: Ship it?", to: { kind: "dismiss", postId: id, seen }, text: "" });
+  }
+  expect(allNotices().map((n) => [n.kind, n.text])).toEqual(Array(3).fill(["undo", "Dismissed"]));
+  // Nobody hears of it while it can be undone
+  expect(asked).toEqual([]);
+  actions.undo("post:p2");
+  answers = [{}, {}];
+  for (const run of [...timers]) run();
+  await new Promise((done) => setImmediate(done));
+  expect(asked.map((a) => a.path)).toEqual(["/api/posts/p1/dismiss", "/api/posts/p3/dismiss"]);
+  expect(asked.map((a) => a.body)).toEqual([1, 2].map(() => ({ key: expect.stringMatching(/^[a-z0-9]{16,40}$/), seen })));
+  expect(new Set(asked.map((a) => a.body.key)).size).toBe(2);
+});

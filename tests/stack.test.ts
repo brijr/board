@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
-import { NEW_STACK, fit, putDown, show, turn, under, type Stack } from "../src/web/stack";
+import { NEW_STACK, fit, goesRound, putDown, show, turn, under, type Stack } from "../src/web/stack";
 
 /** From the first card to the last, the top one in brackets. */
-const seen = (stack: Stack, ids: string[]) => [...stack.passed, `[${stack.top}]`, ...under(stack, ids)].join(" ");
+const seen = (stack: Stack, ids: string[]) => {
+  const next = under(stack, ids);
+  // What you moved past comes up again after the last one
+  expect(next.slice(next.length - stack.passed.length)).toEqual([...stack.passed]);
+  return [...stack.passed, `[${stack.top}]`, ...next.slice(0, next.length - stack.passed.length)].join(" ");
+};
 
 test("the first card is on top, and the rest come up in the order they wait", () => {
   const ids = ["q1", "q2", "t1"];
@@ -13,17 +18,38 @@ test("the first card is on top, and the rest come up in the order they wait", ()
   expect(fit(NEW_STACK, [])).toBe(NEW_STACK);
 });
 
-test("moving on and back changes nothing but the place, and it stops at both ends", () => {
+test("moving on and back changes nothing but the place, and it goes round at both ends", () => {
   const ids = ["q1", "q2", "t1"];
   const first = fit(NEW_STACK, ids);
-  expect(turn(first, ids, -1)).toBe(first);
+  expect([goesRound(first, ids, -1), goesRound(first, ids, 1)]).toEqual([true, false]);
+  expect(seen(turn(first, ids, -1), ids)).toBe("q1 q2 [t1]");
   const second = turn(first, ids, 1);
   expect(seen(second, ids)).toBe("q1 [q2] t1");
   const last = turn(second, ids, 1);
   expect(seen(last, ids)).toBe("q1 q2 [t1]");
-  expect(turn(last, ids, 1)).toBe(last);
+  expect([goesRound(last, ids, -1), goesRound(last, ids, 1)]).toEqual([false, true]);
+  expect(turn(last, ids, 1)).toEqual(first);
   expect(seen(turn(turn(last, ids, -1), ids, -1), ids)).toBe("[q1] q2 t1");
   expect(turn(NEW_STACK, [], 1)).toBe(NEW_STACK);
+  const only = fit(NEW_STACK, ["q1"]);
+  expect([turn(only, ["q1"], 1), turn(only, ["q1"], -1)]).toEqual([only, only]);
+});
+
+test("moving on reaches every card once a round, also as some of them go", () => {
+  const ids = ["q1", "q2", "q3", "t1"];
+  let stack = fit(NEW_STACK, ids);
+  const round = [...ids, "q1"].map(() => {
+    const { top } = stack;
+    stack = turn(stack, ids, 1);
+    return top;
+  });
+  expect(round).toEqual([...ids, "q1"]);
+  // On the last one, and that is dismissed
+  const last = [1, 1, 1].reduce((s) => turn(s, ids, 1), fit(NEW_STACK, ids));
+  const left = ["q1", "q2", "q3"];
+  expect(seen(fit(last, left), left)).toBe("[q1] q2 q3");
+  // Undone
+  expect(seen(fit(show(fit(last, left), "t1"), ids), ids)).toBe("[t1] q1 q2 q3");
 });
 
 test("a new question joins behind the top card, and goes before the tasks", () => {

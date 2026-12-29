@@ -1,5 +1,5 @@
 import type { AlwaysKind } from "../shared/always";
-import { postTarget, type AnswerTarget, type PostTarget, type TaskTarget } from "../shared/answer";
+import { postTarget, type AnswerTarget, type DismissTarget, type PostTarget, type TaskTarget } from "../shared/answer";
 import type { AgentHookSummary, BoardSettings, HookEvent, Post, SeenCard, T3ActionRequest } from "../shared/types";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
@@ -114,10 +114,6 @@ async function untilKnown(key: string, limit = 3_600_000): Promise<void> {
   throw new Error(`That was over ${hours === 1 ? "an hour" : `${hours} hours`} ago, so it didn’t go out by itself.`);
 }
 
-export async function resolvePost(postId: string): Promise<void> {
-  await post(`/api/posts/${encodeURIComponent(postId)}/resolve`, {}, "Could not mark done");
-}
-
 export async function deferToTodo(postId: string): Promise<void> {
   await post(`/api/posts/${encodeURIComponent(postId)}/todo`, {}, "Could not move to tasks");
 }
@@ -182,6 +178,9 @@ async function writeOn(
   return (res.json() as Promise<Post>).catch(() => undefined);
 }
 
+const dismissPost = ({ postId, seen }: DismissTarget, key?: string, signal?: AbortSignal): Promise<Response> =>
+  post(`/api/posts/${encodeURIComponent(postId)}/dismiss`, { key, seen }, "Could not dismiss", false, signal);
+
 function changeTask(to: TaskTarget, title: string, key?: string, signal?: AbortSignal): Promise<Response> {
   const send = (method: string, path: string, body: object = {}) =>
     post(`/api/tasks${path}`, { ...body, key }, "Could not change your tasks", false, signal, method);
@@ -197,6 +196,7 @@ export async function sendAnswer(to: AnswerTarget, text: string, key?: string, s
   const { signal } = sending;
   const send = (): Promise<unknown> => {
     if (to.kind === "post") return writeOn(to, text, key, signal);
+    if (to.kind === "dismiss") return dismissPost(to, key, signal);
     if (to.kind === "task") return changeTask(to, text, key, signal);
     const answer = { host: to.host, key, seen: to.seen };
     return to.kind === "t3-question"

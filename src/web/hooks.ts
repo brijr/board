@@ -319,8 +319,8 @@ export function useUndoableActions(
       if (pending.current.has(id)) return;
       queue.replace(id, atOnce);
       const at = Date.now();
-      const isTask = id.startsWith("task:") || to.kind === "task";
-      const answer: Outgoing = { key, id, text, about, to, draftKey, at, ...(isTask && { label }) };
+      const isAnswer = !id.startsWith("task:") && to.kind !== "task" && to.kind !== "dismiss";
+      const answer: Outgoing = { key, id, text, about, to, draftKey, at, ...(!isAnswer && { label }) };
       outbox.add(answer);
       if (draftKey) draftStore(ANSWER_DRAFTS).set(draftKey, "");
       const run = async () => onSent?.();
@@ -537,7 +537,7 @@ export function useBoardHotkeys(options: HotkeyOptions) {
         const i = item ? items.indexOf(item) : -1;
         // Through the stack first
         const turn = item?.parentElement?.hasAttribute("data-stack")
-          ? item.closest("section")?.querySelector<HTMLElement>(`[data-turn="${e.key === "j" ? 1 : -1}"][aria-disabled="false"]`)
+          ? item.closest("section")?.querySelector<HTMLElement>(`[data-turn="${e.key === "j" ? 1 : -1}"]`)
           : null;
         if (turn) {
           turn.click();

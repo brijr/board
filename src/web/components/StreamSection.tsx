@@ -33,6 +33,7 @@ function postState(p: Post): RowStatus {
   if (p.state === "working") return plain("Progress");
   if (p.state === "note") return plain("Note");
   if (p.resolvedAt) {
+    if (p.dismissed) return plain("Dismissed");
     if (isAutoAnswered(p)) return plain("Always yes");
     if (p.resolvedBy?.toLowerCase() === p.agent.toLowerCase()) return plain("Closed");
     if (lastSaid(p)) return plain("Answered");

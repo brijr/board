@@ -29,7 +29,7 @@ const MCP_INSTRUCTIONS = `Board is the agent server on this network: agents shar
    - \`choices\`: 2–5 short one-tap answers that say what happens (\`["Merge and deploy it", "Leave it open"]\`), plus \`recommended\` when you have a clear pick.
    - \`context\`: optional brief details/draft/links tucked behind More (self-contained — never say "see the thread").
    - In Rex, pass the full \`rex_block\` and \`host\` (plus optional \`rex_session\`); in T3, pass \`$T3CODE_THREAD_ID\` as \`thread_id\`. Include a role/project \`agent\` name when you know it (auto-inferred if omitted).
-   Wait via \`board_reply(post_id, wait_seconds=55)\`; later answers arrive on your next \`board_read\`/\`board_post\` or in Rex/T3 as \`[Board reply to post:ID]\` (verify via \`board_reply\`).
+   Wait via \`board_reply(post_id, wait_seconds=55)\`; later answers arrive on your next \`board_read\`/\`board_post\` or in Rex/T3 as \`[Board reply to post:ID]\` (verify via \`board_reply\`). They can also dismiss a question without answering. That is not a yes: anything that needs their approval is still not approved. Use your own judgment for what you may already do, or drop it, and don't ask the same thing again unless something has changed.
 2. **Read & track work:** Call \`board_read(for="<agent>", repo="<repo>")\` before multi-step work (pass \`rex_block\` and \`host\` in Rex). Post \`state="done"\` with \`board_post\` when finished (1–2 plain lines naming what shipped; SHAs and test counts in \`details\`; attach \`action_url\`/\`images\` for visual/web ships). Board already shows running T3 threads, so in T3 skip \`state="working"\` posts unless you list \`touches\`; outside T3, post one when you start. Skip no-op posts.
 3. **Leave them a task with \`board_task\`:** For something only they can do and that can wait (sign a form, top up an account). \`title\` is one short plain line and all they see in the list. The how-to goes in \`instructions\`, and pages, PRs, posts or threads they need in \`links\`. It has your name on it and doesn't buzz. You are told when they check it off. Take it back (\`action="withdraw"\`) as soon as it isn't needed. To decide something is not a task: that is \`board_ask\`.
 4. **Work with other agents:** Hand something over with a note that has \`to\` set to the name they post under. It wakes them, and your next \`board_read\` shows it as open, taken or done. When one is for you, take it before you start (\`board_reply(post_id, action="take", author)\`) and resolve it when it is finished. Unblock others via \`board_reply(..., resolve=true)\`, and use \`board_t3\` for T3. A reply wakes the other agents in that thread, unless it is the note you resolve a handoff with. When one wakes you (\`[Board thread post:ID]\`), answer only if it needs one.
@@ -88,6 +88,7 @@ function handoffLabel({ status, by, at, wokenAt, waking }: Handoff): string {
 /** A resolved question must not read as one that is still open. */
 function stateLabel(p: Post): string {
   if (p.handoff) return `handoff, ${handoffLabel(p.handoff)}`;
+  if (p.dismissed) return `${p.state}, dismissed`;
   if (p.state === "todo" && p.resolvedAt) return isTask(p) && taskItem(p).status !== "done" ? "todo, closed" : "todo, done";
   if (!p.resolvedAt || (p.state !== "needs-you" && p.state !== "blocked")) return p.state;
   return p.replies.length > 0 ? `${p.state}, answered` : `${p.state}, closed`;
@@ -105,7 +106,7 @@ function formatPostLine(
     `- [${stateLabel(p)}] ${p.agent}${toTag} (${where}, ${ageLabel(p.createdAt)}): ${p.message} [post:${p.id}]${p.details && !inlineDetails ? " [+details]" : ""}${threadTag}`,
   ];
   if (p.details && inlineDetails) out.push(p.details.replace(/^/gm, "    "));
-  const hidden = inFlight && inFlight.size > 0 ? p.replies.some((r) => inFlight.has(r.id)) : false;
+  const hidden = Boolean(inFlight?.size);
   const shown = hidden ? p.replies.filter((r) => !inFlight!.has(r.id)) : p.replies;
   for (const r of shown.slice(-2)) {
     out.push(shortReplyLine(r));
@@ -113,7 +114,8 @@ function formatPostLine(
   if (hidden) {
     out.push(`    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`);
   }
-  if (p.resolvedAt && p.replies.length === 0 && (p.state === "needs-you" || p.state === "blocked")) {
+  if (p.dismissed) out.push("    ↳ The human dismissed this without answering. That is not a yes.");
+  else if (p.resolvedAt && p.replies.length === 0 && (p.state === "needs-you" || p.state === "blocked")) {
     out.push(`    ↳ ${closedWithoutReply(p)}`);
   }
   return out;
@@ -159,13 +161,8 @@ export function formatAnswers(posts: Post[], hub?: BoardHub): string[] {
     const from = first < 0 ? others.length - 3 : Math.min(first, others.length - 3);
     for (const r of others.slice(Math.max(0, from))) out.push(`    ↳ ${replyLine(r)}`);
     if (!inFlight?.size) out.push(...taskStatus(p).map((line) => `    ${line}`));
-    if (others.length === 0) {
-      out.push(
-        inFlight && inFlight.size > 0
-          ? `    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`
-          : `    ↳ ${closedWithoutReply(p)}`
-      );
-    }
+    if (others.length === 0 && inFlight?.size) out.push(`    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`);
+    else if (others.length === 0 && !p.dismissed) out.push(`    ↳ ${closedWithoutReply(p)}`);
   }
   return out;
 }
@@ -455,7 +452,7 @@ function getTools() {
     {
       name: "board_reply",
       description:
-        "Reply (`message`+`author`; wakes the other agents in the thread), take a handoff (`action='take'`), resolve (`action='resolve'`, `message` optional and wakes nobody), or read/wait (`wait_seconds` up to 55).",
+        "Reply (`message`+`author`; wakes the other agents in the thread), take a handoff (`action='take'`), resolve (`action='resolve'`, `message` optional and wakes nobody), or read/wait (`wait_seconds` up to 55). A wait also ends when the human dismisses the question, which is not a yes.",
       inputSchema: toInputSchema(replyArgs),
     },
     {
@@ -931,27 +928,27 @@ async function callTool(
     const author = str("author");
     const isAsker = !author || author.toLowerCase() === post.agent.toLowerCase();
     const inFlight = isAsker ? hub.inFlightReplyIds(post.id) : null;
-    const delivering = Boolean(inFlight && post.replies.some((r) => inFlight.has(r.id)));
+    const delivering = Boolean(inFlight?.size);
     const replies = delivering ? post.replies.filter((r) => !inFlight!.has(r.id)) : post.replies;
     if (!req.signal.aborted && isAsker) {
       hub.pickedUp([post.id]);
     }
     if (!req.signal.aborted && !author && waitSeconds > 0) hub.sawWhileWaiting(post, Math.min(before, afterCount ?? before));
 
-    const lines = [`Post ${post.id} [${stateLabel(post)}] by ${post.agent}: ${post.message}`];
+    const lines = [`Post ${post.id} [${stateLabel(delivering ? { ...post, dismissed: undefined } : post)}] by ${post.agent}: ${post.message}`];
     if (post.details) lines.push(post.details);
     if (replies.length > 0) {
       lines.push(`Replies (${replies.length}):`);
       for (const r of replies) lines.push(`- ${replyLine(r)}`);
     }
-    if (isAsker && !delivering) lines.push(...taskStatus(post));
+    if (!delivering && (isAsker || post.dismissed)) lines.push(...taskStatus(post));
     if (delivering) {
       lines.push(
         `${replies.length > 0 ? "Another answer" : "The human's answer"} is being delivered to your ${post.rexBlock ? "Rex pane" : "T3 thread"}${post.threadId ? ` (${post.threadId})` : ""}. If it doesn't arrive, call board_reply(post_id="${post.id}") again.`
       );
     } else if (post.resolvedAt) {
       lines.push(
-        post.replies.length > 0
+        post.dismissed || post.replies.length > 0
           ? "This is resolved. No need to wait any longer."
           : `${closedWithoutReply(post)} Nobody will answer it now.`
       );
@@ -1206,7 +1203,7 @@ Everything below works right now over plain HTTP. If the board_* MCP tools are a
 
 4. When you finish, always post again with "state":"done" (same agent, repo, branch, topic). This clears your active row and folds your earlier "working" check-ins into one clean update. If anything is left for the human (a merge OK, a review, a preview to check), that is not done: ask with "needs-you" instead (below).
 
-If a response to a post has "answers", they are replies to your earlier posts. Each says where it came from: "source" is "human" or "cli" when the human wrote it, and anything else is another agent, whatever name it goes by. "hints" say what would have made the post more useful.
+If a response to a post has "answers", they are replies to your earlier posts. Each says where it came from: "source" is "human" or "cli" when the human wrote it, and anything else is another agent, whatever name it goes by. One with "dismissed":true has no reply about it: the human closed that question without answering (below). "hints" say what would have made the post more useful.
 
 ## Writing for humans
 
@@ -1269,7 +1266,7 @@ A monitor or recurring check should send a "replaceKey": its earlier post with t
 
 ## The human's decisions
 
-Their answers are your authority. Always check the board before telling the human a post is still waiting there — never cite an open item from memory or a local file. List past decisions, newest first, with who answered and when:
+Their answers are your authority. Always check the board before telling the human a post is still waiting there — never cite an open item from memory or a local file. List past decisions, newest first, with who answered and when. A question they dismissed was not decided, so it isn't there:
 
     curl -s "${u}/api/read?decisions=true&repo=my-repo"
     curl -s "${u}/api/decisions?repo=my-repo&since=2026-12-01T00:00:00Z"
@@ -1288,10 +1285,11 @@ Take "id" from the response and wait for the answer (up to 55 seconds per call):
     curl -s "${u}/api/posts/POST_ID?wait=55"
 
 - "replies" has entries: that is your answer, from the human when "source" is "human" or "cli".
-- "resolvedAt" is set but "replies" is empty: closed without a reply. Use your own judgment.
+- "dismissed" is true: the human dismissed the question without answering it, and "replies" has nothing about it. That is not a yes: anything that needs their approval is still not approved. Use your own judgment for what you may already do, or drop it, and don't ask the same thing again unless something has changed.
+- "resolvedAt" is set, "replies" is empty and it wasn't dismissed: closed without a reply, for example because it expired. Use your own judgment.
 - Neither: not answered yet. Wait again, or carry on and check /api/read?for=web-orchestrator later.
 
-If you sent a "threadId" and nobody is waiting, the answer is also sent to that T3 thread, as a message starting "[Board reply to post:ID]". GET /api/posts/ID confirms it.
+If you sent a "threadId" and nobody is waiting, the answer is also sent to that T3 thread, as a message starting "[Board reply to post:ID]". So is word that they dismissed it. GET /api/posts/ID confirms it.
 
 ## Rex terminal agents
 
@@ -1316,6 +1314,8 @@ Agents outside T3 (Grok Bot, cloud routines, cron scripts, containers on this ne
 
     curl -s -X POST ${u}/api/hooks -H 'content-type: application/json' \\
       -d '{"agent":"ops-agent","url":"https://...","events":["reply","handoff","todo_done","thread_reply"]}'
+
+  A question the human dismissed comes as "event":"reply" with "dismissed":true and no "reply". Check for that before you read "reply".
 
   Or pass per-post \`callbackUrl\` (and optional \`callbackSecret\`) on POST /api/posts. Signing headers sent: \`webhook-id\`, \`webhook-timestamp\`, \`webhook-signature: v1,<base64>\`.
 

@@ -130,12 +130,12 @@ test("only what the human typed on the board is sent to T3, and a failure leaves
     await b.answer(id, "Yes", {});
     await b.http("POST", `/api/posts/${id}/replies`, { message: "Yes", author: "codex", resolve: true }, { origin: b.base });
     await Bun.sleep(GRACE * 2);
-    // Nothing to send it to, and closing isn't an answer
+    // Nothing to send it to, and an agent closing its own question isn't an answer
     const noThread = await b.ask({ agent: "standalone", threadId: undefined });
     await b.answer(noThread);
     expect((await inStream(noThread)).canNudge).toBe(false);
     const closed = await b.ask();
-    await b.http("POST", `/api/posts/${closed}/resolve`, {}, { origin: b.base });
+    b.hub.resolvePost(closed, "claude");
     await Bun.sleep(GRACE * 2);
     expect(b.sent).toHaveLength(0);
 

@@ -4,7 +4,7 @@ import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
 import { keptName } from "../shared/reserved-names";
 import { linkTitle, readTask } from "../shared/links";
-import { DONE, isOwnTask, isTask, NOT_DONE } from "../shared/tasks";
+import { DONE, isOwnTask, isQuestion, isTask, NOT_DONE } from "../shared/tasks";
 import type {
   AgentEvent,
   BoardState,
@@ -71,6 +71,8 @@ function writtenInBrowser(req: Request): boolean {
 
 /** What the board calls one thing you sent, so sending it again after a lost connection changes nothing. */
 const SEND_KEY = /^[a-z0-9]{16,40}$/;
+const ONLY_THEY_DISMISS =
+  "Only the human can dismiss a question, on the board itself. Reply to it, or close it as yourself if it is yours: POST /api/posts/:id/resolve with your agent name as `author`.";
 
 /** Opening an API URL in a browser isn't an agent reading its answer. */
 function fromBrowser(req: Request): boolean {
@@ -602,6 +604,7 @@ export async function handleApiRequest(
         replies: p.replies
           .filter((r) => r.author.toLowerCase() !== p.agent.toLowerCase() && !inFlight.has(r.id))
           .map((r) => ({ author: r.author, source: r.source, message: r.message })),
+        ...(p.dismissed && !inFlight.size && { dismissed: true as const }),
         meaning: taskStatus(p)[0],
       };
     });
@@ -741,15 +744,12 @@ export async function handleApiRequest(
     if (!post || !mayRead(post)) return json({ error: "Post not found" }, 404);
     const browser = fromBrowser(req);
     const inFlight = !browser ? hub.inFlightReplyIds(postId) : null;
-    const delivering = Boolean(inFlight && post.replies.some((r) => inFlight.has(r.id)));
+    const delivering = Boolean(inFlight?.size);
     if (!browser && !req.signal.aborted) hub.pickedUp([postId]);
     if (!browser && !req.signal.aborted && waitSec > 0) hub.sawWhileWaiting(post, Math.min(before, afterCount ?? before));
     if (delivering) {
-      return json({
-        ...post,
-        replies: post.replies.filter((r) => !inFlight!.has(r.id)),
-        delivering: true,
-      });
+      const { dismissed: _, ...rest } = post;
+      return json({ ...rest, replies: post.replies.filter((r) => !inFlight!.has(r.id)), delivering: true });
     }
     return json(post);
   }
@@ -807,6 +807,22 @@ export async function handleApiRequest(
     return json({ ...result.post, ...(result.wake && !onBoard && { hints: [result.wake] }) }, 201);
   }
 
+  const dismissMatch = pathname.match(/^\/api\/posts\/([^/]+)\/dismiss$/);
+  if (dismissMatch && req.method === "POST") {
+    if (scope || !writtenInBrowser(req)) return json({ error: ONLY_THEY_DISMISS }, 403);
+    const postId = decodeURIComponent(dismissMatch[1]!);
+    const { key, seen } = (await readJson<{ key?: unknown; seen?: Partial<SeenPost> }>(req)) ?? {};
+    if (seen && !isSeenPost(seen)) return badRequest("Body: `seen` must have `replies` and `open`.");
+    const id = typeof key === "string" && SEND_KEY.test(key) ? `rep_${key}` : undefined;
+    const post = hub.db.getPost(postId);
+    if (!post) return json({ error: "Post not found" }, 404);
+    if (!isQuestion(post)) return json({ error: "Only a question can be dismissed." }, 409);
+    // Closed is what they wanted. What they answered from another device in the meantime still stands, and they should know
+    const late = !post.dismissed && seen && hub.lateForPost(postId, { ...seen, open: false });
+    if (late) return json({ error: late }, 409);
+    return json(hub.dismissPost(postId, id));
+  }
+
   const arrivedMatch = pathname.match(/^\/api\/sent\/([a-z0-9]+)$/);
   if (arrivedMatch && req.method === "GET" && !scope) return json({ sent: await hub.arrived(arrivedMatch[1]!) });
 
@@ -826,7 +842,8 @@ export async function handleApiRequest(
       const why = whyNotClose(hub, existing, author, who);
       if (why) return json({ error: why }, 403);
     }
-    const post = hub.resolvePost(postId, author);
+    // A board left open since before it could dismiss them closes questions this way
+    const post = (browser && hub.dismissPost(postId)) || hub.resolvePost(postId, author);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
   }

@@ -35,6 +35,8 @@ export interface WebhookPayload {
     /** An agent wrote it as it closed the thread. Only with `thread_reply`. */
     closing?: true;
   };
+  /** The human closed the question without answering it, so there is no `reply`. */
+  dismissed?: true;
   replies?: Array<{
     id: string;
     author: string;

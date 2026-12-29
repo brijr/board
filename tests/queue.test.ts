@@ -88,7 +88,15 @@ function device() {
       outbox.add(answer);
       return { key: answer.key, outcome: await queue.deliver(answer) };
     };
-    return { queue, outbox, seen, tap };
+    const dismiss = async (post: Post) => {
+      const answer: Outgoing = {
+        key: newSendKey(), id: `post:${post.id}`, text: "", label: "Dismissed", about: "shop: Ship it?", at: Date.now(),
+        to: { kind: "dismiss", postId: post.id, seen: { replies: [], open: true } },
+      };
+      outbox.add(answer);
+      return { key: answer.key, outcome: await queue.deliver(answer) };
+    };
+    return { queue, outbox, seen, tap, dismiss };
   };
   return { page };
 }
@@ -148,21 +156,24 @@ test("the next launch sends what the last one couldn't, oldest first", async () 
 });
 
 test("a question that closed meanwhile, or that you answered elsewhere, is left alone and you hear why", async () => {
-  const [closed, answered] = [await ask("Closed?"), await ask("Answered?")];
+  const [closed, dismissed, answered] = [await ask("Closed?"), await ask("Dismissed?"), await ask("Answered?")];
   const { queue, seen, tap, outbox } = device().page();
   line = "off";
   await tap(closed, "Yes");
+  await tap(dismissed, "Yes");
   await tap(answered, "Yes");
-  await board("POST", `/api/posts/${closed.id}/resolve`, {});
+  running.hub.resolvePost(closed.id, "claude");
+  await board("POST", `/api/posts/${dismissed.id}/dismiss`, {});
   await board("POST", `/api/posts/${answered.id}/replies`, { author: "you", source: "human", message: "No", resolve: true });
 
   line = "ok";
   await queue.flush();
   expect(seen.outcomes).toEqual([
     ["Yes", { refused: "This question is already closed." }],
+    ["Yes", { refused: "You already dismissed this question." }],
     ["Yes", { refused: "You already answered “No”." }],
   ]);
-  expect(await said(closed.id)).toEqual([]);
+  for (const { id } of [closed, dismissed]) expect(await said(id)).toEqual([]);
   expect(await said(answered.id)).toEqual(["No"]);
   // Not tried again
   expect(outbox.all()).toEqual([]);
@@ -294,4 +305,39 @@ test("one that takes a while says that it waits, and one that doesn't says nothi
   expect(changes.at(-1)).toEqual(["slow"]);
   finish(new Unreachable("Could not reach Board."));
   expect(await slow).toBe("waiting");
+});
+
+test("a question dismissed without a connection is closed once there is one, and its agent told once", async () => {
+  const [first, second, third] = [await ask("First?"), await ask("Second?"), await ask("Third?")];
+  const { queue, seen, dismiss, outbox } = device().page();
+  line = "off";
+  expect((await dismiss(first)).outcome).toBe("waiting");
+  const back = await dismiss(third);
+  line = "deaf";
+  // It got there, only this device doesn't know
+  expect((await dismiss(second)).outcome).toBe("waiting");
+  line = "off";
+  queue.undo(back.key);
+
+  line = "ok";
+  queue.reconnected();
+  await queue.flush();
+  expect(outbox.all()).toEqual([]);
+  const told = running.hub.listAgentEventsSince("claude", 0).map((e) => `${e.postId} ${e.dismissed}`);
+  expect(told.sort()).toEqual([`${first.id} true`, `${second.id} true`].sort());
+  const open = ((await (await board("GET", "/api/state")).json()) as BoardState).needsYou.map((i) => i.id);
+  expect(open).toEqual([`post:${third.id}`]);
+  expect(seen.outcomes.map(([, outcome]) => outcome)).toEqual(["sent", "sent"]);
+});
+
+test("one you answered elsewhere isn't dismissed over it", async () => {
+  const post = await ask();
+  const { queue, seen, dismiss } = device().page();
+  line = "off";
+  await dismiss(post);
+  await board("POST", `/api/posts/${post.id}/replies`, { author: "you", source: "human", message: "No", resolve: true });
+  line = "ok";
+  await queue.flush();
+  expect(seen.outcomes).toEqual([["", { refused: "You already answered “No”." }]]);
+  expect(await said(post.id)).toEqual(["No"]);
 });

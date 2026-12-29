@@ -193,6 +193,11 @@ function handoffOf(row: Record<string, unknown>): Handoff | null {
   return { status: "open", by: null, at: String(row.created_at), wokenAt };
 }
 
+/** How a dismissal is kept, in words an older version can show as they are. */
+const DISMISSED_ROW = "Dismissed without an answer. This is not a yes.";
+/** A dismissal is kept with the replies, so it reaches its agent the way they do. It is not shown as one. */
+type StoredReply = Reply & { dismissed?: true };
+
 export class BoardDb {
   readonly db: Database;
   /** Where pictures are kept. A board in memory has no folder and keeps them in the database. */
@@ -437,6 +442,7 @@ export class BoardDb {
       `ALTER TABLE push_subscriptions ADD COLUMN key_id TEXT;`,
       `ALTER TABLE posts ADD COLUMN key_id TEXT;`,
       `ALTER TABLE posts ADD COLUMN links_json TEXT;`,
+      `ALTER TABLE replies ADD COLUMN dismissed INTEGER;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -899,7 +905,7 @@ export class BoardDb {
   }
 
   /** What the human wrote on a post that its agent has not had yet, oldest first. */
-  listUnhad(postId: string): Reply[] {
+  listUnhad(postId: string): StoredReply[] {
     const rows = this.db
       .query(
         `SELECT id FROM replies
@@ -1238,7 +1244,7 @@ export class BoardDb {
       const pattern = containsPattern(word);
       clauses.push(
         `(${SEARCHED} GLOB ? OR EXISTS (
-           SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.author || char(10) || r.message GLOB ?))`
+           SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.dismissed IS NULL AND r.author || char(10) || r.message GLOB ?))`
       );
       params.push(pattern, pattern);
     }
@@ -1559,13 +1565,14 @@ export class BoardDb {
   }
 
   /** The last thing the human wrote on a post, by the order it came in rather than by the clock. */
-  lastByHuman(postId: string): { id: string; author: string; message: string } | null {
-    return this.db
+  lastByHuman(postId: string): { id: string; author: string; message: string; createdAt: string; dismissed: boolean } | null {
+    const row = this.db
       .query(
-        `SELECT id, author, message FROM replies
+        `SELECT id, author, message, created_at AS createdAt, dismissed FROM replies
          WHERE post_id = ?1 AND source IN ('human', 'cli') ORDER BY rowid DESC LIMIT 1`
       )
-      .get(postId) as { id: string; author: string; message: string } | null;
+      .get(postId) as { id: string; author: string; message: string; createdAt: string; dismissed: number | null } | null;
+    return row && { ...row, dismissed: row.dismissed === 1 };
   }
 
   /**
@@ -1589,9 +1596,17 @@ export class BoardDb {
       .get(card) as { key: string; message: string } | null;
   }
 
+  /** The human closes a question without answering it. */
+  dismissPost(postId: string, opts: { id?: string; keepWorking?: boolean }): { reply: Reply; post: Post } | null {
+    return this.createReply(
+      { postId, id: opts.id, message: DISMISSED_ROW, author: "you", source: "human", resolve: true },
+      { keepWorking: opts.keepWorking, dismissed: true }
+    );
+  }
+
   createReply(
     input: CreateReplyInput,
-    opts?: { keepWorking?: boolean }
+    opts?: { keepWorking?: boolean; dismissed?: boolean }
   ): { reply: Reply; post: Post } | null {
     const existing = this.getPost(input.postId);
     if (!existing) return null;
@@ -1604,10 +1619,10 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO replies (id, post_id, created_at, author, source, message)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+        `INSERT INTO replies (id, post_id, created_at, author, source, message, dismissed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
       )
-      .run(id, input.postId, createdAt, author, source, message);
+      .run(id, input.postId, createdAt, author, source, message, opts?.dismissed ? 1 : null);
 
     const isAttention = existing.state === "needs-you" || existing.state === "blocked";
     const byHuman = source === "human" || source === "cli";
@@ -1993,8 +2008,8 @@ export class BoardDb {
     return new Set(rows.map((r) => String(r.id)));
   }
 
-  private listRepliesForPosts(postIds: string[]): Map<string, Reply[]> {
-    const map = new Map<string, Reply[]>();
+  private listRepliesForPosts(postIds: string[]): Map<string, StoredReply[]> {
+    const map = new Map<string, StoredReply[]>();
     if (postIds.length === 0) return map;
     const placeholders = postIds.map(() => "?").join(",");
     const rows = this.db
@@ -2013,13 +2028,14 @@ export class BoardDb {
         author: String(r.author),
         source: String(r.source) as PostSource,
         message: String(r.message),
+        ...(r.dismissed === 1 && { dismissed: true }),
       });
       map.set(postId, list);
     }
     return map;
   }
 
-  private mapPost(row: Record<string, unknown>, replies: Reply[]): Post {
+  private mapPost(row: Record<string, unknown>, stored: StoredReply[]): Post {
     let choices: string[] = [];
     if (typeof row.choices_json === "string" && row.choices_json) {
       try {
@@ -2035,7 +2051,9 @@ export class BoardDb {
       (isTask
         ? String(row.agent).toLowerCase() !== "you"
         : (row.state === "needs-you" || row.state === "blocked") && Boolean(row.resolved_at)) &&
-      replies.some((r) => r.source === "human" || r.source === "cli");
+      stored.some((r) => r.source === "human" || r.source === "cli");
+    // What the human wrote on it after all counts instead
+    const dismissed = Boolean(row.resolved_at) && stored.findLast((r) => r.source === "human" || r.source === "cli")?.dismissed;
     return {
       id: String(row.id),
       createdAt: String(row.created_at),
@@ -2073,7 +2091,8 @@ export class BoardDb {
       handoff: this.withWaking(String(row.id), handoffOf(row)),
       // From before this was kept, one with answers to pick from can only have been a question
       ...(isTask && (row.deferred_at || choices.length > 0) && { deferred: true }),
-      replies,
+      ...(dismissed && { dismissed: true }),
+      replies: stored.filter((r) => !r.dismissed),
     };
   }
 
@@ -2137,7 +2156,7 @@ export class BoardDb {
       .query(
         `SELECT p.* FROM posts p
          WHERE (p.state IN ('needs-you', 'blocked') OR p.state = 'todo' AND lower(p.agent) <> 'you')
-           AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND r.source IN ('human', 'cli'))
+           AND EXISTS (SELECT 1 FROM replies r WHERE r.post_id = p.id AND r.source IN ('human', 'cli') AND r.dismissed IS NULL)
            AND (? IS NULL OR lower(p.repo) = lower(?))
            AND (? IS NULL OR lower(p.agent) = lower(?))
            AND (? IS NULL OR p.created_at > ?)
@@ -2157,7 +2176,8 @@ export class BoardDb {
     const replies = this.listRepliesForPosts(rows.map((r) => String(r.id)));
     const posts = rows
       .map((row) => this.mapPost(row, replies.get(String(row.id)) || []))
-      .filter((p) => !opts.policy || opts.policy.allowsPost(p));
+      // Whatever they had written on it first is no answer once they dismissed it
+      .filter((p) => !p.dismissed && (!opts.policy || opts.policy.allowsPost(p)));
     return posts.map((p) => ({
       postId: p.id,
       agent: p.agent,

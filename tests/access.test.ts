@@ -104,6 +104,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: stri
   "/api/posts": { agent: ["GET", "POST"], person: [] },
   "/api/posts/x": { agent: ["GET"], person: [] },
   "/api/posts/x/delivery-ack": { agent: ["POST"], person: [] },
+  "/api/posts/x/dismiss": { agent: [], person: ["POST"] },
   "/api/posts/x/nudge": { agent: [], person: ["POST"] },
   "/api/posts/x/replies": { agent: ["POST"], person: [] },
   "/api/posts/x/resolve": { agent: ["POST"], person: [] },

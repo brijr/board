@@ -106,7 +106,8 @@ test("two answers at the same moment: one arrives", async () => {
 test("an answer to something that closed meanwhile is turned down", async () => {
   const b = start();
   const [question, task] = [b.make(), b.make({ state: "todo", message: "Send the address" })];
-  for (const id of [question, task]) await b.send(`/api/posts/${id}/resolve`);
+  b.hub.resolvePost(question, "claude");
+  await b.send(`/api/posts/${task}/resolve`);
   expect((await b.reply(question, "Yes", { seen: NOTHING })).error).toBe("This question is already closed.");
   expect((await b.reply(task, "1 Main Street", { seen: NOTHING })).error).toBe("This task is already done.");
   // Written with the closed one in front of you

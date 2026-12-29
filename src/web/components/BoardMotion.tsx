@@ -25,6 +25,8 @@ interface Box {
   copy?: HTMLElement;
   /** The stack of cards, which is one row whichever card is on top. */
   stack: boolean;
+  /** Pulled aside by you, so it goes on that way. */
+  flung: boolean;
 }
 
 interface Snapshot {
@@ -75,6 +77,7 @@ function measure(el: HTMLElement): Box {
     opacity: Number(style.opacity),
     copy: el.hasAttribute("data-open") ? (el.cloneNode(true) as HTMLElement) : undefined,
     stack: el.hasAttribute("data-stack"),
+    flung: el.closest("[data-flung]") !== null,
   };
 }
 
@@ -318,7 +321,7 @@ function glide(el: HTMLElement, from: Keyframe, to: Keyframe) {
 }
 
 /** Leaves a fading copy where a row was. Fixed, so it can't affect the page's layout. */
-function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0, rise = 0) {
+function fadeOut({ el, top, left, width, height, opacity, flung }: Box, from = 0, rise = 0) {
   if (!onScreen(top, height) || opacity === 0) return;
   const ghost = el.cloneNode(true) as HTMLElement;
   for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>("*")]) {
@@ -340,8 +343,9 @@ function fadeOut({ el, top, left, width, height, opacity }: Box, from = 0, rise 
     clipPath: from ? `inset(${from}px 0 0)` : "",
   });
   document.body.append(ghost);
+  const [start, end] = flung && rise ? ["none", `translateX(${Math.min(width, innerWidth - left)}px)`] : ["translateY(0)", `translateY(${rise}px)`];
   ghost
-    .animate([{ opacity, transform: "translateY(0)" }, { opacity: 0, transform: `translateY(${rise}px)` }], { duration: EXIT_MS, easing: FADE_EASING, fill: "forwards" })
+    .animate([{ opacity, transform: start }, { opacity: 0, transform: end }], { duration: EXIT_MS, easing: FADE_EASING, fill: "forwards" })
     .finished.finally(() => ghost.remove());
 }
 

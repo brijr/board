@@ -105,6 +105,8 @@ export interface Post extends RexContext {
   scope?: string | null;
   /** A question the human saved for later. */
   deferred?: boolean;
+  /** A question the human closed on the board without answering it. Not a yes, and `replies` has nothing about it. */
+  dismissed?: true;
   /** Nothing can wake its agent with what the human writes here. On open tasks, added by the hub. */
   unreachable?: boolean;
   /** Set on a note for another agent. Null on anything else, and on notes from before this was kept. */
@@ -143,7 +145,9 @@ export interface PostAnswer {
   question: string;
   /** By `source`: "human" and "cli" are the human, whatever the name says. */
   replies: Array<{ author: string; source: PostSource; message: string }>;
-  /** On a task: what the human's last word on it means. */
+  /** The human dismissed the question instead of answering it. */
+  dismissed?: true;
+  /** On a task, and on a question that was dismissed: what the human's last word on it means. */
   meaning?: string;
 }
 
@@ -409,7 +413,9 @@ export interface AgentEvent {
   createdAt: string;
   text: string;
   post: Post;
+  /** Missing when the human dismissed the question. */
   reply?: Reply;
+  dismissed?: true;
 }
 
 export interface BoardState {

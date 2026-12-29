@@ -12,6 +12,10 @@ export const isTask = (p: Pick<Post, "state" | "deferred">): boolean => p.state 
 export const isOwnTask = (p: Pick<Post, "state" | "agent">): boolean =>
   p.state === "todo" && p.agent.trim().toLowerCase() === "you";
 
+/** Something the human is asked, whether it waits in the stack or was saved for later. They can answer it, or dismiss it. */
+export const isQuestion = (p: Pick<Post, "state" | "deferred">): boolean =>
+  p.state === "needs-you" || p.state === "blocked" || (p.state === "todo" && p.deferred === true);
+
 /** What the human can tap on a task. Its agent is told what each one means. */
 export const DONE = "Done";
 export const YOU_DO_IT = "You do it";

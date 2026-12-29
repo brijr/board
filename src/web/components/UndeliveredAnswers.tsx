@@ -33,7 +33,7 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
     setErrors((e) => ({ ...e, [p.id]: "" }));
     try {
       await nudge(p.id);
-      say("Answer sent");
+      say(p.dismissed ? "Sent" : "Answer sent");
       onRefresh();
     } catch (err) {
       setErrors((e) => ({ ...e, [p.id]: errorText(err) }));
@@ -62,7 +62,9 @@ export function UndeliveredAnswers({ posts, onClear, onRefresh }: UndeliveredAns
               time={timeAgo(p.resolvedAt ?? lastSaid(p)?.createdAt ?? p.createdAt)}
             />
             <p className={cn(postText, "wrap-anywhere")}>
-              {`${p.agent} ${trying ? "hasn’t had" : "didn’t get"} your ${p.state === "todo" && !p.deferred ? "reply" : "answer"}${trying ? " yet" : ""}${answer ? `: “${plainText(answer)}”` : ""}`}
+              {p.dismissed
+                ? `${p.agent} ${trying ? "hasn’t heard yet" : "didn’t hear"} that you dismissed this`
+                : `${p.agent} ${trying ? "hasn’t had" : "didn’t get"} your ${p.state === "todo" && !p.deferred ? "reply" : "answer"}${trying ? " yet" : ""}${answer ? `: “${plainText(answer)}”` : ""}`}
             </p>
             <p className={cn(postText, "text-muted-foreground")}>{plainText(p.message)}</p>
             {note && <p role="status" className="mt-1 text-[13px] text-muted-foreground">{note}</p>}

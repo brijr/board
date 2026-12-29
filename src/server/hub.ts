@@ -2,7 +2,7 @@ import { ALWAYS_AUTHOR, alwaysKind, isAlwaysYes, mustAsk, type AlwaysKind } from
 import type { AccessKind } from "../shared/access";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
-import { DONE, isOwnTask, isTap, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
+import { DONE, isOwnTask, isQuestion, isTap, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
@@ -124,8 +124,21 @@ function replyWords(post: Post): { did: string; about: string; reply: string } {
     : { did: "wrote back on your question", about: "You asked", reply: "Reply" };
 }
 
-/** What the human's last word on a task means for its agent, beyond the words themselves. */
+const NOT_A_YES =
+  "They didn't answer it, and this is not a yes: anything that needs their approval is still not approved. Use your own judgment for what you may already do, or drop it. Don't ask the same thing again unless something has changed.";
+
+/** How an agent is told that its question was closed without an answer. `before` is what they had written on it until then. */
+const dismissedText = (post: Post, at: string, before: Reply[] = []): string[] => [
+  `[Board reply to post:${post.id}] The human dismissed your question on Board.`,
+  `You asked: ${post.message}`,
+  ...before.map((r) => `They had written: ${r.message}`),
+  NOT_A_YES,
+  `Dismissed by the human (source: human) at ${at}.`,
+];
+
+/** What the human's last word on a task means for its agent, beyond the words themselves, or that they dismissed a question. */
 export function taskStatus(post: Post): string[] {
+  if (post.dismissed) return [`The human dismissed this question. ${NOT_A_YES}`];
   const said = lastWord(post)?.message;
   if (post.state !== "todo" || !said) return [];
   const reply = `board_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
@@ -1282,14 +1295,15 @@ export class BoardHub {
   lateForPost(postId: string, seen: SeenPost): string | null {
     const post = this.db.getPost(postId);
     if (!post) return null;
-    const isQuestion = post.state === "needs-you" || post.state === "blocked" || post.deferred;
     const last = this.db.lastByHuman(postId);
+    // A closed one that was dismissed shows that it was, and can still be answered after all
+    if (last?.dismissed) return seen.open ? "You already dismissed this question." : null;
     if (last && !seen.replies.includes(last.id)) {
       if (last.author === ALWAYS_AUTHOR) return `Board already answered ${quote(last.message)} for you.`;
-      return `You already ${isQuestion ? "answered" : "wrote"} ${quote(last.message)}.`;
+      return `You already ${isQuestion(post) ? "answered" : "wrote"} ${quote(last.message)}.`;
     }
     if (!seen.open || !post.resolvedAt) return null;
-    if (isQuestion) return "This question is already closed.";
+    if (isQuestion(post)) return "This question is already closed.";
     if (post.state !== "todo") return null;
     const takenBack = post.resolvedBy?.toLowerCase() === post.agent.toLowerCase() && post.replies.at(-1)?.message !== DONE;
     return takenBack && !isOwnTask(post) ? "Its agent already took this task back." : "This task is already done.";
@@ -1299,11 +1313,7 @@ export class BoardHub {
   createReply(input: CreateReplyInput, deliver = false, via?: string, scope?: ScopeContext): { post: Post; wake: string | null } | null {
     const existing = this.db.getPost(input.postId);
     if (!existing) return null;
-    const keepWorking =
-      Boolean(existing.threadId) ||
-      Date.now() - (this.lastWaited.get(existing.id) ?? 0) < 60_000 ||
-      this.replyDeliveryTarget(existing, this.db.listT3Nodes()) !== null;
-    const res = this.db.createReply(input, { keepWorking });
+    const res = this.db.createReply(input, { keepWorking: this.canGoOn(existing) });
     if (!res) return null;
     this.failedDeliveries.delete(input.postId);
     if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {
@@ -1332,6 +1342,34 @@ export class BoardHub {
     this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
     return { post: res.post, wake };
+  }
+
+  /** Whether an answer reaches somebody who is there to go on with it. */
+  private canGoOn(post: Post): boolean {
+    return (
+      Boolean(post.threadId) ||
+      Date.now() - (this.lastWaited.get(post.id) ?? 0) < 60_000 ||
+      this.replyDeliveryTarget(post, this.db.listT3Nodes()) !== null
+    );
+  }
+
+  /**
+   * The human closes a question without answering it. Its agent is told so the way it gets an answer,
+   * and nobody else in the thread hears of it. One that is closed already stays as it is.
+   */
+  dismissPost(postId: string, id?: string): Post | null {
+    const existing = this.db.getPost(postId);
+    if (!existing || !isQuestion(existing)) return null;
+    if (existing.resolvedAt) return existing;
+    const { post, reply } = this.db.dismissPost(postId, { id, keepWorking: this.canGoOn(existing) })!;
+    this.failedDeliveries.delete(postId);
+    const text = dismissedText(post, reply.createdAt).join("\n\n");
+    this.emitAgentEvent({ event: "reply", agent: post.agent, postId, createdAt: reply.createdAt, text, post, dismissed: true });
+    this.typed.add(reply.id);
+    this.scheduleDelivery(post);
+    this.emit({ type: "resolved", data: post });
+    this.broadcastStateAndAlerts();
+    return post;
   }
 
   dismissItem(id: string): void {
@@ -1742,7 +1780,7 @@ export class BoardHub {
     const now = Date.now();
     const post = this.db.getPost(d.wake?.postId ?? d.postId);
     if (!post) return;
-    const since = Date.parse(d.wake?.createdAt || (d.message === null && post.replies.findLast(byHuman)?.createdAt) || post.createdAt);
+    const since = Date.parse(d.wake?.createdAt || (d.message === null && this.db.lastByHuman(post.id)?.createdAt) || post.createdAt);
     const at = nextTry(d.fails + 1, now, since, this.deliveryGaps);
     // A later answer goes when it was going to, and takes this one along
     if (at === null && d.nextAt === null) return this.gaveUp({ ...d, fails: d.fails + 1 });
@@ -1799,21 +1837,26 @@ export class BoardHub {
       replyIds: new Set(unhad.map((r) => r.id)),
     });
     const words = replyWords(post);
-    const newest = post.replies.findLast(byHuman)!;
+    const newest = this.db.lastByHuman(postId)!;
+    const written = unhad.filter((r) => !r.dismissed);
     const formattedMessage = [
-      `[Board reply to post:${post.id}] ${
-        isAlwaysYes(latest)
-          ? "The human always says yes to this kind of question here, so Board answered it for them."
-          : `The human ${words.did} on Board.`
-      }`,
-      `${words.about}: ${post.message}`,
-      ...unhad.map((r) => `${words.reply}: ${r.message}`),
-      // Who and when make it a record the agent can act on
-      `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
+      ...(latest.dismissed
+        ? dismissedText(post, latest.createdAt, written)
+        : [
+            `[Board reply to post:${post.id}] ${
+              isAlwaysYes(latest)
+                ? "The human always says yes to this kind of question here, so Board answered it for them."
+                : `The human ${words.did} on Board.`
+            }`,
+            `${words.about}: ${post.message}`,
+            ...written.map((r) => `${words.reply}: ${r.message}`),
+            // Who and when make it a record the agent can act on
+            `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.`,
+          ]),
       // One that had to be sent again can come in after what replaced it
-      ...(newest.id === latest.id ? [] : [`This came before ${quote(newest.message)}, which is their last word.`]),
-      ...taskStatus(post),
-      "If you already have this answer, there is nothing more to do.",
+      ...(newest.id === latest.id ? [] : [`This came before ${newest.dismissed ? "they dismissed the question" : quote(newest.message)}, which is their last word.`]),
+      ...(latest.dismissed ? [] : taskStatus(post)),
+      `If you already ${latest.dismissed ? "know this" : "have this answer"}, there is nothing more to do.`,
     ].join("\n\n");
     let delivered = false;
     try {
@@ -1838,8 +1881,8 @@ export class BoardHub {
             agent: post.agent,
             text: formattedMessage,
             post: summarizePost(post),
-            reply: summarizeReply(latest),
-            replies: unhad.map(summarizeReply),
+            ...(latest.dismissed ? { dismissed: true } : { reply: summarizeReply(latest) }),
+            replies: written.map(summarizeReply),
           },
         });
         if (target.hookAgent) {

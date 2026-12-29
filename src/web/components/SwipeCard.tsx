@@ -1,181 +1,127 @@
 import React, { useRef, useState } from "react";
+import { Clock } from "lucide-react";
 import { cn } from "cn";
 import { haptic } from "../haptics";
+import { dismisses, mayPull, middleInSight, pullOf } from "../pull";
+import { PullLabel } from "./PullLabel";
 
 interface SwipeCardProps {
-  direction: "right" | "left";
-  enabled?: boolean;
-  threshold?: number;
-  maxDrag?: number;
-  actionLabel: string;
-  actionIcon: React.ReactNode;
-  actionClassName: string;
-  radiusClassName?: string;
-  className?: string;
-  onTrigger: () => void;
+  /** To the left. Missing when it is already for later. */
+  onLater?: () => void;
+  /** To the right, and further. Missing when there is nothing to dismiss. */
+  onDismiss?: () => void;
   children: React.ReactNode;
 }
 
-/**
- * Mobile horizontal swipe-action shell (iOS Mail / Reminders style).
- * Renders the reveal layer only while actively swiping so cards at rest keep
- * their exact shadows and borders with zero bleed.
- */
-export function SwipeCard({
-  direction,
-  enabled = true,
-  threshold = 80,
-  maxDrag = 112,
-  actionLabel,
-  actionIcon,
-  actionClassName,
-  radiusClassName = "rounded-xl",
-  className,
-  onTrigger,
-  children,
-}: SwipeCardProps) {
-  const [offset, setOffset] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const state = useRef({
-    active: false,
-    locked: false,
-    ticked: false,
-    startX: 0,
-    startY: 0,
-    lastOffset: 0,
-    lockTime: 0,
-    suppressClickUntil: 0,
-  });
+const LATER_AT = 80;
+const LATER_MOST = 112;
 
-  const sign = direction === "right" ? 1 : -1;
+/** A pull under way. */
+interface Pull {
+  /** How far the finger went, to the right. */
+  x: number;
+  /** Whether letting go now does it. */
+  ready: boolean;
+}
+
+/**
+ * A card in the list, with something to do on either side. What is under it is only rendered while it
+ * is pulled, so at rest it keeps its exact edges.
+ */
+export function SwipeCard({ onLater, onDismiss, children }: SwipeCardProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const [pull, setPull] = useState<Pull | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const held = useRef<(Pull & { since: number; middle: number }) | null>(null);
+  const swipedAt = useRef(-Infinity);
+
+  function rest() {
+    if (held.current) swipedAt.current = performance.now();
+    start.current = held.current = null;
+    setPull(null);
+  }
 
   const onTouchStart = (e: React.TouchEvent) => {
-    if (!enabled || e.touches.length !== 1) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest("[data-gallery], input, textarea, select")) return;
-    const t = e.touches[0]!;
-    state.current.active = true;
-    state.current.locked = false;
-    state.current.ticked = false;
-    state.current.startX = t.clientX;
-    state.current.startY = t.clientY;
-    state.current.lastOffset = 0;
-    state.current.lockTime = 0;
+    if (held.current) rest();
+    swipedAt.current = -Infinity;
+    start.current = mayPull(e) ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null;
   };
 
   const onTouchMove = (e: React.TouchEvent) => {
-    const st = state.current;
-    if (!st.active) return;
-    if (e.touches.length !== 1) {
-      st.active = false;
-      st.locked = false;
-      st.ticked = false;
-      st.lastOffset = 0;
-      setDragging(false);
-      setOffset(0);
-      return;
+    if (!start.current) return;
+    if (e.touches.length !== 1) return rest();
+    const dx = e.touches[0]!.clientX - start.current.x;
+    const dy = e.touches[0]!.clientY - start.current.y;
+    if (!held.current) {
+      const way = pullOf(dx, dy);
+      if (!way) return;
+      if (way === "other" || !(dx > 0 ? onDismiss : onLater)) return void (start.current = null);
+      const box = root.current!.getBoundingClientRect();
+      held.current = { x: 0, ready: false, since: performance.now(), middle: middleInSight(box) };
     }
-    const t = e.touches[0]!;
-    const dx = t.clientX - st.startX;
-    const dy = t.clientY - st.startY;
-    const along = dx * sign;
+    const x = Math.max(onLater ? -Infinity : 0, Math.min(onDismiss ? Infinity : 0, dx));
+    const ready = x > 0 ? dismisses(x, dy, root.current!.offsetWidth) : -x >= LATER_AT;
+    if (ready && !held.current.ready) haptic("medium");
+    Object.assign(held.current, { x, ready });
+    setPull({ x, ready });
+  };
 
-    if (!st.locked) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (along <= 0 || Math.abs(dx) < Math.abs(dy) * 1.5) {
-        st.active = false;
-        return;
-      }
-      st.locked = true;
-      st.lockTime = performance.now();
-      setDragging(true);
-    }
-
-    const clamped = Math.max(0, along);
-    const damped =
-      clamped <= threshold
-        ? clamped
-        : Math.min(maxDrag, threshold + (clamped - threshold) * 0.35);
-    const next = damped * sign;
-    st.lastOffset = next;
-    setOffset(next);
-
-    if (!st.ticked && damped >= threshold) {
-      st.ticked = true;
-      haptic("medium");
-    } else if (st.ticked && damped < threshold * 0.85) {
-      st.ticked = false;
+  const onTouchEnd = () => {
+    const now = held.current;
+    rest();
+    if (!now) return;
+    if (now.x > 0) {
+      if (!now.ready) return;
+      // For BoardMotion, which has it go on to that side
+      const el = root.current!;
+      el.dataset.flung = "";
+      onDismiss?.();
+      requestAnimationFrame(() => delete el.dataset.flung);
+    } else if (now.ready || (now.x <= -32 && -now.x / Math.max(1, performance.now() - now.since) > 0.11)) {
+      onLater?.();
     }
   };
 
-  const finish = () => {
-    const st = state.current;
-    if (!st.active) return;
-    const absLast = Math.abs(st.lastOffset);
-    const elapsed = Math.max(1, performance.now() - st.lockTime);
-    const velocity = st.locked ? absLast / elapsed : 0;
-    const triggered = st.locked && (absLast >= threshold || (absLast >= 32 && velocity > 0.11));
-    if (st.locked) st.suppressClickUntil = Date.now() + 300;
-    st.active = false;
-    st.locked = false;
-    st.ticked = false;
-    st.lastOffset = 0;
-    setDragging(false);
-    setOffset(0);
-    if (triggered) onTrigger();
-  };
-
-  const onClickCapture = (e: React.MouseEvent) => {
-    if (Date.now() < state.current.suppressClickUntil) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-
-  const absOffset = Math.abs(offset);
-  const ready = absOffset >= threshold;
-
+  const x = pull?.x ?? 0;
+  // Follows less once it will do it
+  const shift = x < -LATER_AT ? Math.max(-LATER_MOST, -LATER_AT + (x + LATER_AT) * 0.35) : x;
   return (
     <div
-      className={cn(
-        "relative",
-        enabled && "touch-pan-y",
-        absOffset > 0 && "overflow-hidden",
-        absOffset > 0 && radiusClassName,
-        className
-      )}
+      ref={root}
+      className={cn("relative touch-pan-y", x !== 0 && "overflow-hidden sm:rounded-lg")}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
-      onTouchEnd={finish}
-      onTouchCancel={finish}
-      onClickCapture={onClickCapture}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={rest}
+      onClickCapture={(e) => {
+        // The end of a swipe is not a tap on where it ended
+        if (e.timeStamp - swipedAt.current > 400) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
-      {absOffset > 0 && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-0 flex items-center gap-1.5 px-4 text-[13px] font-medium select-none",
-            radiusClassName,
-            direction === "right" ? "justify-start" : "justify-end",
-            actionClassName
-          )}
-        >
+      {x > 0 && (
+        <PullLabel data-ready={pull?.ready ? "" : undefined} style={{ top: held.current?.middle }}>
+          Dismiss
+        </PullLabel>
+      )}
+      {x < 0 && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-muted text-[13px] font-medium text-foreground select-none sm:rounded-lg">
           <span
+            style={{ top: held.current?.middle }}
             className={cn(
-              "inline-flex items-center gap-1.5 transition-[scale,opacity] duration-(--duration-state) ease-(--easing-state)",
-              ready ? "scale-105 opacity-100" : "scale-95 opacity-75"
+              "absolute right-4 inline-flex -translate-y-1/2 items-center gap-1.5 transition-[scale,opacity] duration-(--duration-state) ease-(--easing-state)",
+              pull?.ready ? "scale-105 opacity-100" : "scale-95 opacity-75"
             )}
           >
-            {actionIcon}
-            <span>{actionLabel}</span>
+            <Clock className="size-4" />
+            Later
           </span>
         </div>
       )}
       <div
-        className={cn(
-          !dragging && "transition-transform duration-[220ms] ease-(--easing-enter) motion-reduce:transition-none"
-        )}
-        style={absOffset > 0 ? { transform: `translate3d(${offset}px, 0, 0)` } : undefined}
+        className={cn("relative", !pull && "transition-transform duration-[220ms] ease-(--easing-enter) motion-reduce:transition-none")}
+        style={shift ? { transform: `translate3d(${shift}px, 0, 0)` } : undefined}
       >
         {children}
       </div>
