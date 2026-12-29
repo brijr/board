@@ -102,6 +102,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: stri
   "/api/images/img_aaaaaaaaaaaaaaaaaaaa": { agent: ["GET"], person: [] },
   "/api/inbox": { agent: ["GET"], person: [] },
   "/api/items/x/dismiss": { agent: [], person: ["POST"] },
+  "/api/logos/logo_aaaaaaaaaaaaaaaaaaaa": { agent: [], person: ["GET"] },
   "/api/nodes/sync": { agent: [], person: [], machine: ["POST"] },
   "/api/posts": { agent: ["GET", "POST"], person: [] },
   "/api/posts/x": { agent: ["GET"], person: [] },
@@ -157,6 +158,7 @@ test("every route in the source says here who it is for", () => {
           .replace(/\\\//g, "/")
           .replace(/^\^|\$$/g, "")
           .replace("(img_[a-f0-9]{20})(?:\\.(?:png|jpg|gif|webp))?", "img_aaaaaaaaaaaaaaaaaaaa")
+          .replace("(logo_[a-f0-9]{20})", "logo_aaaaaaaaaaaaaaaaaaaa")
           .replace(/\((\[\^\/\]\+|\[a-z0-9\]\+|\[a-z0-9-\]\{1,64\})\)/g, "x")
           .replace("\\.svg", ".svg")
       );

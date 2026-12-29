@@ -9,6 +9,7 @@ import { useOlderPosts, withOlder } from "./feed";
 import { type BoardCopy, copyBoard, keepsHistory, slidePages, useSwipeBack } from "./back";
 import { alertText, type AlertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
+import type { ProjectLogo } from "../shared/logos";
 import type { LinkPreview } from "../shared/previews";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { isTask, lastWord, STILL_NEEDED } from "../shared/tasks";
@@ -30,7 +31,7 @@ import { showInTab } from "./tabIcon";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
 import { HeaderLine } from "./components/HeaderLine";
-import { ProjectIconsContext } from "./components/Icons";
+import { ProjectIconsContext, ProjectLogosContext } from "./components/Icons";
 import { NeedsYou, type CardsHandle } from "./components/NeedsYou";
 import { BoardMotion, pageBottom, showStackStart } from "./components/BoardMotion";
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
@@ -684,6 +685,17 @@ export function App() {
     return icons;
   }, [state?.nodes]);
 
+  const projectLogos = useMemo(() => {
+    const logos = new Map<string, ProjectLogo>();
+    const all = (state?.nodes ?? []).flatMap((n) => n.projects);
+    const folder = (p: T3Project) => p.workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? p.title;
+    // A project's title counts for more than another one's folder
+    for (const name of [folder, (p: T3Project) => p.title]) {
+      for (const p of all) if (p.logo) logos.set(name(p).toLowerCase(), p.logo);
+    }
+    return logos;
+  }, [state?.nodes]);
+
   const multiHost = useMemo(() => {
     if (!state) return false;
     const hosts = new Set<string>();
@@ -1293,6 +1305,7 @@ export function App() {
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
+        <ProjectLogosContext.Provider value={projectLogos}>
         <PreviewsContext.Provider value={previews}>
         <WaitingContext.Provider value={needsYouCount}>
         <BoardMotion known={known} scope={`${activeRepo} ${kind} ${page}`} onMissed={showMissed}>
@@ -1458,6 +1471,7 @@ export function App() {
         </BoardMotion>
         </WaitingContext.Provider>
         </PreviewsContext.Provider>
+        </ProjectLogosContext.Provider>
         </ProjectIconsContext.Provider>
       )}
       </main>

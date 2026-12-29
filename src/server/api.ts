@@ -210,6 +210,22 @@ export async function handleApiRequest(
     });
   }
 
+  const logoMatch = pathname.match(/^\/api\/logos\/(logo_[a-f0-9]{20})$/);
+  if (logoMatch && req.method === "GET" && !scope) {
+    const logo = hub.logos.get(logoMatch[1]!);
+    if (!logo) return new Response("No such logo", { status: 404 });
+    return new Response(logo.bytes as Uint8Array<ArrayBuffer>, {
+      headers: {
+        "content-type": logo.mime,
+        // The ID is its hash, so it never changes
+        "cache-control": "private, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+        // Somebody else drew it. Opened by itself it still can't do anything
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      },
+    });
+  }
+
   if (pathname === "/api/state" && req.method === "GET") {
     const repo = url.searchParams.get("repo") || undefined;
     const host = url.searchParams.get("host") || undefined;

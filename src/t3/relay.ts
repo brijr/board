@@ -44,6 +44,7 @@ export function startLocalT3Watcher(
         lastHash = serialized;
         lastPushAt = now;
         hub.syncT3Node(snap);
+        void hub.logos.look(snap.projects);
       }
     } finally {
       running = false;

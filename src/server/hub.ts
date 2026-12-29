@@ -21,6 +21,7 @@ import type {
   SeenCard,
   SeenPost,
   SendTo,
+  ShownProject,
   T3ActionRequest,
   T3NodeSummary,
   T3NodeSyncPayload,
@@ -56,6 +57,7 @@ import {
   type WakeRoute,
 } from "./handoffs";
 import { linkTitles } from "./links";
+import { Logos } from "./logos";
 import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import { LinkPreviews, type PreviewOptions } from "./previews";
@@ -310,6 +312,8 @@ export class BoardHub {
   readonly push: PushSender | null;
   private quiet: QuietHeld;
   readonly previews: LinkPreviews | null;
+  /** Whoever reads the T3 on this computer says which folders to look in. */
+  readonly logos = new Logos(() => this.broadcastStateAndAlerts());
 
   constructor(db: BoardDb, opts: BoardHubOptions) {
     this.db = db;
@@ -724,11 +728,17 @@ export class BoardHub {
   }
 
   /**
-   * The same with what the board found out for its own page about the links in it. Only for that page,
-   * since a title can come from a repo that nobody but the human can see.
+   * The same with what the board found out for its own page: what is behind the links, and the projects'
+   * logos. Only for that page, since a title can come from a repo that nobody but the human can see.
    */
   forPage(state: BoardState): BoardState {
-    return { ...state, previews: this.previewsFor(state.stream) };
+    const nodes = state.nodes.map((n) => (n.host === this.hubHost ? { ...n, projects: n.projects.map((p) => this.withLogo(p)) } : n));
+    return { ...state, nodes, previews: this.previewsFor(state.stream) };
+  }
+
+  private withLogo(project: ShownProject): ShownProject {
+    const logo = project.icon ? null : this.logos.of(project.workspaceRoot);
+    return logo ? { ...project, logo } : project;
   }
 
   /** Adds which agent runs a post's thread, or whether its Rex pane is connected. */

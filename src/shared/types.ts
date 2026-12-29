@@ -1,4 +1,5 @@
 import type { AlwaysKind, AlwaysRule } from "./always";
+import type { ProjectLogo } from "./logos";
 import type { LinkPreview } from "./previews";
 
 /** How many of the latest posts the board carries. Older ones are fetched when they are needed. */
@@ -182,6 +183,12 @@ export interface T3Project {
   icon?: { name: string; color: string } | null;
 }
 
+/** With what the board itself found out about it. */
+export interface ShownProject extends T3Project {
+  /** From its own folder, when that is on the computer the board runs on. Primary board only. */
+  logo?: ProjectLogo;
+}
+
 export interface T3PullRequest {
   number: number;
   repository: string;
@@ -300,7 +307,7 @@ export interface T3NodeSummary {
   online: boolean;
   projectCount: number;
   activeThreadCount: number;
-  projects: T3Project[];
+  projects: ShownProject[];
   /** Primary board only. */
   signIn?: T3SignInStatus;
 }

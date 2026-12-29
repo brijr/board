@@ -1,6 +1,7 @@
-import React, { createContext, useContext } from "react";
+import React, { createContext, useContext, useState } from "react";
 import { Bot } from "lucide-react";
 import { cn } from "cn";
+import type { ProjectLogo } from "../../shared/logos";
 import type { T3Project } from "../../shared/types";
 import { avatarClass } from "./Post";
 
@@ -8,6 +9,9 @@ type ProjectIconSpec = NonNullable<T3Project["icon"]>;
 
 /** Project icons picked in T3, by lowercased project title. */
 export const ProjectIconsContext = createContext<ReadonlyMap<string, ProjectIconSpec>>(new Map());
+
+/** Logos from the projects' own folders, by lowercased title, and by the folder's name. */
+export const ProjectLogosContext = createContext<ReadonlyMap<string, ProjectLogo>>(new Map());
 
 // Tailwind's 500 shades, the names T3 stores with a project icon
 const COLORS: Record<string, string> = {
@@ -84,15 +88,61 @@ export function ProjectIcon({ name, className }: { name: string; className?: str
   );
 }
 
-/** A project as the picture beside a post. Only an icon picked in T3 brings its own color. */
+/** Hues for a project with nothing of its own, all as light as each other. None is near the amber and red of what needs you. */
+const LETTER_HUES = [145, 170, 195, 220, 245, 270, 295, 325];
+
+/**
+ * A project as the picture beside a post, the same on a question card as in the feed: its icon from T3, else
+ * its own logo, else a letter in a color that is always the same.
+ */
 export function ProjectAvatar({ name }: { name: string }) {
   const icon = useContext(ProjectIconsContext).get(name.toLowerCase());
+  const logo = useContext(ProjectLogosContext).get(name.toLowerCase());
+  const [failed, setFailed] = useState<string | null>(null);
+  if (icon) {
+    return (
+      <span aria-hidden="true" className={cn(avatarClass, "bg-foreground/[0.07] select-none")}>
+        <ProjectIcon name={name} className="size-4.5" />
+      </span>
+    );
+  }
+  if (logo && logo.id !== failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className={cn(
+          avatarClass,
+          "relative overflow-hidden bg-foreground/[0.07] select-none after:absolute after:inset-0 after:rounded-full after:ring-1 after:ring-foreground/10 after:ring-inset",
+          // One with more colors keeps them, and gets something to stand out on
+          !logo.plain && logo.shade === "dark" && "dark:bg-neutral-300",
+          !logo.plain && logo.shade === "light" && "bg-neutral-700 dark:bg-foreground/[0.07]"
+        )}
+      >
+        <img
+          src={`/api/logos/${logo.id}`}
+          alt=""
+          draggable={false}
+          onError={() => setFailed(logo.id)}
+          style={{ width: `${logo.size * 100}%`, height: `${logo.size * 100}%` }}
+          className={cn(
+            "max-w-none shrink-0 object-contain",
+            logo.plain && logo.shade === "dark" && "dark:invert",
+            logo.plain && logo.shade === "light" && "invert dark:invert-0"
+          )}
+        />
+      </span>
+    );
+  }
   return (
     <span
       aria-hidden="true"
-      className={cn(avatarClass, "bg-foreground/[0.07] text-[15px] leading-none font-semibold text-foreground/70 uppercase select-none")}
+      style={{ "--hue": LETTER_HUES[hash(name.toLowerCase()) % LETTER_HUES.length] } as React.CSSProperties}
+      className={cn(
+        avatarClass,
+        "bg-[oklch(0.94_0.03_var(--hue))] text-[15px] leading-none font-semibold text-[oklch(0.46_0.08_var(--hue))] uppercase select-none dark:bg-[oklch(0.31_0.035_var(--hue))] dark:text-[oklch(0.82_0.06_var(--hue))]"
+      )}
     >
-      {icon ? <ProjectIcon name={name} className="size-4.5" /> : firstGrapheme(name)}
+      {firstGrapheme(name)}
     </span>
   );
 }
