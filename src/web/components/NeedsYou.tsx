@@ -4,6 +4,7 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Ellipsis } from "lucide-react"
 import { cn } from "cn";
 import { rexJumpCommand } from "../../shared/rex";
 import { lastWord, STILL_NEEDED } from "../../shared/tasks";
+import { alwaysLabel } from "../../shared/always";
 import type { NeedsYouItem } from "../../shared/types";
 import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, sendAnswer, setAlwaysYes, t3Action } from "../api";
 import { type Card, type Confirm, inOrder, type Later, type Question } from "../cards";
@@ -18,7 +19,6 @@ import { useCover } from "../tabs";
 import {
   aboutWhat,
   ago,
-  alwaysLabel,
   answeredLabel,
   copyToClipboard,
   extractMessagesFromShow,
@@ -305,6 +305,9 @@ export function NeedsYou({
     defer(item.id, label, run, about(item));
   }
 
+  /** The answer to this one got there, so that it isn't always yes is no reason to say it didn't. */
+  const onlyOnce = (err: unknown) => say(`Only this once. ${errorText(err)}`, true);
+
   /** Not one to take back: the browser that asked goes on at once. */
   function confirm(e: React.MouseEvent, item: Confirm, what: Said) {
     if (!meant(e)) return;
@@ -589,8 +592,8 @@ export function NeedsYou({
                   <DropdownMenuItem
                     onClick={(e) =>
                       act(e, item, `Always yes to ${alwaysLabel(always.kind, always.repo)}`, async (key) => {
-                        await sendAnswer(target(item), always.answer, key);
-                        await setAlwaysYes(always.repo, always.kind, true);
+                        await sendAnswer(target(item), always.answer, key, { late: true });
+                        await setAlwaysYes(always.repo, always.kind, true).catch(onlyOnce);
                       })
                     }
                   >

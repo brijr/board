@@ -1,6 +1,7 @@
 /** Which of the human's devices this is. Board knows a phone by itself, and a browser once another device confirmed it. */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { DEVICE_HEADER, DEVICE_KEY, type DevicesState, type Missing } from "../shared/devices";
+import { ASK_HEADER, DEVICE_HEADER, DEVICE_KEY, type DevicesState, type Refusal } from "../shared/devices";
+import { addNotice, dropNotice } from "./notices";
 
 /** What Board knows this browser by, when that isn't in a cookie. Without storage it lasts as long as the page. */
 let ownKey: string | null = null;
@@ -32,11 +33,62 @@ export async function asMe(path: string, init: RequestInit = {}): Promise<Respon
   return res;
 }
 
-/** Whether Board turned something down only because it doesn't know this browser yet. */
-export async function lacksDevice(res: Response): Promise<boolean> {
-  if (res.status !== 403) return false;
-  const body = (await res.clone().json().catch(() => null)) as { missing?: Missing } | null;
-  return body?.missing === "device";
+/** What to do first, when Board turned something down only because of that. */
+export async function whatItLacks(res: Response): Promise<Refusal | null> {
+  if (res.status !== 403) return null;
+  const body = (await res.clone().json().catch(() => null)) as Refusal | null;
+  return body?.missing ? body : null;
+}
+
+type PhoneAsk = NonNullable<Refusal["ask"]>;
+/** What the human has to allow on their phone, while something waits for that here. */
+let onPhone: { ask: PhoneAsk; stop: () => void; notice: number | null } | null = null;
+const LOOK_AGAIN_MS = 1500;
+
+/**
+ * Waits until the phone said something, and gives back what Board then answers to the same request. Says so in a dialog,
+ * or in the header for what goes out a while after the tap.
+ */
+export async function untilAllowed(ask: PhoneAsk, send: (headers: Record<string, string>) => Promise<Response>, isLate = false): Promise<Response> {
+  let stopped = false;
+  let wake = () => {};
+  const waiting: NonNullable<typeof onPhone> = {
+    ask,
+    stop: () => {
+      stopped = true;
+      wake();
+    },
+    notice: null,
+  };
+  const unsay = () => {
+    if (waiting.notice !== null) dropNotice(waiting.notice);
+    waiting.notice = null;
+  };
+  onPhone?.stop();
+  onPhone = waiting;
+  const show = () => (unsay(), tell());
+  // Short, since beside the project there is little room. The dialog says which phone.
+  if (isLate) waiting.notice = addNotice({ kind: "browser", text: "Allow on your phone", action: { label: "Show", run: show } });
+  tell();
+  try {
+    for (;;) {
+      await new Promise<void>((done) => {
+        wake = done;
+        setTimeout(done, LOOK_AGAIN_MS);
+      });
+      if (stopped) break;
+      // Without a connection it is only looked at again
+      const res = await send({ [ASK_HEADER]: ask.id }).catch(() => null);
+      if (res && (await whatItLacks(res))?.missing !== "phone") return res;
+      if (Date.parse(ask.until) + 60_000 < Date.now()) break;
+    }
+  } finally {
+    unsay();
+    if (onPhone === waiting) onPhone = null;
+    tell();
+  }
+  void asMe("/api/devices/cancel", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: ask.id }) }).catch(() => {});
+  throw new Error("It wasn’t allowed.");
 }
 
 /** Everything that waits for this browser to be confirmed. */
@@ -50,23 +102,51 @@ const listen = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** Has the human confirm this browser. Says whether they did, once that is over. */
-export const confirmBrowser = (): Promise<boolean> =>
-  new Promise((done) => {
-    waiting.push(done);
-    tell();
-  });
+const LATE_MS = 60_000;
+/** What waits in the header, until the human goes on from there or confirmed this browser anyway. */
+let late: { ok: Promise<boolean>; over: (ok: boolean | Promise<boolean>) => void } | null = null;
+
+/**
+ * Has the human confirm this browser. Says whether they did, once that is over. `isLate` is for what goes out a while
+ * after the tap: the header asks first then, so that nothing covers the question they are at by now.
+ */
+export function confirmBrowser(isLate = false): Promise<boolean> {
+  if (!isLate || waiting.length > 0) {
+    return new Promise((done) => {
+      waiting.push(done);
+      tell();
+    });
+  }
+  if (late) return late.ok;
+  let done: (ok: boolean | Promise<boolean>) => void;
+  const ok = new Promise<boolean>((resolve) => (done = resolve));
+  const over = (what: boolean | Promise<boolean>) => {
+    late = null;
+    clearTimeout(timer);
+    dropNotice(notice);
+    done(what);
+  };
+  const notice = addNotice({ kind: "browser", text: "Not sent yet", action: { label: "Confirm", run: () => over(confirmBrowser()) } });
+  const timer = setTimeout(() => over(false), LATE_MS);
+  late = { ok, over };
+  return ok;
+}
 
 /** The human confirmed it, or doesn't want to now. */
 export function doneConfirming(ok: boolean): void {
   const all = waiting;
   waiting = [];
-  if (ok) confirmed++;
+  if (ok) {
+    confirmed++;
+    late?.over(true);
+  }
   for (const done of all) done(ok);
   tell();
 }
 
 export const useConfirming = (): boolean => useSyncExternalStore(listen, () => waiting.length > 0);
+/** What a dialog is open about, and not what only the header says. */
+export const useOnPhone = () => useSyncExternalStore(listen, () => (onPhone?.notice === null ? onPhone : null));
 
 /** Changes each time that this browser was confirmed. */
 export const useConfirmed = (): number => useSyncExternalStore(listen, () => confirmed);

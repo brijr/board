@@ -18,8 +18,11 @@ export interface Notice {
   lost?: { why: string; words?: string; typed: boolean };
 }
 
-/** The most pressing first: an answer can only be taken back for a moment, and an update can wait. `ask` stays until it is over. */
-const KINDS = ["undo", "lost", "said", "ask", "update"] as const;
+/**
+ * The most pressing first: an answer can only be taken back for a moment, and an update can wait. `ask` stays until it
+ * is over. `browser` offers to confirm this one.
+ */
+const KINDS = ["undo", "lost", "said", "ask", "browser", "update"] as const;
 /** `seen` is one you went to see, which only the page still has. */
 type Kind = (typeof KINDS)[number] | "seen";
 

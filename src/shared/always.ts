@@ -11,6 +11,9 @@ export interface AlwaysRule {
   createdAt: string;
 }
 
+/** "merges in ui": what a standing yes covers. */
+export const alwaysLabel = (kind: AlwaysKind, repo: string): string => `${kind === "merge" ? "merges" : "pushes"} in ${repo}`;
+
 /** Who an answer given by a standing yes is from, so it never passes for a tap. */
 export const ALWAYS_AUTHOR = "always yes";
 /** An agent can sign with it too, and that is no yes of the human's. */

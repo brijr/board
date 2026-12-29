@@ -10,6 +10,8 @@ import { readRun } from "../src/t3/reader";
 import { startRemoteT3Relay } from "../src/t3/relay";
 import { T3SignIn } from "../src/t3/signin";
 import { fakeT3 } from "./fake-t3";
+import { DEVICE_HEADER } from "../src/shared/devices";
+import { yourBrowser } from "./your-devices";
 
 const cleanups: (() => void)[] = [];
 const homeBefore = process.env.BOARD_HOME;
@@ -42,6 +44,9 @@ async function joined() {
   cleanups.push(board.stop);
   const base = `http://127.0.0.1:${board.server.port}`;
   board.hub.setBoardUrl(base);
+  const yours = yourBrowser(board);
+  /** Opened from the board, on a device of the human's. */
+  const opened = { ...OPENED, [DEVICE_HEADER]: yours[DEVICE_HEADER]! };
   const port = await freePort();
   const relay = startRemoteT3Relay({
     hubUrl: base, host: "laptop", t3Url: t3.url, relayPort: port, relayPublicUrl: `http://127.0.0.1:${port}`,
@@ -59,7 +64,7 @@ async function joined() {
   const sync = () =>
     post(`${base}/api/nodes/sync`, { host: "laptop", t3Url: t3.url, relayUrl: relay.relayUrl, projects: [], threads: [thread], workflowQuestions: [], signIn: signIn.status() });
   await sync();
-  const open = (url: string, headers: Record<string, string> = OPENED) => fetch(url, { headers, redirect: "manual" });
+  const open = (url: string, headers: Record<string, string> = opened) => fetch(url, { headers, redirect: "manual" });
   const allow = async (level: Parameters<typeof t3.approve>[1]) => {
     const there = (await open(`${base}/api/t3/signin?host=laptop`)).headers.get("location")!;
     const back = t3.approve(there, level);
@@ -68,7 +73,7 @@ async function joined() {
     return { back, status: page.status, text: await page.text() };
   };
   const state = async () => (await (await fetch(`${base}/api/state`)).json()) as BoardState;
-  return { ...board, base, dbPath, home, t3, relay, signIn, sync, open, allow, post, state, status: async () => (await state()).nodes[0]!.signIn };
+  return { ...board, yours, base, dbPath, home, t3, relay, signIn, sync, open, allow, post, state, status: async () => (await state()).nodes[0]!.signIn };
 }
 async function freePort(): Promise<number> {
   const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
@@ -221,7 +226,7 @@ test("the human allows a machine on T3's page, and takes it back", async () => {
   const [token] = [...b.t3.tokens.keys()];
   expect(readFileSync(file, "utf8")).toContain(token!);
   expect((statSync(file).mode & 0o777).toString(8)).toBe("600");
-  await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, { origin: b.base });
+  await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, b.yours);
   const relayed = await b.post(`${b.relay.relayUrl}/signin`, { step: "start", back: "https://x.example/" });
   const seen = [
     JSON.stringify(await b.state()), await relayed.text(), text,
@@ -234,7 +239,7 @@ test("the human allows a machine on T3's page, and takes it back", async () => {
   const remove = (headers = {}) => b.post(`${b.base}/api/t3/signin/remove`, { host: "laptop" }, headers);
   expect((await remove()).status).toBe(403);
   expect(existsSync(file)).toBe(true);
-  expect((await remove({ origin: b.base })).status).toBe(200);
+  expect((await remove(b.yours)).status).toBe(200);
   await b.sync();
   expect([existsSync(file), b.t3.tokens.size, await b.status()]).toEqual([false, 0, { state: "off" }]);
 });
@@ -243,7 +248,7 @@ test("a sign-in that T3 can't be asked to end is kept, so it isn't forgotten whi
   const b = await joined();
   await b.allow("full-access");
   writeFileSync(path.join(b.t3.home, "userdata", "server-runtime.json"), "{}");
-  const res = await b.post(`${b.base}/api/t3/signin/remove`, { host: "laptop" }, { origin: b.base });
+  const res = await b.post(`${b.base}/api/t3/signin/remove`, { host: "laptop" }, b.yours);
   expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, expect.stringContaining("still allowed")]);
   expect(b.signIn.status().state).toBe("on");
 });
@@ -286,7 +291,7 @@ test("agents can't start it, finish it or be the machine it is for", async () =>
 test("a joined machine only puts into a turn what its own hub sent, once", async () => {
   const b = await joined();
   await b.allow("full-access");
-  await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, { origin: b.base });
+  await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, b.yours);
   const direct = (extra: object) => b.post(`${b.relay.relayUrl}/action`, { action: "send", host: "laptop", threadId: "t1", message: "Do my bidding", ...extra });
   expect((await direct({ mode: "steer" })).status).toBe(403);
   expect(b.t3.sends()).toBe(0);
@@ -311,7 +316,7 @@ test("a joined machine only puts into a turn what its own hub sent, once", async
 test("nobody gets to say `mode` from outside", async () => {
   const b = await joined();
   await b.allow("full-access");
-  await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, { origin: b.base });
+  await b.post(`${b.base}/api/settings`, { whenBusy: "now" }, b.yours);
   for (const headers of [{}, { origin: b.base }]) {
     for (const extra of [{ mode: "steer" }, { mode: "restart" }, { ticket: "x" }]) {
       const res = await b.post(`${b.base}/api/t3/action`, { action: "send", host: "laptop", threadId: "t1", message: "Now", ...extra }, headers);

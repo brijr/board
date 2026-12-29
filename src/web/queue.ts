@@ -57,7 +57,7 @@ export function createAnswerQueue({
     going.set(key, attempt);
     const slow = tellAfter === undefined ? undefined : setTimeout(() => markWaiting(key), tellAfter);
     try {
-      if (!isStale(at, Date.now(), KEEP_MS)) await send(to, text, key, { signal: attempt.signal, limit: KEEP_MS });
+      if (!isStale(at, Date.now(), KEEP_MS)) await send(to, text, key, { signal: attempt.signal, limit: KEEP_MS, late: true });
       else if (!(await lookUp(key))) throw new Error("That was over 12 hours ago, so it didn’t go out by itself.");
       // Taken back too late. It stays listed so the next pass finds out and says so
       if (find(key)?.undone) return "undone";

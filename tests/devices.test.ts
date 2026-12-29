@@ -9,7 +9,7 @@ import { DeviceAsks } from "../src/server/devices";
 import { OwnDevices } from "../src/server/own-devices";
 import { DEVICE_HEADER, type DevicesState, type MyAsk } from "../src/shared/devices";
 import type { BoardState } from "../src/shared/types";
-import { from, PHONE, tailnet } from "./your-devices";
+import { boards, from, PHONE, tailnet } from "./your-devices";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -19,50 +19,7 @@ afterEach(() => {
 
 const LAPTOP = "100.64.0.2";
 const OWN = "board.example.ts.net";
-
-function folder() {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "board-devices-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-/** A board that is on the tailnet through Board's own helper. */
-function start({ net = tailnet(), dir = null as string | null, helper = true } = {}) {
-  const running = startBoardServer({
-    port: 0, dbPath: dir ? path.join(dir, "board.sqlite") : ":memory:", hubHost: "studio", maintenance: false, peers: net.peers,
-  });
-  running.helper.used = helper;
-  let stopped = false;
-  const stop = () => (stopped ? undefined : ((stopped = true), running.stop()));
-  cleanups.push(stop);
-  const base = `http://127.0.0.1:${running.server.port}`;
-  const told: string[] = [];
-  /** The card that each of those opens. */
-  const opens: Array<string | undefined> = [];
-  /** The device that each of those leaves out. */
-  const without: Array<string | undefined> = [];
-  running.hub.push!.tell = async ({ title, body, item }, not) => void (told.push(`${title} ${body}`), opens.push(item), without.push(not));
-  const call = (method: string, url: string, headers: Record<string, string> = {}, body?: unknown) =>
-    fetch(`${base}${url}`, {
-      method, redirect: "manual",
-      headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  const get = async (headers: Record<string, string>) => (await (await call("GET", "/api/devices", headers)).json()) as DevicesState;
-  const post = (what: string, headers: Record<string, string>, body: unknown = {}) => call("POST", `/api/devices/${what}`, { origin: base, ...headers }, body);
-  const phone = from(running, PHONE);
-  const laptop = from(running, LAPTOP);
-  const feed = async () => ((await (await call("GET", "/api/state")).json()) as BoardState).stream.map((p) => p.message);
-  /** A browser that the human confirms on their phone. Returns what it sends from then on. */
-  const confirm = async (as: Record<string, string>) => {
-    const res = await post("ask", as);
-    const { mine } = (await res.json()) as DevicesState;
-    const key = res.headers.get(DEVICE_HEADER)!;
-    expect((await post("answer", phone, { id: mine!.id, number: mine!.number })).status).toBe(200);
-    return { ...as, [DEVICE_HEADER]: key };
-  };
-  return { ...running, net, base, told, opens, without, call, get, post, phone, laptop, feed, confirm, stop };
-}
+const { start, folder } = boards((fn) => cleanups.push(fn));
 
 // ---- Phones
 

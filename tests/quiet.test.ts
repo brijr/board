@@ -8,7 +8,7 @@ import { alertText, quietText } from "../src/shared/alert";
 import { DEVICE_HEADER, type DevicesState } from "../src/shared/devices";
 import type { NeedsYouItem, QuietHours, T3NodeSyncPayload } from "../src/shared/types";
 import { b64, decrypt, ecdh, text } from "./sealed";
-import { from, PHONE, tailnet } from "./your-devices";
+import { from, PHONE, tailnet, yourBrowser } from "./your-devices";
 
 const stops: Array<() => unknown> = [];
 afterEach(() => {
@@ -235,7 +235,7 @@ test("an older Board on the same database alerts what is held, and a newer one d
   expect(b.heard).toEqual(["2 questions from the night"]);
 });
 
-test("a browser that says it is yours doesn't buzz in quiet hours, and its card is on the board", async () => {
+test("in quiet hours a browser that says it is yours doesn't buzz, and what you change in one that is does", async () => {
   const d = await devices(() => 201);
   setSystemTime(june("02:00"));
   const net = tailnet();
@@ -262,6 +262,14 @@ test("a browser that says it is yours doesn't buzz in quiet hours, and its card 
   setSystemTime(june("12:00"));
   await send("/api/devices/ask", {}, from(b, "100.64.0.2"));
   await until(() => d.got.filter((g) => g.title === "Is this you?").length === 2);
+
+  // What one of their own browsers wants to change does, since they are at it and wait
+  setSystemTime(june("02:00"));
+  d.got.length = 0;
+  const browser = { ...yourBrowser(b), ...from(b, "100.64.0.1") };
+  const { ask } = (await (await send("/api/always-yes", { repo: "shop", kind: "merge", on: true }, browser)).json()) as { ask: { id: string } };
+  await until(() => d.got.length === 2);
+  expect(d.got.map((g) => [g.title, g.item])).toEqual(Array(2).fill(["Allow this?", `confirm:${ask.id}`]));
 });
 
 /** Two devices whose push service does what `answer` says. */
@@ -383,17 +391,20 @@ test("only the human sets them, and an agent that asks meanwhile is told to go o
   const at = (hours: number) => new Date(now.getTime() + hours * 3_600_000).toISOString().slice(11, 16);
   const quietHours = { on: true, from: at(-2), to: at(5), zone: "UTC" };
   const scoped = `http://127.0.0.1:${running.scoped[0]!.server.port}`;
+  const yours = yourBrowser(running);
   expect((await send("/api/settings", { quietHours })).status).toBe(403);
+  // Nor from a browser that isn't theirs, which an agent could be driving
+  expect((await send("/api/settings", { quietHours }, { origin: base })).status).toBe(403);
   expect((await send("/api/settings", { quietHours }, { origin: scoped }, scoped)).status).toBe(403);
   for (const wrong of [null, {}, { ...quietHours, on: 1 }, { ...quietHours, to: "7:00" }, { ...quietHours, to: "24:00" }, { ...quietHours, to: quietHours.from }, { ...quietHours, zone: "Nowhere/Land" }, { ...quietHours, zone: undefined }]) {
-    expect((await send("/api/settings", { quietHours: wrong }, { origin: base })).status).toBe(400);
+    expect((await send("/api/settings", { quietHours: wrong }, yours)).status).toBe(400);
   }
   expect(running.hub.settings().quietHours!.on).toBe(false);
   const ask = async (over: object = {}) => (await send("/api/posts", { agent: "shop-agent", repo: "shop", state: "needs-you", message: "Ship it?", choices: ["Ship it", "Hold"], recommended: "Ship it", ...over })).json.hints as string[] | undefined;
   const quiet = /^The human has quiet hours and hears about this in 5h\. Go on with other work until then\.$/;
   expect((await ask())?.some((h) => quiet.test(h)) ?? false).toBe(false);
 
-  const set = await send("/api/settings", { quietHours: { ...quietHours, more: "nothing" } }, { origin: base });
+  const set = await send("/api/settings", { quietHours: { ...quietHours, more: "nothing" } }, yours);
   expect(set.json).toMatchObject({ agentsWake: true, whenBusy: "wait", quietHours });
   expect(Object.keys(set.json.quietHours).sort()).toEqual(Object.keys(quietHours).sort());
   expect((await ask())![0]).toMatch(quiet);

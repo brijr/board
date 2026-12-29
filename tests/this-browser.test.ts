@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { DEVICE_HEADER, DEVICE_KEY } from "../src/shared/devices";
-import { changeSettings, writeNote } from "../src/web/api";
+import { changeSettings, sendAnswer, setAlwaysYes, writeNote } from "../src/web/api";
 import { useConfirms } from "../src/web/confirms";
-import { asMe, confirmBrowser, doneConfirming } from "../src/web/device";
+import { asMe, confirmBrowser, doneConfirming, useConfirming, useOnPhone } from "../src/web/device";
+import { allNotices, dropNotice } from "../src/web/notices";
 import { useSignUp } from "../src/web/push";
 import { runHook } from "./page";
 
@@ -29,6 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   doneConfirming(false);
+  for (const { id } of allNotices()) dropNotice(id);
   Object.assign(globalThis, real);
 });
 
@@ -60,13 +62,88 @@ test("one that you don't confirm says why it didn't go, and doesn't ask twice", 
   const change = changeSettings({ agentsWake: false }).then(() => "sent", (err: Error) => err.message);
   await settled();
   doneConfirming(false);
-  expect(await change).toBe("Confirm it first.");
+  expect(await change).toBe("Confirm this browser first.");
   // Confirmed, and Board still doesn't know it
   const again = changeSettings({ agentsWake: false }).then(() => "sent", (err: Error) => err.message);
   await settled();
   doneConfirming(true);
   expect(await again).toBe("Confirm it first.");
   expect(sent).toHaveLength(3);
+});
+
+/** What the header offers, and whether a dialog is open. */
+async function watched() {
+  let dialog = false;
+  const page = await runHook(() => {
+    const confirming = useConfirming();
+    dialog = useOnPhone() !== null || confirming;
+  });
+  const header = () => allNotices().map((n) => n.text);
+  const tap = () => act(async () => allNotices()[0]!.action!.run());
+  return { page, header, tap, dialog: () => dialog };
+}
+const TO = { kind: "post", postId: "p", resolve: true } as Parameters<typeof sendAnswer>[0];
+
+test("an answer that goes out after a while asks in the header, and nothing opens over the next question", async () => {
+  const { page, header, tap, dialog } = await watched();
+  const send = () => sendAnswer(TO, "Yes", undefined, { late: true }).then(() => "sent", (err: Error) => err.message);
+  let [one, two] = [send(), send()];
+  await act(settled);
+  expect([header(), dialog()]).toEqual([["Not sent yet"], false]);
+  await tap();
+  expect([header(), dialog()]).toEqual([[], true]);
+  // Not now, and both say so
+  await act(async () => doneConfirming(false));
+  expect([await one, await two, dialog()]).toEqual(["Confirm this browser first.", "Confirm this browser first.", false]);
+  // Confirmed in some other way, so there is nothing left to offer
+  [one, two] = [send(), send()];
+  await act(settled);
+  known = "device_now";
+  kept.set(DEVICE_KEY, "device_now");
+  await act(async () => (void confirmBrowser(), doneConfirming(true)));
+  expect([await one, await two, header(), dialog()]).toEqual(["sent", "sent", [], false]);
+  // Nobody taps it
+  known = null;
+  jest.useFakeTimers();
+  one = send();
+  await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+  expect(header()).toEqual(["Not sent yet"]);
+  jest.advanceTimersByTime(60_001);
+  jest.useRealTimers();
+  expect([await one, header()]).toEqual(["Confirm this browser first.", []]);
+  await page.end();
+});
+
+test("what the phone has to allow is said in the header too, when it goes out after a while", async () => {
+  const { page, header, tap, dialog } = await watched();
+  let said = "open";
+  const ask = { id: "a", what: "Always yes to merges in shop", from: "Safari on laptop", on: "iphone", until: new Date(Date.now() + 60_000).toISOString() };
+  globalThis.fetch = (async () => (said === "yes" ? Response.json({}) : Response.json({ error: "Allow this on iphone.", missing: "phone", ask }, { status: 403 }))) as unknown as typeof fetch;
+  const change = (on: boolean) => setAlwaysYes("shop", "merge", on).then(() => "done", (err: Error) => err.message);
+  // From a question, along with the answer to it
+  let on = change(true);
+  await act(settled);
+  expect([header(), dialog()]).toEqual([["Allow on your phone"], false]);
+  await tap();
+  expect([header(), dialog()]).toEqual([[], true]);
+  said = "yes";
+  await act(async () => void (await on));
+  expect([await on, header(), dialog()]).toEqual(["done", [], false]);
+  // The same while it is only in the header
+  said = "open";
+  on = change(true);
+  await act(settled);
+  said = "yes";
+  await act(async () => void (await on));
+  expect([await on, header(), dialog()]).toEqual(["done", [], false]);
+  // In Settings you wait for it, so it says so at once
+  said = "open";
+  const off = change(false);
+  await act(settled);
+  expect([header(), dialog()]).toEqual([[], true]);
+  said = "yes";
+  await act(async () => void (await off));
+  await page.end();
 });
 
 test("the page asks Board once as it opens, which is what makes a phone count, and only once it has Board's own answer", async () => {

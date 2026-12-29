@@ -4,8 +4,9 @@
  * An iPhone or iPad on the same Tailscale account counts by itself. A browser on a computer, where agents
  * run too, counts once the human picked the number it shows on a device that does.
  */
-import { CONFIRM, DEVICE_HEADER, deviceLabel, type DevicesState, type KnownDevice, type Missing } from "../shared/devices";
+import { ASK_HEADER, CONFIRM, DEVICE_HEADER, deviceLabel, type DevicesState, type KnownDevice, type Refusal } from "../shared/devices";
 import type { Access, Who } from "./access";
+import { type Change, Changes } from "./changes";
 import { Buzzes, computerOf, DeviceAsks, letIn, type NoAsk, type Place } from "./devices";
 import type { BoardHub } from "./hub";
 import type { PeerLookup } from "./peers";
@@ -19,7 +20,7 @@ const NOWHERE = "Board can’t tell which computer this browser is on, so it can
 
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
-const refuse = (status: number, error: string, more: object = {}) => json({ error, ...more }, status);
+const refuse = (status: number, error: string, more: Omit<Refusal, "error"> = {}) => json({ error, ...more } satisfies Refusal, status);
 
 /** How a request got here. */
 export interface CameBy {
@@ -36,8 +37,12 @@ export interface CameBy {
 
 export class OwnDevices {
   readonly asks: DeviceAsks;
-  /** Anybody can ask to count as the human. Apart, so that asking can't use up what is said about a new device. */
-  private buzzes = { asks: new Buzzes(3, 6), news: new Buzzes(3, 6) };
+  readonly changes: Changes;
+  /**
+   * Anybody can ask to count as the human, and only their own browsers for the rest. Apart, so that asking can't use
+   * up what is said about a new device.
+   */
+  private buzzes = { asks: new Buzzes(3, 6), news: new Buzzes(3, 6), changes: new Buzzes(6, 12) };
   /** What the phone hears about new devices once quiet hours are over. */
   private later: Array<{ body: string; not?: string }> = [];
 
@@ -52,7 +57,8 @@ export class OwnDevices {
     private hub: BoardHub
   ) {
     this.asks = new DeviceAsks(access.devices);
-    hub.openAsks = () => this.asks.stamp();
+    this.changes = new Changes(() => hub.changed());
+    hub.openAsks = () => this.asks.stamp() + (this.changes.stamp() && `c${this.changes.stamp()}`);
   }
 
   caller(req: Request, by: CameBy): Caller {
@@ -121,11 +127,15 @@ export class OwnDevices {
   }
 
   /**
-   * Whether a device may say that another is the human's, or no longer. A phone does, while there is one
-   * that has opened Board. An old iPad that never did keeps nobody from anything.
+   * Whether a device can say yes for the human and let others in by itself. While there is a phone that has
+   * opened Board, only that can. An old iPad that never did keeps no browser from anything that was confirmed here. One
+   * that signed in on another network may have done so before Board knew any devices, so there a phone goes first
+   * even if it still has to open Board.
    */
-  async mayConfirm(device: KnownDevice | null): Promise<boolean> {
-    return device !== null && (device.kind === "phone" || (await this.knownPhones()).length === 0);
+  async isEnough(device: KnownDevice | null): Promise<boolean> {
+    if (!device || device.kind === "phone") return device !== null;
+    if ((await this.knownPhones()).length > 0) return false;
+    return this.access.devices.get(device.id) !== null || (await this.phone()) === null;
   }
 
   /** Whether a browser may be the first device, with nobody to confirm it. */
@@ -151,13 +161,14 @@ export class OwnDevices {
         you,
         confirmOn: await this.confirmOn(),
         devices: devices.list(),
-        asks: (await this.mayConfirm(you)) ? this.asks.list() : [],
+        asks: (await this.isEnough(you)) ? this.asks.list() : [],
+        changes: you?.kind === "phone" ? this.changes.list() : [],
         ...(mine && { mine }),
       } satisfies DevicesState);
     }
     if (req.method !== "POST") return refuse(404, `No ${req.method} endpoint at ${pathname}.`);
     if (!human) return refuse(403, "Only the human can change this, from the board itself or with `board access`.");
-    const body = ((await req.json().catch(() => null)) ?? {}) as { id?: unknown; number?: unknown };
+    const body = ((await req.json().catch(() => null)) ?? {}) as { id?: unknown; number?: unknown; yes?: unknown };
 
     if (pathname === "/api/devices/ask") {
       if (you ?? (await caller.first())) return json({ you: await caller.device() });
@@ -180,6 +191,7 @@ export class OwnDevices {
       return json({ mine: made.mine }, 201);
     }
     if (pathname === "/api/devices/cancel") {
+      if (you && typeof body.id === "string") this.changes.drop(you.id, body.id);
       this.asks.drop(caller.key);
       this.hub.changed();
       return json({ ok: true });
@@ -187,19 +199,27 @@ export class OwnDevices {
 
     if (typeof body.id !== "string") return refuse(400, "Body: `id` is required.");
     if (pathname === "/api/devices/answer") {
-      if (!(await this.mayConfirm(you))) return this.missing(you);
+      if (!(await this.isEnough(you))) return this.missing(you);
       if (body.number !== null && typeof body.number !== "number") return refuse(400, "Body: `number` is the one you picked, or null.");
       const res = this.asks.answer(body.id, body.number);
       this.hub.changed();
       return res ? json({ device: res.device }) : refuse(409, "It no longer waits. Start again there.");
     }
+    if (pathname === "/api/devices/allow") {
+      if (you?.kind !== "phone") return this.missing(you);
+      if (typeof body.yes !== "boolean") return refuse(400, "Body: `yes` must be true or false.");
+      return this.changes.answer(body.id, body.yes) ? json({ ok: true }) : refuse(409, "It no longer waits. Start again there.");
+    }
     if (pathname === "/api/devices/remove" || pathname === "/api/devices/restore") {
       const device = devices.get(body.id);
       if (!device) return refuse(404, "That one is already gone.");
-      const enough = device.kind === "phone" ? await this.mayConfirm(you) : you !== null;
+      const enough = device.kind === "phone" ? await this.isEnough(you) : you !== null;
       if (!enough) return this.missing(you);
       if (pathname.endsWith("/restore")) devices.restore(device.id);
-      else devices.remove(device.id);
+      else {
+        devices.remove(device.id);
+        this.changes.drop(device.id);
+      }
       this.hub.changed();
       return json({ ok: true });
     }
@@ -215,10 +235,40 @@ export class OwnDevices {
     return refuse(409, `Several browsers already wait for an answer. Give them one on ${on}, then try again here.`);
   }
 
-  /** Why a device can't do this yet, and what the page can offer. */
+  /**
+   * Null when this device may change something now, or what to do first. One of the human's own devices is enough for
+   * most things. `change` is one that says yes for them or lets somebody in, and while they have a phone, only that can
+   * allow it. `apply` does it, once: now, or when the phone allows it, also if the browser that asked is gone by then.
+   */
+  async mayChange(caller: Caller, change?: Change, apply?: () => void): Promise<Response | null> {
+    const you = (await caller.device()) ?? (await caller.first());
+    if (!you) return this.missing(you);
+    if (!change || (await this.isEnough(you))) {
+      apply?.();
+      return null;
+    }
+    const on = (await this.phone())!;
+    const unopened = (await this.knownPhones()).length === 0 && { unopened: true as const };
+    if (caller.ask !== null) {
+      const { state, ask } = this.changes.use(caller.ask, you, change);
+      if (state === "yes") return null;
+      if (state === "no") return refuse(403, "You said no.");
+      if (state === "over") return refuse(403, "Nobody allowed it in time.");
+      if (state === "gone") return refuse(403, "It may be there already.");
+      return refuse(403, `Allow this on ${on}.`, { missing: "phone", ask: { ...ask!, on, ...unopened } });
+    }
+    const asked = this.changes.ask(you, change, apply);
+    if (!asked) return refuse(429, "Too much waits already.");
+    // They are at that browser and wait for it, so also in quiet hours
+    if (asked.isNew && this.buzzes.changes.may(you.id)) void this.hub.push?.tell({ title: "Allow this?", body: `${asked.ask.what}. Asked in ${asked.ask.from}.`, item: CONFIRM + asked.ask.id });
+    return refuse(403, `Allow this on ${on}.`, { missing: "phone", ask: { ...asked.ask, on, ...unopened } });
+  }
+
+  /** Why a device can't do this, and what the page can offer. */
   private async missing(you: KnownDevice | null): Promise<Response> {
-    if (!you) return refuse(403, "Board doesn’t know this browser yet. Confirm it first, in Settings under Your devices.", { missing: "device" satisfies Missing });
-    return refuse(403, `Do this on ${(await this.phone()) ?? "your phone"}.`);
+    if (!you) return refuse(403, "Board doesn’t know this browser yet. Confirm it first, in Settings under Your devices.", { missing: "device" });
+    const on = await this.phone();
+    return refuse(403, on ? `Do this on ${on}.` : "Only a phone can say this.");
   }
 }
 
@@ -231,6 +281,8 @@ const inWords = (seconds: number) => {
 export class Caller {
   /** What it sent to show which browser it is. */
   readonly key: string | null;
+  /** What it asked on the phone before, and now wants to go on with. */
+  readonly ask: string | null;
   readonly name: string;
   private known: Promise<KnownDevice | null> | undefined;
   private at: Promise<Place> | undefined;
@@ -251,6 +303,7 @@ export class Caller {
     this.cookieName = `board-device-${by.port}`;
     const cookie = req.headers.get("cookie")?.split(/;\s*/).find((c) => c.startsWith(`${this.cookieName}=`))?.slice(this.cookieName.length + 1);
     this.key = req.headers.get(DEVICE_HEADER) ?? (this.shared ? null : (cookie ?? null));
+    this.ask = req.headers.get(ASK_HEADER);
     this.name = deviceName(req.headers.get("user-agent"));
   }
 
@@ -280,6 +333,16 @@ export class Caller {
     const phone = devices.phone(peer.node, peer.name, addresses);
     if (phone?.isNew) this.own.announce(phone.device, peer.node);
     return phone?.device ?? null;
+  }
+
+  /** Null when the human may change something from here now, or what they have to do first. See `OwnDevices`. */
+  mayChange(change?: Change, apply?: () => void): Promise<Response | null> {
+    return this.own.mayChange(this, change, apply);
+  }
+
+  /** Whether nothing has to be asked first, whatever it is. */
+  async isEnough(): Promise<boolean> {
+    return this.own.isEnough(await this.device());
   }
 
   /** Whether its address is one to go by. */

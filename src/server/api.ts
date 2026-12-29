@@ -425,7 +425,11 @@ export async function handleApiRequest(
     if (!repo || !kind || typeof body?.on !== "boolean") {
       return badRequest(`Body: \`repo\`, \`kind\` (${ALWAYS_KINDS.join(" or ")}) and \`on\` are required.`);
     }
-    hub.setAlwaysYes(repo, kind, body.on);
+    const turnOn = () => hub.setAlwaysYes(repo, kind, true);
+    // Only the human's phone turns it on, and any device of theirs turns it off
+    const refused = await (body.on ? caller.mayChange({ kind: "always-yes", repo, act: kind }, turnOn) : caller.mayChange());
+    if (refused) return refused;
+    if (!body.on) hub.setAlwaysYes(repo, kind, false);
     return json({ alwaysYes: hub.db.listAlwaysYes() });
   }
 
@@ -434,6 +438,8 @@ export async function handleApiRequest(
       return json({ error: "Only the human can change this, from the board itself." }, 403);
     }
     const body = await readJson<Record<string, unknown>>(req);
+    const refused = await caller.mayChange();
+    if (refused) return refused;
     const { agentsWake, whenBusy, quietHours, linkPreviews } = body ?? {};
     if (linkPreviews !== undefined && typeof linkPreviews !== "boolean") {
       return badRequest("Body: `linkPreviews` must be true or false.");
@@ -1026,6 +1032,16 @@ export async function handleApiRequest(
       const body = await readJson<{ ticket?: unknown; is?: unknown }>(req);
       return json({ ok: hub.signIns.confirm(body?.ticket, body?.is) });
     }
+    // From the page, which then opens what it gets
+    if (pathname === "/api/t3/signin" && req.method === "POST") {
+      if (!writtenInBrowser(req)) return json({ error: "Only the human can change this, from the board itself." }, 403);
+      const sent = (await readJson<{ host?: unknown }>(req))?.host;
+      const host = typeof sent === "string" && sent.trim() ? sent.trim() : hub.hubHost;
+      const refused = await caller.mayChange({ kind: "t3", host });
+      if (refused) return refused;
+      const { url: there, error } = await hub.signIns.start(host);
+      return there ? json({ url: there }) : json({ error }, 409);
+    }
     // The human opens these two themselves, and T3 sends them back to the second
     if ((pathname === "/api/t3/signin" || pathname === BACK_PATH) && req.method === "GET") {
       if (!fromBrowser(req) || req.headers.get("sec-fetch-mode") !== "navigate") {
@@ -1033,6 +1049,7 @@ export async function handleApiRequest(
       }
       const page = (title: string, text: string, status?: number) => signInPage(title, text, hub.boardUrl, status);
       if (pathname === "/api/t3/signin") {
+        if (!(await caller.isEnough())) return page("Start this in Board", "Open Settings on Board, then Computers, and pick Allow there.", 403);
         const { url: there, error } = await hub.signIns.start(url.searchParams.get("host")?.trim() || hub.hubHost);
         if (!there) return page("That didn't work", error!, 502);
         return new Response(null, { status: 302, headers: { location: there, "cache-control": "no-store", "referrer-policy": "no-referrer" } });

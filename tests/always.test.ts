@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { alwaysKind, mustAsk } from "../src/shared/always";
 import { startBoardServer } from "../src/server";
 import type { BoardState, Post, T3ActionRequest } from "../src/shared/types";
+import { yourBrowser } from "./your-devices";
 
 const GRACE = 40;
 
@@ -28,7 +29,8 @@ function start() {
   running.hub.subscribe((ev) => {
     if (ev.type === "needs_you") alerts.push((ev.data as { message: string }).message);
   });
-  const set = (on: boolean, extra = {}, headers: Record<string, string> = { origin: base }) =>
+  const yours = yourBrowser(running);
+  const set = (on: boolean, extra = {}, headers: Record<string, string> = yours) =>
     call("POST", "/api/always-yes", { repo: "shop", kind: "merge", on, ...extra }, headers);
   const question = {
     agent: "shop-orchestrator", host: "studio", repo: "Shop", state: "needs-you", threadId: "t1",

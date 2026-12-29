@@ -18,6 +18,7 @@ import { LinkCard, LinkLine } from "../src/web/components/LinkPreview";
 import { linkWords } from "../src/web/linkWords";
 import { cleanUp, start, tempDb } from "./agent-board";
 import { blank, layered } from "./odd-pictures";
+import { yourBrowser } from "./your-devices";
 
 afterEach(() => {
   setSystemTime();
@@ -498,7 +499,8 @@ describe("a page", () => {
     expect([b.asked(), asked]).toEqual([[], 0]);
     expect((await b.http("GET", `${b.work}/api/state`, undefined, ON_PAGE)).json.previews).toBeUndefined();
 
-    const change = (linkPreviews: unknown) => b.http("POST", "/api/settings", { linkPreviews }, { origin: b.base });
+    const yours = yourBrowser(b);
+    const change = (linkPreviews: unknown) => b.http("POST", "/api/settings", { linkPreviews }, yours);
     expect((await b.http("POST", "/api/settings", { linkPreviews: false })).status).toBe(403);
     expect((await change("no")).status).toBe(400);
     expect((await change(false)).json).toMatchObject({ linkPreviews: false, agentsWake: true });

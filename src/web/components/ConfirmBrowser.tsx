@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import type { MyAsk } from "../../shared/devices";
 import { errorText, post } from "../api";
-import { doneConfirming, readDevices, useConfirming } from "../device";
+import { doneConfirming, readDevices, useConfirming, useOnPhone } from "../device";
 import { say } from "../notices";
 import { useCover } from "../tabs";
 import { CodeSnippet } from "./CodeSnippet";
@@ -11,14 +11,39 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 const LOOK_AGAIN_MS = 2000;
 
-/** Shows the number to tap on another device, once something needs to know that this browser is the human's. */
+/**
+ * Says what to do on another device, once something here needs that: tap the number that says this browser is the
+ * human's, or allow what they are changing.
+ */
 export function ConfirmBrowser({ stamp }: { stamp: string | undefined }) {
-  const open = useConfirming();
+  const confirming = useConfirming();
+  const onPhone = useOnPhone();
+  const open = confirming || onPhone !== null;
   useCover(open);
   return (
-    <Dialog open={open} onOpenChange={(next) => next || doneConfirming(false)}>
+    <Dialog open={open} onOpenChange={(next) => next || (confirming ? doneConfirming(false) : onPhone?.stop())}>
       <DialogContent className="text-left sm:max-w-sm" initialFocus="content">
-        {open && <Asking stamp={stamp} />}
+        {confirming ? (
+          <Asking stamp={stamp} />
+        ) : (
+          onPhone && (
+            <>
+              <DialogHeader className="px-0 text-left">
+                <DialogTitle>Allow this on {onPhone.ask.on}</DialogTitle>
+                <DialogDescription className="wrap-anywhere text-pretty">
+                  {onPhone.ask.what}. {onPhone.ask.unopened ? "Open Board there first. It" : "It"} goes on here once you do.
+                </DialogDescription>
+              </DialogHeader>
+              {onPhone.ask.unopened && (
+                <p className={settingNote}>
+                  Don’t use it any more? Run{" "}
+                  <code className="font-mono text-xs text-foreground">board access remove {onPhone.ask.on}</code> on the computer
+                  Board runs on.
+                </p>
+              )}
+            </>
+          )
+        )}
       </DialogContent>
     </Dialog>
   );

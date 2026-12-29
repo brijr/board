@@ -7,6 +7,7 @@ import { BoardDb } from "../src/server/db";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { yourBrowser } from "./your-devices";
 
 const MIN = 60_000;
 const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -18,6 +19,7 @@ function start(opts: Partial<StartServerOptions> = {}) {
     ...opts,
   });
   const base = `http://127.0.0.1:${running.server.port}`;
+  const yours = yourBrowser(running);
   const work = `http://127.0.0.1:${running.scoped[0]!.server.port}`;
   const http = async (method: string, url: string, body?: unknown, headers = {}) => {
     const res = await fetch(url.startsWith("http") ? url : `${base}${url}`, {
@@ -60,7 +62,7 @@ function start(opts: Partial<StartServerOptions> = {}) {
     await Bun.sleep(5);
     return { text, isError, id: text.match(/post_\w+/)?.[0] ?? "" };
   };
-  return { ...running, base, work, http, mcp, thread, sync, sent, t3, agent, post, give };
+  return { ...running, yours, base, work, http, mcp, thread, sync, sent, t3, agent, post, give };
 }
 type Board = ReturnType<typeof start>;
 const withBoard = (run: (b: Board) => Promise<void>, opts?: Partial<StartServerOptions>) => async () => {
@@ -291,7 +293,7 @@ test("the human can stop agents waking each other, and only the human can", with
   b.sync("studio", b.thread("t-builder"));
   b.agent("builder", "t-builder");
   const set = (agentsWake: unknown, headers = {}, at = b.base) => b.http("POST", `${at}/api/settings`, { agentsWake }, headers);
-  const fromBoard = { origin: b.base };
+  const fromBoard = b.yours;
   expect((await set(false)).status).toBe(403);
   expect((await set(false, { origin: b.work }, b.work)).status).toBe(403);
   expect((await set("no", fromBoard)).status).toBe(400);

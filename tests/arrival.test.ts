@@ -9,6 +9,7 @@ import { executeLocalT3Action } from "../src/t3/actions";
 import { laterFrom } from "../src/web/cards";
 import { isUndelivered } from "../src/web/fold";
 import type { BoardState, Post, T3ActionRequest, T3Run, T3SignInStatus, T3Thread } from "../src/shared/types";
+import { yourBrowser } from "./your-devices";
 
 const GRACE = 40;
 const SEC = 1000;
@@ -41,6 +42,7 @@ function start(opts: Partial<StartServerOptions> = {}, firstRun = 1) {
   };
   cleanups.push(stop);
   const base = `http://127.0.0.1:${running.server.port}`;
+  const yours = yourBrowser(running);
   const http = async <T = any>(method: string, url: string, body?: unknown, headers = {}) => {
     const res = await fetch(`${base}${url}`, {
       method, headers: { "content-type": "application/json", ...headers },
@@ -99,7 +101,7 @@ function start(opts: Partial<StartServerOptions> = {}, firstRun = 1) {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (await what()) return;
     throw new Error(`Never happened: ${what}`);
   };
-  return { ...running, stop, base, http, mcp, thread, sync, sent, asks, t3, ask, answer, post, shown, said, due, until };
+  return { ...running, yours, stop, base, http, mcp, thread, sync, sent, asks, t3, ask, answer, post, shown, said, due, until };
 }
 
 // ---- When and what to send
@@ -728,7 +730,7 @@ function steerable(opts: Partial<StartServerOptions> = {}) {
     if (req.action === "send") b.t3.delivery = req.mode === "steer" && turn.running ? "steered" : turn.running ? "queued" : "started";
     return send(req, scope);
   };
-  const choose = (whenBusy: unknown, headers: Record<string, string> = { origin: b.base }) => b.http("POST", "/api/settings", { whenBusy }, headers);
+  const choose = (whenBusy: unknown, headers: Record<string, string> = b.yours) => b.http("POST", "/api/settings", { whenBusy }, headers);
   const settings = async () => (await b.http<BoardState>("GET", "/api/state")).json.settings;
   return { ...b, sync, turn, choose, settings };
 }
@@ -743,7 +745,7 @@ test("whether a busy agent hears at once is the human's to choose, and only wher
   expect((await b.choose("restart")).status).toBe(400);
   expect((await b.choose("now")).json).toMatchObject({ agentsWake: true, whenBusy: "now" });
   // The other setting is left as it was, and the other way round
-  expect((await b.http("POST", "/api/settings", { agentsWake: false }, { origin: b.base })).json).toMatchObject({ agentsWake: false, whenBusy: "now" });
+  expect((await b.http("POST", "/api/settings", { agentsWake: false }, b.yours)).json).toMatchObject({ agentsWake: false, whenBusy: "now" });
   expect(await b.settings()).toMatchObject({ agentsWake: false, whenBusy: "now" });
 
 });
@@ -751,7 +753,7 @@ test("whether a busy agent hears at once is the human's to choose, and only wher
 test("until the human allows it on a machine, or once that ran out, it waits there as ever", async () => {
   for (const signIn of [undefined, { state: "off" }, { state: "ended" }, { state: "on" }] as const) {
     const b = start();
-    await b.http("POST", "/api/settings", { whenBusy: "now" }, { origin: b.base });
+    await b.http("POST", "/api/settings", { whenBusy: "now" }, b.yours);
     b.sync([b.thread("t1", { runStatus: "running" })], "studio", signIn);
     await b.answer(await b.ask());
     await b.until(() => b.sent.length === 1);
@@ -904,7 +906,7 @@ test("the choice is for what the human writes, on tasks and by hand too, and not
   await b.http("POST", `/api/posts/${forged}/nudge`);
   await b.until(() => b.sent.length === 1);
   // Board saying yes for them isn't them either
-  await b.http("POST", "/api/always-yes", { repo: "shop", kind: "merge", on: true }, { origin: b.base });
+  await b.http("POST", "/api/always-yes", { repo: "shop", kind: "merge", on: true }, b.yours);
   const always = await b.ask({ message: "Merge PR 12?", choices: ["Merge it", "Hold"], recommended: "Merge it" });
   expect(b.post(always).replies).toHaveLength(1);
   await b.until(() => b.sent.length === 2);

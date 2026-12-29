@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { cn } from "cn";
 import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
-import { errorText, removeSignIn } from "../api";
+import { errorText, removeSignIn, startSignIn } from "../api";
 import { haptic } from "../haptics";
+import { inApp } from "../native";
 import { say } from "../notices";
 import type { SettingsPageId } from "../pages";
 import { ago } from "../utils";
@@ -92,8 +93,24 @@ interface ComputerProps {
 
 function Computer({ node, whenBusy, first, onRefresh }: ComputerProps) {
   const [removing, setRemoving] = useState(false);
+  const [opening, setOpening] = useState(false);
   const { host, online, activeThreadCount: running, syncedAt, signIn } = node;
   const access = accessText(node, whenBusy);
+
+  // The app opens the link itself. A browser may have to ask on the phone first
+  async function allow(event: React.MouseEvent) {
+    if (inApp()) return;
+    event.preventDefault();
+    if (opening) return;
+    setOpening(true);
+    try {
+      location.assign(await startSignIn(host));
+    } catch (err) {
+      say(`Not allowed yet. ${errorText(err)}`, true);
+    } finally {
+      setOpening(false);
+    }
+  }
 
   async function remove() {
     haptic("light");
@@ -133,7 +150,7 @@ function Computer({ node, whenBusy, first, onRefresh }: ComputerProps) {
               variant={whenBusy === "now" && (first || ranOut(node)) ? "default" : "outline"}
               size="sm"
               aria-label={`Allow ${host}`}
-              render={<a href={`/api/t3/signin?host=${encodeURIComponent(host)}`} target="_blank" rel="noreferrer" />}
+              render={<a href={`/api/t3/signin?host=${encodeURIComponent(host)}`} target="_blank" rel="noreferrer" onClick={(e) => void allow(e)} />}
             >
               {signIn?.state === "off" ? "Allow" : "Allow again"}
             </Button>

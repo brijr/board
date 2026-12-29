@@ -54,7 +54,7 @@ export function sayHello(hello: () => unknown): (live: boolean, asks: boolean) =
   };
 }
 
-export type Said = number | null;
+export type Said = number | boolean | null;
 
 interface Options {
   /** What Board says about them. Changes when they do. */
@@ -72,7 +72,7 @@ export function useConfirms({ stamp, live, onFirst }: Options) {
   /** Those you just answered, which Board may still have. */
   const [said, setSaid] = useState<readonly string[]>([]);
   const cards = useMemo(
-    () => confirmsFrom(devices?.asks ?? []).filter((c) => !said.includes(c.id)),
+    () => confirmsFrom(devices ? [...devices.asks, ...devices.changes] : []).filter((c) => !said.includes(c.id)),
     [devices, said]
   );
   const ids = cards.map((c) => c.id).join();
@@ -120,12 +120,17 @@ export function useConfirms({ stamp, live, onFirst }: Options) {
     haptic("light");
     setSaid((s) => [...s, id]);
     try {
-      const res = await post("/api/devices/answer", { id: ask.id, number: what }, "Couldn't say that");
-      const { device } = (await res.json()) as { device: unknown };
-      // Short, since the header of a phone has two lines, and a name can be as long as it wants
-      if (device) say("That browser counts as you now");
-      else if (what !== null) say("That was another number. Try again there.");
-      else say("That browser doesn’t count as you");
+      if ("numbers" in ask) {
+        const res = await post("/api/devices/answer", { id: ask.id, number: what }, "Couldn't say that");
+        const { device } = (await res.json()) as { device: unknown };
+        // Short, since the header of a phone has two lines, and a name can be as long as it wants
+        if (device) say("That browser counts as you now");
+        else if (what !== null) say("That was another number. Try again there.");
+        else say("That browser doesn’t count as you");
+      } else {
+        await post("/api/devices/allow", { id: ask.id, yes: what }, "Couldn't say that");
+        say(what ? "Allowed" : "Not allowed, so nothing changed");
+      }
     } catch (err) {
       setSaid((s) => s.filter((other) => other !== id));
       say(errorText(err), true);
@@ -145,7 +150,8 @@ export function useConfirmNotice(card: Confirm | undefined, show: (id: string) =
     if (!card || !id) return;
     let notice: number | null = null;
     const timer = setTimeout(() => {
-      notice = addNotice({ kind: "ask", text: "Is this you?", about: card.ask.from, action: { label: "Show", run: () => run.current(id) } });
+      const text = "numbers" in card.ask ? "Is this you?" : "Allow this?";
+      notice = addNotice({ kind: "ask", text, about: card.ask.from, action: { label: "Show", run: () => run.current(id) } });
     }, NOTICE_AFTER_MS);
     return () => {
       clearTimeout(timer);

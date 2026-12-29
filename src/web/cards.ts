@@ -1,4 +1,4 @@
-import { CONFIRM, type DeviceAsk } from "../shared/devices";
+import { type ChangeAsk, CONFIRM, type DeviceAsk } from "../shared/devices";
 import { isTask } from "../shared/tasks";
 import type { NeedsYouItem, Post } from "../shared/types";
 import { isUndelivered } from "./fold";
@@ -14,18 +14,18 @@ export type Later = Omit<Asked, "state"> & {
 
 export type Question = NeedsYouItem | Later;
 
-/** Something to confirm on this device: that a browser is yours. */
+/** Something to confirm on this device: that a browser is yours, or what one of them wants to change. */
 export interface Confirm {
   id: string;
   kind: "confirm";
   state: "needs-you";
-  ask: DeviceAsk;
+  ask: DeviceAsk | ChangeAsk;
 }
 
 export type Card = Question | Confirm;
 
 /** The newest first, since that is the one you just started. */
-export const confirmsFrom = (asks: DeviceAsk[]): Confirm[] =>
+export const confirmsFrom = (asks: Array<DeviceAsk | ChangeAsk>): Confirm[] =>
   asks
     .map((ask): Confirm => ({ id: `${CONFIRM}${ask.id}`, kind: "confirm", state: "needs-you", ask }))
     .sort((a, b) => b.ask.until.localeCompare(a.ask.until));

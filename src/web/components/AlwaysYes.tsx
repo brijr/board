@@ -1,9 +1,8 @@
 import React, { useState } from "react";
 import { cn } from "cn";
-import type { AlwaysRule } from "../../shared/always";
+import { alwaysLabel, type AlwaysRule } from "../../shared/always";
 import { errorText, setAlwaysYes } from "../api";
 import { say } from "../notices";
-import { alwaysLabel } from "../utils";
 import { SettingGroup, settingLine, settingNote } from "./SettingRow";
 import { Button } from "./ui/button";
 

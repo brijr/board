@@ -244,7 +244,7 @@ export class Guard {
       this.opts.hub.changed();
       return json({ ok: true });
     }
-    return url.pathname.startsWith("/api/devices") ? this.own.handle(req, url.pathname, caller, human) : this.manage(req, url, null, human);
+    return url.pathname.startsWith("/api/devices") ? this.own.handle(req, url.pathname, caller, human) : this.manage(req, url, null, human, caller);
   }
 
   private async fromOutside(
@@ -315,7 +315,7 @@ export class Guard {
     const caller = this.own.caller(passed, { ip: "", certain: false, here: false, port: server.port ?? 0, who: allowed });
     const res =
       isAccessPath(url.pathname) && allowed.kind === "person" && !at.scope
-        ? await (url.pathname.startsWith("/api/devices") ? this.own.handle(passed, url.pathname, caller, true) : this.manage(passed, url, allowed.id, true))
+        ? await (url.pathname.startsWith("/api/devices") ? this.own.handle(passed, url.pathname, caller, true) : this.manage(passed, url, allowed.id, true, caller))
         : url.pathname === "/signin" && allowed.kind === "person"
           ? new Response(null, { status: 302, headers: { location: "/" } })
           : await handler(passed, server, caller, visit);
@@ -387,7 +387,7 @@ export class Guard {
   }
 
   /** Reading and changing who has access. */
-  private async manage(req: Request, url: URL, you: string | null, human: boolean): Promise<Response> {
+  private async manage(req: Request, url: URL, you: string | null, human: boolean, caller: Caller): Promise<Response> {
     const { access, addresses, hub } = this.opts;
     if (url.pathname === "/api/access" && req.method === "GET") {
       return json({ addresses: addresses(), you, entries: access.list() } satisfies AccessState);
@@ -395,19 +395,26 @@ export class Guard {
     if (req.method !== "POST") return refuse(404, `No ${req.method} endpoint at ${url.pathname}.`);
     if (!human) return refuse(403, "Only the human can change this, from the board itself or with `board access`.");
     const body = ((await req.json().catch(() => null)) ?? {}) as { name?: unknown; id?: unknown };
-    if (url.pathname === "/api/access/invite") return json(access.invite(you), 201);
+    if (url.pathname === "/api/access/invite") {
+      // The code goes with the device that made it
+      return (await caller.mayChange({ kind: "invite" })) ?? json(access.invite((await caller.device())!.id), 201);
+    }
     if (url.pathname === "/api/access/agent") {
       const name = typeof body.name === "string" ? body.name.trim() : "";
       if (!name) return refuse(400, "Body: `name` is required.");
-      return json(access.add("agent", name), 201);
+      return (await caller.mayChange({ kind: "agent", name })) ?? json(access.add("agent", name), 201);
     }
     if (url.pathname === "/api/access/machine") {
       const name = typeof body.name === "string" ? body.name.trim() : "";
       const why = access.whyNotMachine(name) ?? hub.whyNotJoin(name, "");
-      return why ? refuse(400, why) : json(access.add("machine", name), 201);
+      if (why) return refuse(400, why);
+      return (await caller.mayChange({ kind: "machine", name })) ?? json(access.add("machine", name), 201);
     }
     if (url.pathname === "/api/access/remove") {
+      const refused = await caller.mayChange();
+      if (refused) return refused;
       if (typeof body.id !== "string" || !access.remove(body.id)) return refuse(404, "That one is already gone.");
+      this.own.changes.drop(body.id);
       this.sweep();
       return json({ ok: true });
     }

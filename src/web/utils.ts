@@ -1,10 +1,4 @@
 import type { Post } from "../shared/types";
-import type { AlwaysKind } from "../shared/always";
-/** "merges in ui": what a standing yes covers. */
-export function alwaysLabel(kind: AlwaysKind, repo: string): string {
-  return `${kind === "merge" ? "merges" : "pushes"} in ${repo}`;
-}
-
 export function timeAgo(iso: string): string {
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return "";

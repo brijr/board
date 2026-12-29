@@ -44,6 +44,28 @@ export interface MyAsk {
   until: string;
 }
 
+/** Something a browser of the human's wants to change that only goes through once they allow it on their phone. */
+export interface ChangeAsk {
+  id: string;
+  /** "Always yes to merges in storefront" */
+  what: string;
+  from: string;
+  until: string;
+}
+
+/** Board's answer when it doesn't do something yet. */
+export interface Refusal {
+  error: string;
+  /** This browser has to be confirmed, or the phone has to allow it. */
+  missing?: Missing;
+  /** What was asked on the phone. Sent again with its id in `ASK_HEADER`, it goes through once that is allowed. */
+  ask?: ChangeAsk & {
+    on: string;
+    /** That phone hasn't opened Board yet, and may be one that nobody uses. */
+    unopened?: true;
+  };
+}
+
 export interface DevicesState {
   /** The device this very request came from. Null while Board doesn't know it. */
   you: KnownDevice | null;
@@ -52,6 +74,7 @@ export interface DevicesState {
   devices: KnownDevice[];
   /** What waits for this device to say. */
   asks: DeviceAsk[];
+  changes: ChangeAsk[];
   /** How it stands with this browser, when it asked to be confirmed. */
   mine?: MyAsk;
 }
@@ -60,5 +83,6 @@ export interface DevicesState {
 export const DEVICE_HEADER = "x-board-device";
 /** Where the page keeps it then. The app's first name on purpose, as in the rest of localStorage. */
 export const DEVICE_KEY = "bodo:device";
-/** What a refusal says is missing: this browser has to be confirmed. */
-export type Missing = "device";
+/** Names what the phone was asked. */
+export const ASK_HEADER = "x-board-ask";
+export type Missing = "device" | "phone";

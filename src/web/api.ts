@@ -1,7 +1,7 @@
 import type { AlwaysKind } from "../shared/always";
 import { postTarget, type AnswerTarget, type DismissTarget, type PostTarget, type TaskTarget } from "../shared/answer";
 import type { AgentHookSummary, BoardSettings, CreatePostInput, HookEvent, Post, PostLink, SeenCard, T3ActionRequest } from "../shared/types";
-import { asMe, confirmBrowser, lacksDevice } from "./device";
+import { asMe, confirmBrowser, untilAllowed, whatItLacks } from "./device";
 import { isStale } from "./drafts";
 import { parseErrorResponse } from "./utils";
 
@@ -21,6 +21,8 @@ export interface Sending {
   signal?: AbortSignal;
   /** How long after the tap it may still go out by itself. */
   limit?: number;
+  /** It goes out once there is nothing left to undo. You are at the next question by then, so a dialog must not open for it. */
+  late?: boolean;
 }
 
 /** `keepalive` lets a write that is still in flight survive the tab closing. */
@@ -29,7 +31,7 @@ export const post = (
   body: unknown,
   fallback: string,
   relays = false,
-  signal?: AbortSignal,
+  { signal, late }: Sending = {},
   method = "POST"
 ): Promise<Response> =>
   call(
@@ -42,21 +44,30 @@ export const post = (
       signal,
     },
     fallback,
-    relays
+    relays,
+    late
   );
 
-async function call(path: string, init: RequestInit, fallback: string, relays = false, again = false): Promise<Response> {
+async function call(path: string, init: RequestInit, fallback: string, relays = false, late = false, again = false): Promise<Response> {
   let res: Response;
-  const limit = AbortSignal.timeout(relays ? RELAY_WAIT_MS : ANSWER_WAIT_MS);
-  const signal = init.signal && ("any" in AbortSignal ? AbortSignal.any([init.signal, limit]) : limit);
+  const send = (headers: Record<string, string> = {}) => {
+    const limit = AbortSignal.timeout(relays ? RELAY_WAIT_MS : ANSWER_WAIT_MS);
+    const signal = init.signal && ("any" in AbortSignal ? AbortSignal.any([init.signal, limit]) : limit);
+    return asMe(path, { ...init, headers: { ...(init.headers as Record<string, string>), ...headers }, signal });
+  };
   try {
-    res = await asMe(path, { ...init, signal });
+    res = await send();
   } catch {
     throw new Unreachable("Could not reach Board.");
   }
+  // It waits here meanwhile, and goes out once the human said on another device that this browser is theirs, or allowed it
+  const lacks = init.signal?.aborted ? null : await whatItLacks(res);
+  if (lacks?.missing === "device" && !again) {
+    if (await confirmBrowser(late)) return call(path, init, fallback, relays, late, true);
+    throw new Error("Confirm this browser first.");
+  }
+  if (lacks?.ask) res = await untilAllowed(lacks.ask, send, late);
   if (res.ok) return res;
-  // It waits here meanwhile, and goes out once the human said on another device that this browser is theirs
-  if (!again && (await lacksDevice(res)) && !init.signal?.aborted && (await confirmBrowser())) return call(path, init, fallback, relays, true);
   // Board says 502 when the machine it passes something on to fails, with the reason in the body.
   // From anything else it means Board itself is not there
   const json = res.headers.get("content-type")?.includes("application/json");
@@ -118,15 +129,22 @@ async function untilKnown(key: string, limit = 3_600_000): Promise<void> {
 }
 
 export async function deferToTodo(postId: string): Promise<void> {
-  await post(`/api/posts/${encodeURIComponent(postId)}/todo`, {}, "Could not move to tasks");
+  await post(`/api/posts/${encodeURIComponent(postId)}/todo`, {}, "Could not move to tasks", false, { late: true });
 }
 
+/** It is turned on from a question, along with the answer to that, and off in Settings. */
 export async function setAlwaysYes(repo: string, kind: AlwaysKind, on: boolean): Promise<void> {
-  await post("/api/always-yes", { repo, kind, on }, "Could not change that");
+  await post("/api/always-yes", { repo, kind, on }, "Could not change that", false, { late: on });
 }
 
 export async function changeSettings(settings: Partial<BoardSettings>): Promise<void> {
   await post("/api/settings", settings, "Could not change that");
+}
+
+/** Where T3 asks how much Board may do on a machine. */
+export async function startSignIn(host: string): Promise<string> {
+  const res = await post("/api/t3/signin", { host }, "Could not reach T3 there", true);
+  return ((await res.json()) as { url: string }).url;
 }
 
 /** Stops Board putting what you write into running turns on a machine, there and in its T3. */
@@ -135,7 +153,7 @@ export async function removeSignIn(host: string): Promise<void> {
 }
 
 export async function dismissItem(id: string): Promise<void> {
-  await post(`/api/items/${encodeURIComponent(id)}/dismiss`, {}, "Could not dismiss");
+  await post(`/api/items/${encodeURIComponent(id)}/dismiss`, {}, "Could not dismiss", false, { late: true });
 }
 
 export async function nudge(postId: string): Promise<void> {
@@ -147,9 +165,9 @@ export async function nudge(postId: string): Promise<void> {
 export async function t3Action(
   req: T3ActionRequest & { key?: string; seen?: SeenCard },
   fallback: string,
-  signal?: AbortSignal
+  sending?: Sending
 ): Promise<unknown> {
-  const res = await post("/api/t3/action", req, fallback, true, signal);
+  const res = await post("/api/t3/action", req, fallback, true, sending);
   const json = (await res.json()) as { ok: boolean; output?: unknown; error?: string };
   if (!json.ok) throw new Error(json.error || fallback);
   return json.output;
@@ -173,25 +191,25 @@ async function writeOn(
   { postId, resolve, seen }: PostTarget,
   text: string,
   key?: string,
-  signal?: AbortSignal
+  sending?: Sending
 ): Promise<Post | undefined> {
   const res = await post(
     `/api/posts/${encodeURIComponent(postId)}/replies`,
     { message: text, author: "you", source: "human", resolve, key, seen },
     "Could not send reply",
     false,
-    signal
+    sending
   );
   // It arrived, also when the rest of the answer gets lost
   return (res.json() as Promise<Post>).catch(() => undefined);
 }
 
-const dismissPost = ({ postId, seen }: DismissTarget, key?: string, signal?: AbortSignal): Promise<Response> =>
-  post(`/api/posts/${encodeURIComponent(postId)}/dismiss`, { key, seen }, "Could not dismiss", false, signal);
+const dismissPost = ({ postId, seen }: DismissTarget, key?: string, sending?: Sending): Promise<Response> =>
+  post(`/api/posts/${encodeURIComponent(postId)}/dismiss`, { key, seen }, "Could not dismiss", false, sending);
 
-function changeTask(to: TaskTarget, title: string, key?: string, signal?: AbortSignal): Promise<Response> {
+function changeTask(to: TaskTarget, title: string, key?: string, sending?: Sending): Promise<Response> {
   const send = (method: string, path: string, body: object = {}) =>
-    post(`/api/tasks${path}`, { ...body, key }, "Could not change your tasks", false, signal, method);
+    post(`/api/tasks${path}`, { ...body, key }, "Could not change your tasks", false, sending, method);
   const plain = (links: PostLink[]) => links.map(({ url, name }) => ({ url, name }));
   if (to.change === "add") return send("POST", "", { title, links: to.links && plain(to.links) });
   const at = `/${encodeURIComponent(to.postId)}`;
@@ -202,19 +220,18 @@ function changeTask(to: TaskTarget, title: string, key?: string, signal?: AbortS
 
 /** Sends an answer to wherever the question came from. Board turns it down when it is no longer the question you saw. */
 export async function sendAnswer(to: AnswerTarget, text: string, key?: string, sending: Sending = {}): Promise<void> {
-  const { signal } = sending;
   const send = (): Promise<unknown> => {
-    if (to.kind === "post") return writeOn(to, text, key, signal);
-    if (to.kind === "dismiss") return dismissPost(to, key, signal);
-    if (to.kind === "task") return changeTask(to, text, key, signal);
+    if (to.kind === "post") return writeOn(to, text, key, sending);
+    if (to.kind === "dismiss") return dismissPost(to, key, sending);
+    if (to.kind === "task") return changeTask(to, text, key, sending);
     const answer = { host: to.host, key, seen: to.seen };
     return to.kind === "t3-question"
       ? t3Action(
           { ...answer, action: "signal", runId: to.runId, waitName: to.waitName, value: { choice: text } },
           "Failed to answer workflow",
-          signal
+          sending
         )
-      : t3Action({ ...answer, action: "send", threadId: to.threadId, message: text }, "Failed to send message to T3", signal);
+      : t3Action({ ...answer, action: "send", threadId: to.threadId, message: text }, "Failed to send message to T3", sending);
   };
   await (key ? untilHeard(key, send, sending) : send());
 }

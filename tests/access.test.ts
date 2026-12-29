@@ -18,6 +18,7 @@ import type { AccessState } from "../src/shared/access";
 import type { BoardState, Post, PostAnswer } from "../src/shared/types";
 import { STATE_CACHE_KEY } from "../src/web/stateCache";
 import { png } from "./png";
+import { yourBrowser } from "./your-devices";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -79,7 +80,7 @@ async function open(file = false) {
       headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  return { ...running, dir, home, lan, post, cookie, agent, person, machine, as, call };
+  return { ...running, dir, home, lan, post, cookie, agent, person, machine, as, call, yours: yourBrowser(running) };
 }
 
 /** Every route there is, and who from another network may use it. A new one has to be put here first. */
@@ -92,6 +93,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: stri
   "/api/always-yes": { agent: [], person: ["POST"] },
   "/api/decisions": { agent: ["GET"], person: [] },
   "/api/devices": { agent: [], person: ["GET"] },
+  "/api/devices/allow": { agent: [], person: ["POST"] },
   "/api/devices/answer": { agent: [], person: ["POST"] },
   "/api/devices/ask": { agent: [], person: ["POST"] },
   "/api/devices/cancel": { agent: [], person: ["POST"] },
@@ -136,7 +138,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: stri
   "/api/tasks/x/withdraw": { agent: ["POST"], person: [] },
   "/api/t3/action": { agent: ["POST"], person: [] },
   "/api/t3/confirm": { agent: [], person: [], machine: ["POST"] },
-  "/api/t3/signin": { agent: [], person: ["GET"] },
+  "/api/t3/signin": { agent: [], person: ["GET", "POST"] },
   "/api/t3/signin/back": { agent: [], person: ["GET"] },
   "/api/t3/signin/remove": { agent: [], person: ["POST"] },
   "/api/t3/threads": { agent: ["GET"], person: [] },
@@ -518,13 +520,13 @@ test("at home no key is needed, unless a program there passed on somebody from o
 });
 
 test("at home only a name that nobody else can have is answered, for all there is", async () => {
-  const { home, call, hub, names } = await open();
+  const { home, call, hub, names, yours } = await open();
   names.add("board-1.example.ts.net");
   const { port } = new URL(home);
   // A page that has its own name lead here is on the same site as what it asks for
   const from = async (name: string, method = "GET", url = "/api/state") => {
     const host = `${name}:${port}`;
-    return (await call(home, method, url, { host, origin: `http://${host}`, "sec-fetch-site": "same-origin" }, method === "POST" ? {} : undefined)).status;
+    return (await call(home, method, url, { host, ...yours, origin: `http://${host}`, "sec-fetch-site": "same-origin" }, method === "POST" ? {} : undefined)).status;
   };
   for (const name of ["evil", "evil.local", "board.local", "board", "evil.com", "studio.evil.com", "office-mac.evil.com", "office-mac-x.local", "us-nyc-wg-301", "evil-ts.net", "localhost.evil.com", "local"]) {
     expect([name, await from(name), await from(name, "POST", "/api/access/invite"), await from(name, "GET", "/llms.txt")]).toEqual([name, 403, 403, 403]);
@@ -648,13 +650,13 @@ test("the board's own helper vouches for callers on its tailnet, and nobody can 
 });
 
 test("only the human gives access, and an agent at home is told so", async () => {
-  const { home, call, agent } = await open();
+  const { home, call, agent, yours } = await open();
   for (const [url, body] of [["/api/access/invite", {}], ["/api/access/agent", { name: "x" }], ["/api/access/remove", { id: agent.id }]] as const) {
     expect((await call(home, "POST", url, {}, body)).status).toBe(403);
     expect((await call(home, "POST", url, { origin: "https://evil.example" }, body)).status).toBe(403);
   }
-  expect((await call(home, "POST", "/api/access/invite", { origin: home }, {})).status).toBe(201);
-  expect((await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id })).status).toBe(200);
+  expect((await call(home, "POST", "/api/access/invite", yours, {})).status).toBe(201);
+  expect((await call(home, "POST", "/api/access/remove", yours, { id: agent.id })).status).toBe(200);
 });
 
 // ---- Taking access away
@@ -669,7 +671,7 @@ async function reads(res: Response) {
 }
 
 test("removing a key ends what is open with it, from Settings or from the command line", async () => {
-  const { lan, home, call, as, agent, person, dir } = await open(true);
+  const { lan, home, call, as, agent, person, dir, yours } = await open(true);
   const streams = await Promise.all([
     call(lan, "GET", "/api/events", as.agent).then(reads),
     call(lan, "GET", "/api/events/agent?for=ci", as.agent).then(reads),
@@ -677,7 +679,7 @@ test("removing a key ends what is open with it, from Settings or from the comman
   ]);
   const others = await call(lan, "GET", "/api/events", as.person).then(reads);
 
-  await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id });
+  await call(home, "POST", "/api/access/remove", yours, { id: agent.id });
   expect(await Promise.all(streams.map((end) => end()))).toEqual([true, true, true]);
   expect((await call(lan, "GET", "/api/state", as.agent)).status).toBe(401);
   expect((await call(lan, "GET", "/api/state", as.person)).status).toBe(200);
@@ -714,10 +716,10 @@ const NOTHING = { hooks: 0, callbacks: 0, machines: 0, alerts: 0 };
 
 test("removing somebody ends all they set up", async () => {
   const b = await open(true);
-  const { home, call, access, agent, machine, person, db } = b;
+  const { home, call, access, agent, machine, person, db, yours } = b;
   const code = await setUp(b);
   expect(whatIsLeft(db)).toEqual(ALL);
-  const remove = (id: string) => call(home, "POST", "/api/access/remove", { origin: home }, { id });
+  const remove = (id: string) => call(home, "POST", "/api/access/remove", yours, { id });
   await remove(agent.id);
   expect(whatIsLeft(db)).toEqual({ ...ALL, hooks: 0, callbacks: 0 });
   await remove(machine.id);
@@ -748,7 +750,7 @@ test("also when the command line removes them, whether the board is running or n
 }, 10_000);
 
 test("what was set up at home stays, whoever is removed", async () => {
-  const { home, lan, call, as, agent, person, db, access } = await open();
+  const { home, lan, call, as, agent, person, db, access, yours } = await open();
   const url = "https://hooks.example.com/x";
   await call(home, "POST", "/api/hooks", {}, { agent: "builder", url, secret: "whsec_mine" });
   await call(home, "POST", "/api/posts", {}, { agent: "builder", message: "Ship?", state: "needs-you", callbackUrl: url });
@@ -758,13 +760,13 @@ test("what was set up at home stays, whoever is removed", async () => {
   expect(db.getAgentHook("builder")!.secret).toBe("whsec_mine");
   // Putting it right at home makes it theirs again
   await call(home, "POST", "/api/hooks", {}, { agent: "builder", url });
-  for (const { id } of [agent, person]) await call(home, "POST", "/api/access/remove", { origin: home }, { id });
+  for (const { id } of [agent, person]) await call(home, "POST", "/api/access/remove", yours, { id });
   expect(whatIsLeft(db)).toMatchObject({ hooks: 1, callbacks: 1 });
   expect(access.redeem(code, "phone")).not.toBeNull();
 });
 
 test("an agent's key can change or delete a web hook that it set up, and nobody else's", async () => {
-  const { home, lan, call, as, agent, access, db } = await open();
+  const { home, lan, call, as, agent, access, db, yours } = await open();
   const url = "https://hooks.example.com/x";
   const long = "n".repeat(80);
   const other = { authorization: `Bearer ${access.add("agent", "other").key}` };
@@ -779,7 +781,7 @@ test("an agent's key can change or delete a web hook that it set up, and nobody 
   expect([await set(lan, other, "ci", `${url}3`), await drop(other, "ci"), await drop(other, "nobody")]).toEqual([409, 409, 404]);
   expect(db.listAgentHooks().map((h) => [h.agent, h.url])).toEqual([["builder", url], ["ci", `${url}2`], [long, url], ["phone", url]]);
   // So the end of a key takes only what is its own
-  await call(home, "POST", "/api/access/remove", { origin: home }, { id: agent.id });
+  await call(home, "POST", "/api/access/remove", yours, { id: agent.id });
   expect(db.listAgentHooks().map((h) => h.agent)).toEqual(["builder", long, "phone"]);
   expect([await set(lan, other, "ci"), await drop(other, "ci")]).toEqual([201, 200]);
 });
@@ -810,7 +812,7 @@ async function heldBack(base: string, method: string, url: string, headers: Reco
 
 test("what was begun before a key went doesn't count when the rest comes after", async () => {
   const b = await open(true);
-  const { lan, home, call, as, post, db, hub, access } = b;
+  const { lan, home, call, as, post, db, hub, access, yours } = b;
   await setUp(b);
   const before = { posts: hub.getState().stream.length, left: whatIsLeft(db), settings: hub.getState().settings, keys: access.list().length };
   const me = { ...as.person, origin: lan };
@@ -834,7 +836,7 @@ test("what was begun before a key went doesn't count when the rest comes after",
   const asked = spyOn(hub, "runT3Action");
   const held = await Promise.all(Object.entries(all).map(async ([what, [method, to, headers, body]]) => ({ what, ...(await heldBack(lan, method, to, headers, body instanceof Uint8Array ? body : JSON.stringify(body))) })));
   await Bun.sleep(60);
-  for (const { id } of [b.person, b.agent, b.machine]) await call(home, "POST", "/api/access/remove", { origin: home }, { id });
+  for (const { id } of [b.person, b.agent, b.machine]) await call(home, "POST", "/api/access/remove", yours, { id });
   for (const { what, finish } of held) expect([what, await finish()]).toEqual([what, 401]);
 
   expect(hub.db.getPost(post.id)!.replies).toEqual([]);
@@ -1045,7 +1047,7 @@ test("the first line alone gets an agent to post, ask and hear back", async () =
 // ---- Other machines
 
 test("a machine joins with a key of its own, under the name it was made for, and goes with it", async () => {
-  const { lan, home, call, as, hub, machine } = await open();
+  const { lan, home, call, as, hub, machine, yours } = await open();
   const sync = (host: string, relayUrl: string | null, headers: Record<string, string> = as.machine, base = lan) =>
     call(base, "POST", "/api/nodes/sync", headers, { host, relayUrl, projects: [], threads: [], workflowQuestions: [] });
   const refused = await sync("laptop", null, as.agent);
@@ -1059,14 +1061,14 @@ test("a machine joins with a key of its own, under the name it was made for, and
   await sync("laptop", "http://10.9.9.9:4000/x", { ...as.machine, "x-forwarded-for": "192.168.1.7" }, home);
   expect(hub.db.getT3Node("laptop")!.relayUrl).toBe("http://192.168.1.7:4000");
   await sync("mini", "http://mini.example.ts.net:3334", {}, home);
-  await call(home, "POST", "/api/access/remove", { origin: home }, { id: machine.id });
+  await call(home, "POST", "/api/access/remove", yours, { id: machine.id });
   expect([hub.db.getT3Node("laptop"), hub.db.getT3Node("mini")?.host]).toEqual([null, "mini"]);
 });
 
 test("each machine has a name nobody else has", async () => {
-  const { lan, home, call, access } = await open();
+  const { lan, home, call, access, yours } = await open();
   await call(home, "POST", "/api/nodes/sync", {}, { host: "mini", projects: [], threads: [], workflowQuestions: [] });
-  const add = async (name: unknown) => (await call(home, "POST", "/api/access/machine", { origin: home }, { name })).status;
+  const add = async (name: unknown) => (await call(home, "POST", "/api/access/machine", yours, { name })).status;
   for (const name of ["studio", "mini", "laptop", "LapTop", "", "my laptop", "a/b", "x".repeat(61), 5, undefined]) expect([name, await add(name)]).toEqual([name, 400]);
   expect(await add("build-2.local")).toBe(201);
   // The command line can't know which machines there are, so the board says so when it joins
