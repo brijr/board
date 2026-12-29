@@ -20,6 +20,7 @@ import type {
 } from "../shared/types";
 import { boardHomeDir, ownFile } from "../shared/home";
 import { keptName } from "../shared/reserved-names";
+import { DONE, isTask } from "../shared/tasks";
 import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
 import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
@@ -98,6 +99,17 @@ function buildPresenceKey(
   return `${agent}@${host}:${repo?.toLowerCase() || "_"}:${scope}`;
 }
 
+/** `isOwnTask` and `isTask`, for the database. */
+const isOwn = (t = "posts") => `${t || "posts"}.state = 'todo' AND lower(trim(${t || "posts"}.agent)) = 'you'`;
+const IS_TASK = `(state = 'todo' AND deferred_at IS NULL AND coalesce(choices_json, '[]') = '[]')`;
+/** The human closed it, or its agent said it is done. One its agent took back was never done. */
+const WAS_DONE = `(resolved_at IS NOT NULL AND (
+   lower(resolved_by) = 'you'
+   OR EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id AND r.source IN ('human', 'cli') AND r.author = posts.resolved_by)
+   OR lower(resolved_by) = lower(agent) AND (
+     SELECT r.author = posts.resolved_by AND r.message = '${DONE}' FROM replies r
+     WHERE r.post_id = posts.id ORDER BY r.rowid DESC LIMIT 1)))`;
+
 function scopePostSql(
   policy: ScopePolicy,
   alias = ""
@@ -105,7 +117,7 @@ function scopePostSql(
   const col = (name: string) => (alias ? `${alias}.${name}` : name);
   const shortHost = `lower(CASE WHEN instr(${col("host")}, '.') > 0 THEN substr(${col("host")}, 1, instr(${col("host")}, '.') - 1) ELSE ${col("host")} END)`;
   return {
-    clause: `((${col("scope")} IS NOT NULL AND lower(${col("scope")}) = ?) OR (${col("scope")} IS NULL AND ${shortHost} IN (SELECT value FROM json_each(?)) AND (${col("repo")} IS NULL OR lower(${col("repo")}) IN (SELECT value FROM json_each(?)))))`,
+    clause: `NOT (${isOwn(alias)}) AND ((${col("scope")} IS NOT NULL AND lower(${col("scope")}) = ?) OR (${col("scope")} IS NULL AND ${shortHost} IN (SELECT value FROM json_each(?)) AND (${col("repo")} IS NULL OR lower(${col("repo")}) IN (SELECT value FROM json_each(?)))))`,
     params: [policy.name, JSON.stringify([...policy.hosts]), JSON.stringify([...policy.repos])],
   };
 }
@@ -142,7 +154,7 @@ const HAS_UNHAD = `EXISTS (SELECT 1 FROM replies r
 /** `kindOf`, for the database. */
 const IS_KIND: Record<PostKind, string> = {
   done: `state = 'done'`,
-  answered: `(state IN ('needs-you', 'blocked', 'todo') AND resolved_at IS NOT NULL)`,
+  answered: `(state IN ('needs-you', 'blocked', 'todo') AND resolved_at IS NOT NULL AND NOT ${IS_TASK})`,
   progress: `state = 'working'`,
   notes: `state = 'note'`,
 };
@@ -427,7 +439,7 @@ export class BoardDb {
   }
 
   createPost(input: CreatePostInput, fallbackHost: string, keyId: string | null = null): Post {
-    const id = makeId("post");
+    const id = input.id ?? makeId("post");
     const createdAt = new Date().toISOString();
     const agent = keptName(input.agent || "agent");
     const source: PostSource = input.source || "http";
@@ -662,6 +674,7 @@ export class BoardDb {
       nudgedAt: null,
       scope,
       handoff: state === "note" && to ? { status: "open", by: null, at: createdAt, wokenAt: null } : null,
+      ...(state === "todo" && choices.length > 0 && { deferred: true }),
       replies: [],
     };
   }
@@ -815,7 +828,7 @@ export class BoardDb {
     const rows = this.db
       .query(
         `SELECT p.* FROM posts p
-         WHERE lower(p.agent) = lower(?)
+         WHERE lower(p.agent) = lower(?) AND NOT (${isOwn("p")})
            AND (p.created_at >= ?
                 -- Some wait on the human for days
                 OR EXISTS (SELECT 1 FROM replies r
@@ -1139,6 +1152,8 @@ export class BoardDb {
     source?: PostSource;
     since?: string;
     forTarget?: string;
+    /** Without the human's tasks, which have their own list. */
+    withoutTasks?: boolean;
     policy?: ScopePolicy;
   }): Post[] {
     const limit = Math.min(Math.max(opts?.limit ?? 60, 1), 200);
@@ -1169,6 +1184,7 @@ export class BoardDb {
       clauses.push(`lower(to_target) = lower(?)`);
       params.push(opts.forTarget.replace(/^@/, ""));
     }
+    if (opts?.withoutTasks) clauses.push(`NOT ${IS_TASK}`);
     if (opts?.policy) {
       const scoped = scopePostSql(opts.policy);
       clauses.push(scoped.clause);
@@ -1188,7 +1204,7 @@ export class BoardDb {
 
   /**
    * Every stored post with all of `words` in it or in its replies, newest first. `next` picks up
-   * after the last one, and is null when there are no more.
+   * after the last one, and is null when there are no more. Tasks only come up when they are looked for.
    */
   pagePosts(opts: {
     words: string[];
@@ -1214,6 +1230,7 @@ export class BoardDb {
       params.push(normalizeRepo(opts.repo) ?? opts.repo);
     }
     if (opts.kind) clauses.push(IS_KIND[opts.kind]);
+    else if (opts.words.length === 0) clauses.push(`NOT ${IS_TASK}`);
     if (opts.cursor) {
       const at = opts.cursor.indexOf(",");
       clauses.push(`(created_at, id) < (?, ?)`);
@@ -1357,10 +1374,10 @@ export class BoardDb {
   }
 
   /** What an agent's last post says about where it is, for what it may see. */
-  lastPlace(agent: string): Pick<Post, "scope" | "host" | "repo"> | null {
+  lastPlace(agent: string): Pick<Post, "scope" | "host" | "repo" | "state" | "agent"> | null {
     return this.db
-      .query(`SELECT scope, host, repo FROM posts WHERE lower(agent) = lower(?1) ORDER BY created_at DESC, rowid DESC LIMIT 1`)
-      .get(agent) as Pick<Post, "scope" | "host" | "repo"> | null;
+      .query(`SELECT scope, host, repo, state, agent FROM posts WHERE lower(agent) = lower(?1) ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+      .get(agent) as Pick<Post, "scope" | "host" | "repo" | "state" | "agent"> | null;
   }
 
   /** Who has posted from a T3 thread since `since`, the latest first, and how often. */
@@ -1407,6 +1424,41 @@ export class BoardDb {
   /** Open tasks for the human (state = 'todo'), every one. */
   listOpenTodos(policy?: ScopePolicy): Post[] {
     return this.queryPosts(`state = 'todo' AND resolved_at IS NULL`, [], `created_at DESC, rowid DESC`, NO_LIMIT, policy);
+  }
+
+  /** Tasks that were done, the last one first. */
+  listDoneTasks(limit: number, policy?: ScopePolicy): Post[] {
+    return this.queryPosts(`${IS_TASK} AND ${WAS_DONE}`, [], `resolved_at DESC, rowid DESC`, limit, policy);
+  }
+
+  /** What one agent left for the human: all that is open, and what was closed since `since`. Newest first. */
+  listTasksOf(agent: string, opts: { since: string; repo?: string; policy?: ScopePolicy; keyId?: string }): Post[] {
+    const repo = normalizeRepo(opts.repo);
+    return this.queryPosts(
+      `${IS_TASK} AND NOT (${isOwn()}) AND lower(agent) = lower(?) AND (resolved_at IS NULL OR resolved_at > ?)
+       AND (? IS NULL OR repo IS NULL OR lower(repo) = lower(?)) AND (? IS NULL OR key_id = ?)`,
+      [agent, opts.since, repo, repo, opts.keyId ?? null, opts.keyId ?? null],
+      `created_at DESC, rowid DESC`,
+      100,
+      opts.policy
+    );
+  }
+
+  /** The key a post came in with, from a network that needs one. */
+  keyOf(postId: string): string | null {
+    const row = this.db.query(`SELECT key_id FROM posts WHERE id = ?1`).get(postId) as { key_id: string | null } | null;
+    return row?.key_id ?? null;
+  }
+
+  /** Changes what the human wrote on their own list. */
+  editTask(postId: string, message: string): Post | null {
+    this.db.query(`UPDATE posts SET message = ?1 WHERE id = ?2 AND ${isOwn()}`).run(message.trim(), postId);
+    return this.getPost(postId);
+  }
+
+  /** Takes something off the human's own list for good. */
+  deleteTask(postId: string): void {
+    this.db.query(`DELETE FROM posts WHERE id = ?1 AND ${isOwn()}`).run(postId);
   }
 
   /**
@@ -1464,9 +1516,9 @@ export class BoardDb {
   }
 
   resolvePost(postId: string, by: string | null = null): Post | null {
-    // Whoever finished a handoff first is who finished it
+    // Whoever finished a handoff or a task first is who finished it
     const existing = this.getPost(postId);
-    if (existing?.handoff && existing.resolvedAt) return existing;
+    if (existing?.resolvedAt && (existing.handoff || isTask(existing))) return existing;
     const now = new Date().toISOString();
     const res = this.db
       .query(`UPDATE posts SET resolved_at = ?1, resolved_by = ?3 WHERE id = ?2`)
@@ -1493,7 +1545,10 @@ export class BoardDb {
       .get(postId) as { id: string; author: string; message: string } | null;
   }
 
-  /** Keeps what a browser sent to T3 for a day, by the key it gave the tap. `card` is what it answered. */
+  /**
+   * Keeps what a browser sent for a day, by the key it gave the tap: to T3, or about the human's own tasks.
+   * `card` is what it was about.
+   */
   recordT3Send(send: { key: string; card: string | null; message: string }): void {
     this.db.query(`DELETE FROM t3_sends WHERE sent_at < ?1`).run(daysAgo(1));
     this.db
@@ -1560,8 +1615,9 @@ export class BoardDb {
       this.db
         .query(`UPDATE posts SET picked_up_at = NULL, nudged_at = NULL, delivery_claim = NULL WHERE id = ?1`)
         .run(input.postId);
+      if (input.reopen) this.db.query(`UPDATE posts SET resolved_at = NULL, resolved_by = NULL WHERE id = ?1`).run(input.postId);
       // A saved question is over once it is answered. Any other task stays until the human finishes it
-      if (input.resolve ?? existing.deferred) this.resolvePost(input.postId, author);
+      else if (input.resolve ?? existing.deferred) this.resolvePost(input.postId, author);
     } else if (input.resolve === true && (existing.handoff || (existing.state === "todo" && author.toLowerCase() === existing.agent.toLowerCase()))) {
       // Whoever left a task can also call it off
       this.resolvePost(input.postId, author);
@@ -2174,21 +2230,19 @@ export class BoardDb {
       .get(id, policy.name);
     if (direct) return true;
     const rows = this.db
-      .query(`SELECT scope, host, repo, images_json FROM posts WHERE images_json LIKE ?1`)
+      .query(`SELECT scope, host, repo, state, agent, images_json FROM posts WHERE images_json LIKE ?1`)
       .all(`%"${id}"%`) as Array<{
       scope: string | null;
       host: string;
       repo: string | null;
+      state: WorkState;
+      agent: string;
       images_json: string | null;
     }>;
     for (const row of rows) {
       if (!parseImages(row.images_json).some((img) => img.id === id)) continue;
       if (
-        policy.allowsPost({
-          scope: row.scope,
-          host: row.host,
-          repo: row.repo,
-        })
+        policy.allowsPost(row)
       ) {
         return true;
       }

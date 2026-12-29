@@ -2,7 +2,7 @@ import { ALWAYS_AUTHOR, alwaysKind, isAlwaysYes, mustAsk, type AlwaysKind } from
 import type { AccessKind } from "../shared/access";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
-import { DONE, lastWord, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
+import { DONE, isOwnTask, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
@@ -133,6 +133,9 @@ export function taskStatus(post: Post): string[] {
     if (said === YOU_DO_IT) return ["They want you to do it yourself. That is their OK for what it says and nothing more. It is closed now."];
     return post.deferred ? [] : ["The task is closed with this. If you still need something from them, ask again."];
   }
+  if (said === NOT_DONE) {
+    return ["They put this back on their own list, so it isn't done yet. They will do it themselves, and there is nothing for you to do."];
+  }
   if (said === STILL_NEEDED) {
     return [
       `They want to know whether this is still needed. If it isn't, close it: board_reply(post_id="${post.id}", action="resolve", author="${post.agent}"). If it is, write back on the same post with where things stand, in a line or two: ${reply}.`,
@@ -151,6 +154,8 @@ function quote(text: string): string {
   return `“${flat.length > 60 ? `${flat.slice(0, 59).trimEnd()}…` : flat}”`;
 }
 
+/** How many of the tasks that were done the board shows. */
+const DONE_TASKS_SHOWN = 30;
 const ACTIVE_RUN_STATUSES = new Set(["running", "queued", "preparing", "starting", "waiting"]);
 const EMPTY_REPLY_IDS: ReadonlySet<string> = new Set();
 /** A machine that couldn't be reached is tried again as it checks in, this many times. Then it waits its turn. */
@@ -598,18 +603,21 @@ export class BoardHub {
         repo: filter?.repo,
         host: filter?.host,
         since: filter?.since,
+        withoutTasks: true,
         policy,
       }),
       storedNodes
     );
 
     const undelivered = this.asStream(this.db.listUndelivered(policy).filter(wanted), storedNodes);
-    const todos = this.asStream(this.db.listOpenTodos(policy).filter(wanted), storedNodes).map((p) => ({
-      ...p,
-      t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
-      unreachable:
-        (p.agent.toLowerCase() !== "you" && !waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
-    }));
+    const asTasks = (tasks: Post[]) =>
+      this.asStream(tasks.filter(wanted), storedNodes).map((p) => ({
+        ...p,
+        t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
+        unreachable: (!isOwnTask(p) && !waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
+      }));
+    const todos = asTasks(this.db.listOpenTodos(policy));
+    const doneTasks = asTasks(this.db.listDoneTasks(DONE_TASKS_SHOWN, policy));
 
     if (!filter && !scope) this.hasGracedStop = sawGracedStop;
 
@@ -620,6 +628,7 @@ export class BoardHub {
       hubHost: scope ? scope.policy.name : this.hubHost,
       needsYou,
       todos,
+      doneTasks,
       now: {
         t3Threads: listedThreads.map((t) => (posts.has(t.id) ? { ...t, post: posts.get(t.id) } : t)),
         agents: separateAgents,
@@ -1043,7 +1052,7 @@ export class BoardHub {
     const seesPost = (scope: string | null) => !scope || this.scopes.get(scope)?.policy.allowsPost(post) === true;
     const sessions = this.db
       .listAgentSessions(to, since)
-      .filter((s) => seesPost(s.scope) && (!policy || (policy.allowsHost(s.host) && policy.allowsPost(s))));
+      .filter((s) => seesPost(s.scope) && (!policy || (policy.allowsHost(s.host) && policy.allowsPlace(s))));
     const session = currentSession(sessions);
     if (session === "several") return none("it is posting from several T3 threads at once, so send to one with board_t3");
     if (!session) return none(unknown);
@@ -1278,7 +1287,9 @@ export class BoardHub {
     }
     if (!seen.open || !post.resolvedAt) return null;
     if (isQuestion) return "This question is already closed.";
-    return post.state === "todo" ? "This task is already done." : null;
+    if (post.state !== "todo") return null;
+    const takenBack = post.resolvedBy?.toLowerCase() === post.agent.toLowerCase() && post.replies.at(-1)?.message !== DONE;
+    return takenBack && !isOwnTask(post) ? "Its agent already took this task back." : "This task is already done.";
   }
 
   /** `deliver` sends an answer on to the destination that asked. `wake` says which others in the thread are told. */
@@ -1393,6 +1404,20 @@ export class BoardHub {
     this.emit({ type: "resolved", data: post });
     this.broadcastStateAndAlerts();
     return post;
+  }
+
+  /** Changes something on the human's own list. `key` is the browser's name for it, so it happens once. */
+  editTask(postId: string, message: string, key: string): Post | null {
+    this.db.recordT3Send({ key, card: postId, message });
+    const post = this.db.editTask(postId, message);
+    this.broadcastStateAndAlerts();
+    return post;
+  }
+
+  deleteTask(postId: string, key: string): void {
+    this.db.recordT3Send({ key, card: postId, message: "" });
+    this.db.deleteTask(postId);
+    this.broadcastStateAndAlerts();
   }
 
   /** Records that the asker has seen these answers. */

@@ -1,10 +1,21 @@
 import type { Post, Reply } from "./types";
 
-/** What the human can tap on a task whose agent gave no choices. Its agent is told what each one means. */
+/**
+ * Something only the human can do, left by an agent or by themselves. With answers to pick from it is
+ * a question that can wait, and so is one they saved for later: those stay cards.
+ */
+export const isTask = (p: Pick<Post, "state" | "deferred">): boolean => p.state === "todo" && !p.deferred;
+/** One the human wrote down for themselves, which is nobody else's business. */
+export const isOwnTask = (p: Pick<Post, "state" | "agent">): boolean =>
+  p.state === "todo" && p.agent.trim().toLowerCase() === "you";
+
+/** What the human can tap on a task. Its agent is told what each one means. */
 export const DONE = "Done";
 export const YOU_DO_IT = "You do it";
 /** Leaves the card open, and can't be sent again until its agent has written back. */
 export const STILL_NEEDED = "Still needed?";
+/** They took back that it was done, and it is on their list again. */
+export const NOT_DONE = "Not done yet";
 
 /** The human's last word on a post, unless its agent has written back since. */
 export function lastWord({ agent, replies }: Pick<Post, "agent" | "replies">): Reply | null {

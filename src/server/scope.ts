@@ -5,6 +5,7 @@ import type {
   Post,
   T3NodeSummary,
 } from "../shared/types";
+import { isOwnTask } from "../shared/tasks";
 import { normalizeRepo, type StoredT3Node } from "./db";
 
 export interface ScopedListenerConfig {
@@ -29,6 +30,9 @@ export interface ScopeContext {
   boardUrl: string;
   readonly mcpUrl: string;
 }
+
+/** What decides whether a scope sees a post. */
+type InScope = Pick<Post, "scope" | "host" | "repo" | "state" | "agent">;
 
 const SCOPE_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,31})?$/;
 
@@ -86,8 +90,14 @@ export class ScopePolicy {
    * - Posts stamped with a `scope` are visible ONLY to that exact scope.
    * - Unscoped posts (created on the primary board or pre-migration) are visible ONLY when
    *   their `host` is in `hosts` AND (if `repo` is set) their `repo` is in `repos`.
+   * - What the human wrote on their own list is visible to no scope.
    */
-  allowsPost(post: Pick<Post, "scope" | "host" | "repo">): boolean {
+  allowsPost(post: InScope): boolean {
+    return !isOwnTask(post) && this.allowsPlace(post);
+  }
+
+  /** Whether something that was posted from there is inside. */
+  allowsPlace(post: Pick<Post, "scope" | "host" | "repo">): boolean {
     if (post.scope) {
       return post.scope.trim().toLowerCase() === this.name;
     }
@@ -96,7 +106,7 @@ export class ScopePolicy {
     return true;
   }
 
-  allowsPresence(presence: Pick<AgentPresence, "host" | "repo">, post?: Pick<Post, "scope" | "host" | "repo"> | null): boolean {
+  allowsPresence(presence: Pick<AgentPresence, "host" | "repo">, post?: InScope | null): boolean {
     if (post) return this.allowsPost(post);
     if (!this.allowsHost(presence.host)) return false;
     if (presence.repo && !this.allowsRepo(presence.repo)) return false;
@@ -105,7 +115,7 @@ export class ScopePolicy {
 
   allowsNeedsYouItem(
     item: NeedsYouItem,
-    lookupPost?: (postId: string) => Pick<Post, "scope" | "host" | "repo"> | null
+    lookupPost?: (postId: string) => InScope | null
   ): boolean {
     if (item.kind === "post") {
       const post = lookupPost?.(item.postId);

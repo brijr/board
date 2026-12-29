@@ -107,6 +107,50 @@ export const askArgs: Spec = {
   urgent: { type: "boolean", description: "Set true only when completely blocked ('blocked' state)." },
 };
 
+const taskFields: Spec = {
+  task: { type: "string", required: true, description: "What they have to do, in one short plain line that starts with a verb (e.g. 'Sign the lease renewal')." },
+  details: { type: "string", description: "Steps or background, shown when they open it. Self-contained." },
+  link: { type: "string", description: "The page where they do it." },
+};
+
+export const taskArgs: Spec = {
+  action: {
+    type: "string",
+    enum: ["add", "list", "done", "withdraw"],
+    description: "'add' if `task`, else 'list'. 'done' when it got done without them, 'withdraw' when it isn't needed any more.",
+  },
+  agent: { type: "string", required: true, description: "Your stable role/project agent name, the same one every time." },
+  ...taskFields,
+  task: { ...taskFields.task!, required: false },
+  task_id: { type: "string", description: "For done and withdraw, e.g. post_abc123." },
+  repo: { type: "string" },
+  host: { type: "string" },
+  thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set, so you are told when they check it off." },
+  rex_block: rexBlock,
+  rex_session: rexSession,
+  callback_url: { type: "string", description: "Optional webhook URL to notify when they check it off." },
+  callback_secret: { type: "string", description: "Optional Standard Webhooks signing secret (whsec_...)." },
+};
+
+/** A task from an agent, over HTTP. */
+export const taskInput: Spec = {
+  ...taskFields,
+  agent: { type: "string", required: true },
+  repo: { type: "string" },
+  host: { type: "string" },
+  threadId: { type: "string" },
+  rexBlock,
+  rexSession,
+  callbackUrl: { type: "string" },
+  callbackSecret: { type: "string" },
+};
+
+/** One the human writes down on the board, or changes there. It names what it sends, so it happens once. */
+export const ownTaskInput: Spec = { task: { type: "string", required: true }, key: { type: "string" } };
+export const taskKeyInput: Spec = { key: { type: "string" } };
+/** Whose task it is that gets closed. */
+export const taskAgentInput: Spec = { agent: { type: "string", required: true } };
+
 export const postInput: Spec = {
   ...postFields,
   multiSelect: { type: "boolean" },

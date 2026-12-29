@@ -410,6 +410,8 @@ export interface BoardState {
   needsYou: NeedsYouItem[];
   /** What can wait: open tasks (state="todo"), and questions the human saved for later. Newest first. */
   todos: Post[];
+  /** Tasks that were done lately, the last one first. */
+  doneTasks?: Post[];
   now: {
     t3Threads: T3Thread[];
     agents: AgentPresence[];
@@ -434,6 +436,8 @@ export interface BoardSettings {
 }
 
 export interface CreatePostInput {
+  /** Picked by the board in a browser, so adding the same task again changes nothing. */
+  id?: string;
   message: string;
   /** With choices: the human may pick several. */
   multiSelect?: boolean;
@@ -479,6 +483,8 @@ export interface CreateReplyInput {
   author?: string;
   source?: PostSource;
   resolve?: boolean;
+  /** Puts a finished task back on the human's list. Only the board itself can. */
+  reopen?: boolean;
 }
 
 export interface T3ActionRequest {

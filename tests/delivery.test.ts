@@ -990,9 +990,11 @@ test("human tasks (state='todo') stay silent, take questions saved for later, an
     // Saving it for later never sends a second alert
     expect(alerts).toEqual([`post:${qId}`]);
 
-    // Compact board_read omits HUMAN TASKS; full=true includes them
+    // Compact board_read omits HUMAN TASKS; full=true includes them, without what the human wrote for themselves
     expect(await b.mcp("board_read", {})).not.toContain("HUMAN TASKS");
-    expect(await b.mcp("board_read", { full: true })).toContain("HUMAN TASKS (2):");
+    const full = await b.mcp("board_read", { full: true });
+    expect(full).toContain("HUMAN TASKS (1):");
+    expect(full).not.toContain("Test iOS build on phone");
 
     // 3. Completing personal task resolves it with NO T3 send
     await b.http("POST", `/api/posts/${personal.id}/resolve`, {}, { origin: b.base });

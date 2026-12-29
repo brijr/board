@@ -54,6 +54,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
         "board_read",
         "board_ask",
         "board_post",
+        "board_task",
         "board_reply",
         "board_t3",
       ]);

@@ -311,7 +311,8 @@ test("the feed narrowed to one kind has the same posts the board would sort ther
       expect(open).toBeTruthy();
     }
     const { posts } = await b.page("posts", {});
-    expect(posts).toHaveLength(18);
+    // Without the three tasks, which have a list of their own
+    expect(posts).toHaveLength(15);
     for (const kind of POST_KINDS) {
       const found = (await b.page("posts", { kind })).posts;
       expect(found.length).toBeGreaterThan(0);
@@ -319,7 +320,7 @@ test("the feed narrowed to one kind has the same posts the board would sort ther
     }
     // What still waits on you is in none of them
     expect(posts.filter((p) => !kindOf(p)).every((p) => !p.resolvedAt)).toBe(true);
-    expect((await b.page("posts", { kind: "answered", limit: "2" })).next).not.toBeNull();
+    expect((await b.page("posts", { kind: "answered", limit: "1" })).next).not.toBeNull();
   } finally {
     b.stop();
   }

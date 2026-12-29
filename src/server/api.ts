@@ -3,8 +3,10 @@ import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
 import { keptName } from "../shared/reserved-names";
+import { isOwnTask, isTask, NOT_DONE } from "../shared/tasks";
 import type {
   AgentEvent,
+  BoardState,
   CreatePostInput,
   CreateReplyInput,
   HookEvent,
@@ -22,20 +24,25 @@ import { taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
-import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, postHints, sawResultsByRead, showsReply } from "./mcp";
+import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
+import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose } from "./tasks";
 import {
   authorInput,
   browserReplyInput,
   hookInput,
   isSeenCard,
   isSeenPost,
+  ownTaskInput,
   postInput,
   replyInput,
+  taskAgentInput,
+  taskInput,
+  taskKeyInput,
   validate,
 } from "./validate";
 import { validateWebhookUrl } from "./webhook";
@@ -92,6 +99,13 @@ async function describeCaller(req: Request, peer: () => Promise<Peer | null>): P
 const isOthers = (hook: { keyId: string | null }, who?: Who) => who?.kind === "agent" && hook.keyId !== who.id;
 const OTHERS_HOOK = "Somebody else set up this webhook, so an agent's key can't change or delete it. Use your own agent name, or ask your human.";
 
+/** The human's own tasks aren't for an agent with a key, nor for a scoped board, which leaves them out itself. */
+const withoutOwn = (state: BoardState): BoardState => ({
+  ...state,
+  todos: state.todos.filter((p) => !isOwnTask(p)),
+  doneTasks: state.doneTasks?.filter((p) => !isOwnTask(p)),
+});
+
 /** The name an agent gives itself. "you" is the human, and only the board itself can say that. */
 function agentName(raw: unknown): string | null {
   const name = typeof raw === "string" ? keptName(raw.replace(/\s+/g, " ")) : "";
@@ -119,6 +133,9 @@ export async function handleApiRequest(
 ): Promise<Response | null> {
   const { pathname } = url;
   const effectiveMcpUrl = `${effectiveBoardUrl}/mcp`;
+  const isAgent = who?.kind === "agent";
+  const mayRead = (post: Post) => (!scope || scope.policy.allowsPost(post)) && !(isAgent && isOwnTask(post));
+  const stateFor = (state: BoardState) => (isAgent ? withoutOwn(state) : state);
 
   if (pathname === "/api/health" && req.method === "GET") {
     return json({
@@ -186,7 +203,7 @@ export async function handleApiRequest(
     const since = url.searchParams.get("since") || undefined;
     const limitParam = url.searchParams.get("limit");
     const limit = limitParam ? Number(limitParam) : undefined;
-    return json({ ...hub.getState({ repo, host, limit, since }, scope), boardUrl: effectiveBoardUrl, mcpUrl: effectiveMcpUrl });
+    return json({ ...stateFor(hub.getState({ repo, host, limit, since }, scope)), boardUrl: effectiveBoardUrl, mcpUrl: effectiveMcpUrl });
   }
 
   // The state has only the newest posts; this goes through all of them, a page at a time
@@ -199,7 +216,8 @@ export async function handleApiRequest(
     if (cursor && !/^[^,]+,[^,]+$/.test(cursor)) return badRequest("`cursor` must be the `next` of an earlier page.");
     const kind = POST_KINDS.find((k) => k === q("kind"));
     if (q("kind") && !kind) return badRequest(`\`kind\` must be one of: ${POST_KINDS.join(", ")}.`);
-    return json(hub.posts({ q: query, repo: q("repo"), kind, limit: Number(q("limit")) || undefined, cursor }, scope));
+    const page = hub.posts({ q: query, repo: q("repo"), kind, limit: Number(q("limit")) || undefined, cursor }, scope);
+    return json({ ...page, posts: page.posts.filter(mayRead) });
   }
 
   // The same plain-text summary MCP agents get from board_read
@@ -469,11 +487,11 @@ export async function handleApiRequest(
         };
 
         // Initial snapshot immediately on connect
-        send("state", hub.getState(undefined, scope));
+        send("state", stateFor(hub.getState(undefined, scope)));
 
         unsubscribe = hub.subscribe((ev) => {
           if (ev.type === "state") {
-            send("state", scope ? hub.getState(undefined, scope) : ev.data);
+            send("state", scope ? hub.getState(undefined, scope) : stateFor(ev.data as BoardState));
           } else if (ev.type === "needs_you") {
             const item = ev.data as NeedsYouItem;
             if (!scope) send(ev.type, item);
@@ -481,16 +499,10 @@ export async function handleApiRequest(
               send(ev.type, { ...item, seen: undefined });
             }
           } else if (ev.type === "post") {
-            const post = ev.data as Post;
-            if (!scope || scope.policy.allowsPost(post)) send(ev.type, ev.data);
+            if (mayRead(ev.data as Post)) send(ev.type, ev.data);
           } else if (ev.type === "reply") {
-            const reply = ev.data as Reply;
-            if (!scope) {
-              send(ev.type, ev.data);
-            } else {
-              const parent = hub.db.getPost(reply.postId);
-              if (parent && scope.policy.allowsPost(parent)) send(ev.type, ev.data);
-            }
+            const parent = hub.db.getPost((ev.data as Reply).postId);
+            if (parent && mayRead(parent)) send(ev.type, ev.data);
           } else if (ev.type === "t3_sync") {
             const info = ev.data as { host: string };
             if (!scope || scope.policy.allowsHost(info.host)) send(ev.type, ev.data);
@@ -520,15 +532,17 @@ export async function handleApiRequest(
     });
   }
 
-  if (pathname === "/api/posts" && req.method === "POST") {
-    const body = await readJson<Record<string, unknown>>(req);
-    const checked = validate(body, postInput, "Body");
-    if (!checked.ok) return badRequest(checked.error);
+  /** Posts it, and says what its agent should know. Or answers why it can't be posted. */
+  const addPost = async (
+    rawPost: CreatePostInput
+  ): Promise<Response | { post: Post; more: { hints?: string[]; answers?: PostAnswer[] } }> => {
     // Scoped listeners never grant human/browser authority
     const human = !scope && writtenInBrowser(req);
-    const rawPost = checked.value as unknown as CreatePostInput;
     if (scope && (rawPost.source === "human" || rawPost.source === "cli")) {
       return json({ error: "Human posts are only accepted on the primary board." }, 403);
+    }
+    if (!human && isOwnTask({ state: rawPost.state ?? "note", agent: rawPost.agent ?? "" })) {
+      return json({ error: NOT_YOURS_TO_ADD }, 403);
     }
     const { input, inferredThreadId, scopeError } = hub.normalizePostWithMeta(
       rawPost,
@@ -555,7 +569,7 @@ export async function handleApiRequest(
       policy: scope?.policy,
     });
     const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human, keyId: who?.id });
-    if (human) return json(post, 201);
+    if (human) return { post, more: {} };
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
     if (wake) hints.unshift(wake);
     if (post.replies.some(isAlwaysYes)) {
@@ -569,8 +583,8 @@ export async function handleApiRequest(
     )) {
       hints.push(`Another agent is changing the same things: ${o}. Check with them before you push.`);
     }
-    const extra = hints.length > 0 ? { hints } : {};
-    if (answered.length === 0) return json({ ...post, ...extra }, 201);
+    const more = hints.length > 0 ? { hints } : {};
+    if (answered.length === 0) return { post, more };
     hub.pickedUp(pickedUpByPost(answered, post));
     hub.sawReplies(post.agent, (r) => answered.some((p) => p.id === r.postId));
     const answers: PostAnswer[] = answered.map((p) => {
@@ -584,7 +598,92 @@ export async function handleApiRequest(
         meaning: taskStatus(p)[0],
       };
     });
-    return json({ ...post, ...extra, answers }, 201);
+    return { post, more: { ...more, answers } };
+  };
+
+  if (pathname === "/api/posts" && req.method === "POST") {
+    const checked = validate(await readJson(req), postInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const res = await addPost(checked.value as unknown as CreatePostInput);
+    return res instanceof Response ? res : json({ ...res.post, ...res.more }, 201);
+  }
+
+  // The human's task list. Agents have only what they left there themselves
+  if (pathname === "/api/tasks" && req.method === "GET") {
+    const agent = agentName(url.searchParams.get("agent"));
+    if (!agent) return badRequest("Query param `agent` must be your agent name, e.g. /api/tasks?agent=ops-agent");
+    const tasks = tasksOf(hub, { agent, who, scope }, url.searchParams.get("repo") || undefined);
+    const seen = fromBrowser(req) ? [] : pickedUpByTasks(hub, agent, tasks, scope);
+    const items = tasks.map(taskItem);
+    hub.pickedUp(seen);
+    return json({ tasks: items });
+  }
+
+  if (pathname === "/api/tasks" && req.method === "POST") {
+    const body = await readJson<Record<string, unknown>>(req);
+    if (!scope && writtenInBrowser(req)) {
+      const checked = validate(body, ownTaskInput, "Body");
+      if (!checked.ok) return badRequest(checked.error);
+      const { task, key } = checked.value as { task: string; key?: string };
+      const named = key && SEND_KEY.test(key) ? key : undefined;
+      const there = named && hub.db.getPost(`post_${named}`);
+      if (there) return json(taskItem(there));
+      // It got here before, and was deleted since
+      if (named && hub.db.hasT3Send(named)) return json({ ok: true });
+      const post = hub.createPost(
+        { id: named && `post_${named}`, agent: "you", source: "human", state: "todo", message: task },
+        { byHuman: true }
+      );
+      if (named) hub.db.recordT3Send({ key: named, card: post.id, message: task });
+      return json(taskItem(post), 201);
+    }
+    const checked = validate(body, taskInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const { task, link, ...rest } = checked.value as { task: string; link?: string; agent: string; repo?: string };
+    const there = alreadyThere(hub, { agent: rest.agent, who, scope }, task, rest.repo);
+    if (there) return json({ ...taskItem(there), hints: ["This was on their list already, so it wasn't added again."] });
+    const res = await addPost({ ...rest, message: task, actionUrl: link, state: "todo" });
+    return res instanceof Response ? res : json({ ...taskItem(res.post), ...res.more }, 201);
+  }
+
+  const doneMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/done$/);
+  const withdrawMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/withdraw$/);
+  const closeMatch = doneMatch ?? withdrawMatch;
+  if (closeMatch && req.method === "POST") {
+    const checked = validate(await readJson(req), taskAgentInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const agent = agentName(checked.value.agent);
+    if (!agent) return badRequest("Body: `agent` must be your agent name.");
+    const found = ownTask(hub, { agent, who, scope }, decodeURIComponent(closeMatch[1]!));
+    if ("error" in found) return json({ error: found.error }, found.status);
+    return json(taskItem(closeTask(hub, found.post, doneMatch ? "done" : "withdraw", agent, "http")));
+  }
+
+  const reopenMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/reopen$/);
+  const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+  if ((reopenMatch && req.method === "POST") || (taskMatch && (req.method === "PATCH" || req.method === "DELETE"))) {
+    if (scope || !writtenInBrowser(req)) {
+      return json({ error: "Only the human can change their list, on the board itself." }, 403);
+    }
+    const checked = validate(await readJson(req), req.method === "PATCH" ? ownTaskInput : taskKeyInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const { key, task } = checked.value as { key?: string; task?: string };
+    if (!key || !SEND_KEY.test(key)) return badRequest("Body: `key` is required.");
+    const postId = decodeURIComponent((reopenMatch ?? taskMatch)![1]!);
+    // Sent before, by a phone that never heard back
+    if (hub.db.hasT3Send(key) || hub.db.hasReply(`rep_${key}`)) return json({ ok: true });
+    const post = hub.db.getPost(postId);
+    if (!post || !isTask(post)) return json({ error: "This task is gone." }, 404);
+    if (reopenMatch) {
+      if (post.resolvedAt) {
+        hub.createReply({ postId, id: `rep_${key}`, message: NOT_DONE, author: "you", source: "human", reopen: true }, true);
+      }
+      return json({ ok: true });
+    }
+    if (!isOwnTask(post)) return json({ error: "An agent left this task, so only it can change it. You can check it off." }, 409);
+    if (req.method === "PATCH") hub.editTask(postId, task!, key);
+    else hub.deleteTask(postId, key);
+    return json({ ok: true });
   }
 
   if (pathname === "/api/decisions" && req.method === "GET") {
@@ -603,9 +702,9 @@ export async function handleApiRequest(
   const singlePostMatch = pathname.match(/^\/api\/posts\/([^/]+)$/);
   if (singlePostMatch && req.method === "GET") {
     const postId = decodeURIComponent(singlePostMatch[1]!);
-    if (scope) {
+    if (scope || isAgent) {
       const existing = hub.db.getPost(postId);
-      if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
+      if (!existing || !mayRead(existing)) return json({ error: "Post not found" }, 404);
     }
     const waitParam = url.searchParams.get("wait");
     const afterParam = url.searchParams.get("after");
@@ -616,7 +715,7 @@ export async function handleApiRequest(
       waitSec > 0
         ? await hub.waitForReply(postId, waitSec, afterCount, req.signal)
         : hub.db.getPost(postId);
-    if (!post || (scope && !scope.policy.allowsPost(post))) return json({ error: "Post not found" }, 404);
+    if (!post || !mayRead(post)) return json({ error: "Post not found" }, 404);
     const browser = fromBrowser(req);
     const inFlight = !browser ? hub.inFlightReplyIds(postId) : null;
     const delivering = Boolean(inFlight && post.replies.some((r) => inFlight.has(r.id)));
@@ -650,6 +749,12 @@ export async function handleApiRequest(
       }
       const existing = hub.db.getPost(postId);
       if (!existing || !scope.policy.allowsPost(existing)) return json({ error: "Post not found" }, 404);
+    }
+    if (!onBoard) {
+      const existing = hub.db.getPost(postId);
+      if (!existing || isOwnTask(existing)) return json({ error: "Post not found" }, 404);
+      // It is written there, but only its own agent and the human can close it
+      if (reply.resolve && whyNotClose(hub, existing, reply.author, who)) reply.resolve = false;
     }
     const via = await describeCaller(req, peer);
     const id = key && SEND_KEY.test(key) ? `rep_${key}` : undefined;
@@ -687,7 +792,14 @@ export async function handleApiRequest(
     }
     const browser = !scope && writtenInBrowser(req);
     const body = await readJson<{ author?: unknown }>(req);
-    const post = hub.resolvePost(postId, browser ? "you" : agentName(body?.author));
+    const author = browser ? "you" : agentName(body?.author);
+    if (!browser) {
+      const existing = hub.db.getPost(postId);
+      if (!existing || isOwnTask(existing)) return json({ error: "Post not found" }, 404);
+      const why = whyNotClose(hub, existing, author, who);
+      if (why) return json({ error: why }, 403);
+    }
+    const post = hub.resolvePost(postId, author);
     if (!post) return json({ error: "Post not found" }, 404);
     return json(post);
   }

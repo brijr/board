@@ -1,0 +1,95 @@
+/** What agents may do with the human's task list: add to it, and see, finish or take back their own. */
+import { DONE, isOwnTask, isTask } from "../shared/tasks";
+import type { Post, PostSource } from "../shared/types";
+import type { Who } from "./access";
+import { taskStatus, type BoardHub } from "./hub";
+import type { ScopeContext } from "./scope";
+
+/** How long an agent still sees a task of its own once it is closed. */
+const CLOSED_HOURS = 48;
+
+/** Who asks, by the name it gives and the key it came in with, if it needed one. */
+export interface TaskAgent {
+  agent: string;
+  who?: Who;
+  scope?: ScopeContext;
+}
+
+/** A task the way its agent is shown it. */
+export interface TaskItem {
+  id: string;
+  task: string;
+  details: string | null;
+  link: string | null;
+  /** `done` is also what the agent finished itself. `closed` is anything else, and `meaning` says what. */
+  status: "open" | "done" | "closed";
+  addedAt: string;
+  closedAt: string | null;
+  repo: string | null;
+  replies: Array<{ author: string; source: PostSource; message: string; at: string }>;
+  /** What the human's last word on it means. */
+  meaning?: string;
+}
+
+export function taskItem(post: Post): TaskItem {
+  const done = post.resolvedAt !== null && post.replies.at(-1)?.message === DONE;
+  return {
+    id: post.id,
+    task: post.message,
+    details: post.details,
+    link: post.actionUrl,
+    status: !post.resolvedAt ? "open" : done ? "done" : "closed",
+    addedAt: post.createdAt,
+    closedAt: post.resolvedAt,
+    repo: post.repo,
+    replies: post.replies.map((r) => ({ author: r.author, source: r.source, message: r.message, at: r.createdAt })),
+    meaning: taskStatus(post)[0],
+  };
+}
+
+/** Only the board itself can add to the human's own list. */
+export const NOT_YOURS_TO_ADD =
+  "Only the human can add a task as themselves, on the board itself. Use your own agent name: it goes on their list with that.";
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** A name is all most agents have. One with a key can't pass for another by using its name. */
+const isTheirs = (hub: BoardHub, post: Post, { agent, who }: TaskAgent) =>
+  same(post.agent, agent) && (who?.kind !== "agent" || hub.db.keyOf(post.id) === who.id);
+
+/** Why an agent can't close this post, when it is a task somebody else left, or null. */
+export function whyNotClose(hub: BoardHub, post: Post, agent: string | null | undefined, who?: Who): string | null {
+  if (!isTask(post)) return null;
+  if (!agent) return "Only the agent that left a task can close it, so say who you are: send your agent name as `author`.";
+  return isTheirs(hub, post, { agent, who }) ? null : `This is ${post.agent}'s task. Only they and the human can close it.`;
+}
+
+/** An agent's own tasks, the newest first. */
+export const tasksOf = (hub: BoardHub, { agent, who, scope }: TaskAgent, repo?: string): Post[] =>
+  hub.db.listTasksOf(agent, {
+    since: new Date(Date.now() - CLOSED_HOURS * 3_600_000).toISOString(),
+    repo,
+    policy: scope?.policy,
+    keyId: who?.kind === "agent" ? who.id : undefined,
+  });
+
+/** The same thing asked again, by an agent that forgot or never heard that it got here. */
+export const alreadyThere = (hub: BoardHub, by: TaskAgent, task: string, repo?: string): Post | undefined =>
+  tasksOf(hub, by, repo).find((p) => !p.resolvedAt && p.message === task.trim());
+
+/** One of the agent's own tasks, or why it can't have it. */
+export function ownTask(hub: BoardHub, by: TaskAgent, id: string): { post: Post } | { error: string; status: 403 | 404 } {
+  const post = hub.db.getPost(id);
+  if (!post || !isTask(post) || isOwnTask(post) || (by.scope && !by.scope.policy.allowsPost(post))) {
+    return { error: `No task ${id}.`, status: 404 };
+  }
+  const why = whyNotClose(hub, post, by.agent, by.who);
+  return why ? { error: why, status: 403 } : { post };
+}
+
+/** Its agent did it after all, or no longer needs it. One the human closed first stays as they left it. */
+export function closeTask(hub: BoardHub, post: Post, how: "done" | "withdraw", agent: string, source: PostSource): Post {
+  if (post.resolvedAt) return post;
+  if (how === "withdraw") return hub.resolvePost(post.id, agent) ?? post;
+  return hub.createReply({ postId: post.id, message: DONE, author: agent, source, resolve: true })?.post ?? post;
+}

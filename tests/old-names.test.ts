@@ -200,7 +200,7 @@ describe("tools", () => {
   test("only the new ones are listed, and they are what a new agent is told about", async () => {
     const { rpc, base } = board();
     const { tools } = await rpc("tools/list");
-    expect(tools.map((t: { name: string }) => t.name)).toEqual(["board_read", "board_ask", "board_post", "board_reply", "board_t3"]);
+    expect(tools.map((t: { name: string }) => t.name)).toEqual(["board_read", "board_ask", "board_post", "board_task", "board_reply", "board_t3"]);
     const { instructions, serverInfo } = await rpc("initialize");
     expect(serverInfo.name).toBe("board");
     expect(JSON.stringify(tools) + instructions + (await (await fetch(`${base}/llms.txt`)).text())).not.toMatch(/bodo/i);
