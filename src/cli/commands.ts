@@ -1,3 +1,4 @@
+import { noRoomNote } from "../shared/choices";
 import { setting } from "../shared/home";
 import { validRexBlock } from "../shared/rex";
 import type { RexDelivery, AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
@@ -109,6 +110,8 @@ export async function runPost(opts: {
       created.repo ? ansi.dim(` · ${created.repo}`) : ""
     }`
   );
+  const noRoom = noRoomNote(opts.choices, created);
+  if (noRoom) console.log(noRoom);
   for (const a of created.answers ?? []) {
     console.log(`\nYou asked: ${a.question}`);
     for (const r of a.replies) console.log(`${ansi.cyan("↳")} ${ansi.dim(r.author)} ${r.message}`);

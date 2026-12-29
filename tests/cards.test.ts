@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { startBoardServer } from "../src/server";
@@ -54,4 +57,39 @@ test("a question that takes several can be answered with all of them in one tap,
   expect(look(["Sort the list"])).toContain("Pick all");
   expect(look(choices)).toContain("Pick none");
   expect(look([], false)).not.toContain("Pick");
+});
+
+test("an agent is told which choices its card had no room for", async () => {
+  const { server, db, stop } = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
+  const base = `http://127.0.0.1:${server.port}`;
+  const home = mkdtempSync(path.join(os.tmpdir(), "board-choices-"));
+  try {
+    const ten = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", " Ten "];
+    const post = { agent: "shop-lead", repo: "shop", state: "needs-you", message: "Which may go ahead?" };
+    const send = async (to: string, body: object) =>
+      (await (await fetch(base + to, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as any;
+    const tool = async (name: string, args: object) =>
+      (await send("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).result.content[0].text as string;
+    const ways: Array<(choices: string[]) => Promise<string>> = [
+      (choices) => tool("board_ask", { agent: "shop-lead", repo: "shop", question: post.message, choices, multi_select: true }),
+      (choices) => tool("board_post", { ...post, choices, multi_select: true }),
+      async (choices) => (await send("/api/posts", { ...post, choices, multiSelect: true })).hints.join("\n"),
+      (choices) => {
+        const line = ["post", post.message, "--state", "needs-you", "--choices", choices.join(",")];
+        const env = { HOME: home, PATH: "/usr/bin:/bin", USER: "tester", BOARD_URL: base };
+        return new Response(Bun.spawn([process.execPath, path.join(import.meta.dir, "../bin/board.ts"), ...line], { env, cwd: home, stdin: "ignore" }).stdout).text();
+      },
+    ];
+    for (const way of ways) {
+      expect(await way(ten)).toContain(`A card holds 8 choices, so the human can't see "Nine", "Ten". Ask about the rest on a second card.`);
+      expect(db.listPosts({ limit: 1 })[0]!.choices).toEqual(ten.slice(0, 8));
+      // An empty one doesn't take a place
+      const fits = await way(["", ...ten.slice(0, 8)]);
+      expect(fits).not.toBe("");
+      expect(fits).not.toContain("A card holds");
+    }
+  } finally {
+    stop();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

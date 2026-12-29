@@ -26,7 +26,7 @@ export type Spec = Record<string, Field>;
 const STATES = ["working", "blocked", "needs-you", "todo", "done", "note"] as const;
 
 const rexBlock: Field = { type: "string", description: "Full Rex block ID on this host. Use an explicit ID in shared processes." };
-const rexSession: Field = { type: "string", description: "Optional Rex session label for display." };
+const rexSession: Field = { type: "string", description: "Rex session label for display." };
 
 export const readArgs: Spec = {
   rex_block: rexBlock,
@@ -56,7 +56,7 @@ const postFields: Spec = {
   topic: { type: "string", description: "Task label; scopes `done`." },
   to: { type: "string", description: "Agent to leave this for. A note becomes a handoff: it wakes them, and shows as open, taken or done." },
   choices: { type: "string[]", description: "Up to 8 short tap answers that say what happens (e.g. 'Merge and deploy it', 'Leave it open')." },
-  images: { type: "string[]", description: "Up to 8 screenshot IDs from POST /api/images (attach on visual/UI ships)." },
+  images: { type: "string[]", description: "Up to 8 screenshot IDs from POST /api/images." },
   touches: { type: "string[]", description: "PRs ('#447') / paths ('src/**') on working." },
   supersedes: { type: "string", description: "Open post ID this replaces." },
   recommended: { type: "string", oneOf: "choices", description: "Exact pick from `choices`." },
@@ -64,15 +64,15 @@ const postFields: Spec = {
 
 export const postArgs: Spec = {
   ...postFields,
-  action_url: { type: "string", description: "Live URL, PR, or preview button (attach on web/visual ships)." },
+  action_url: { type: "string", description: "Live URL, PR, or preview button." },
   expires_in_minutes: { type: "number", description: "Auto-expire after N min." },
   replace_key: { type: "string", description: "Replaces prior unanswered post." },
-  multi_select: { type: "boolean", description: "Allow multiple picks." },
+  multi_select: { type: "boolean", description: "They can pick several. Left out is a no for now." },
   thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set." },
   rex_block: rexBlock,
   rex_session: rexSession,
-  callback_url: { type: "string", description: "Optional webhook URL to notify when answered." },
-  callback_secret: { type: "string", description: "Optional Standard Webhooks signing secret (whsec_...)." },
+  callback_url: { type: "string", description: "Webhook URL to notify when answered." },
+  callback_secret: { type: "string", description: "Standard Webhooks signing secret (whsec_...)." },
 };
 
 export const askArgs: Spec = {
@@ -84,7 +84,7 @@ export const askArgs: Spec = {
   choices: {
     type: "string[]",
     required: true,
-    description: "2–5 short one-tap answers that say what happens (e.g. ['Merge and deploy it', 'Leave it open'], not bare 'Hold').",
+    description: "2–5 short one-tap answers (up to 8 with `multi_select`) that say what happens (e.g. ['Merge and deploy it', 'Leave it open'], not bare 'Hold').",
   },
   recommended: {
     type: "string",
@@ -93,22 +93,22 @@ export const askArgs: Spec = {
   },
   context: {
     type: "string",
-    description: "Optional brief self-contained context tucked behind More (bullets, draft, or links).",
+    description: "Brief self-contained context tucked behind More (bullets, draft, or links).",
   },
   agent: {
     type: "string",
     description: "Stable role/project agent name (e.g. mos-orchestrator). Auto-inferred if omitted.",
   },
-  host: { type: "string", description: "Optional host (auto-detected from caller)." },
-  repo: { type: "string", description: "Optional repo/project name (auto-inferred from thread)." },
+  host: { type: "string", description: "Auto-detected from caller." },
+  repo: { type: "string", description: "Repo/project name (auto-inferred from thread)." },
   branch: { type: "string" },
   topic: { type: "string" },
   thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set so the answer can wake you." },
   rex_block: rexBlock,
   rex_session: rexSession,
-  multi_select: { type: "boolean", description: "Allow picking several choices." },
-  action_url: { type: "string", description: "Optional one-tap PR, preview, or sign-in link." },
-  images: { type: "string[]", description: "Optional screenshot IDs from POST /api/images." },
+  multi_select: { type: "boolean", description: "They can pick several. Left out is a no for now." },
+  action_url: { type: "string", description: "One-tap PR, preview, or sign-in link." },
+  images: { type: "string[]", description: "Screenshot IDs from POST /api/images." },
   urgent: { type: "boolean", description: "Only if something breaks or is lost unless they act now. Buzzes even at night ('blocked' state)." },
 };
 
@@ -143,8 +143,8 @@ export const taskArgs: Spec = {
   thread_id: { type: "string", description: "$T3CODE_THREAD_ID if set, so you are told when they check it off." },
   rex_block: rexBlock,
   rex_session: rexSession,
-  callback_url: { type: "string", description: "Optional webhook URL to notify when they check it off." },
-  callback_secret: { type: "string", description: "Optional Standard Webhooks signing secret (whsec_...)." },
+  callback_url: { type: "string", description: "Webhook URL to notify when they check it off." },
+  callback_secret: { type: "string", description: "Standard Webhooks signing secret (whsec_...)." },
 };
 
 /** A task from an agent, over HTTP. */

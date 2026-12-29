@@ -1,4 +1,5 @@
 import { ALWAYS_KINDS, isAlwaysYes } from "../shared/always";
+import { noRoomNote } from "../shared/choices";
 import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
@@ -598,6 +599,8 @@ export async function handleApiRequest(
     const quiet = quietNote(hub, post);
     if (quiet) hints.unshift(quiet);
     if (wake) hints.unshift(wake);
+    const noRoom = noRoomNote(input.choices, post);
+    if (noRoom) hints.unshift(noRoom);
     if (post.replies.some(isAlwaysYes)) {
       hints.unshift("Already answered: the human always says yes to this kind of question here. See `replies`.");
     }

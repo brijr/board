@@ -166,10 +166,20 @@ const dismissedText = (post: Post, at: string, before: Reply[] = []): string[] =
   `Dismissed by the human (source: human) at ${at}.`,
 ];
 
-/** What the human's last word on a task means for its agent, beyond the words themselves, or that they dismissed a question. */
+/** The choices the human didn't tick. None when they wrote something of their own instead. */
+function leftOut({ choices }: Post, said: string): string[] {
+  // The board sends the ticked ones with a comma between them, and a choice can have one of its own
+  const ways = Array.from({ length: 2 ** choices.length - 1 }, (_, i) => choices.filter((_, at) => (i + 1) & (1 << at)));
+  const [ticked, other] = ways.filter((some) => some.join(", ") === said);
+  return ticked && !other ? choices.filter((c) => !ticked.includes(c)) : [];
+}
+
+/** What the human's last word on a post means for its agent, beyond the words themselves, or that they dismissed a question. */
 export function taskStatus(post: Post): string[] {
   if (post.dismissed) return [`The human dismissed this question. ${NOT_A_YES}`];
   const said = lastWord(post)?.message;
+  const no = said && post.multiSelect ? leftOut(post, said) : [];
+  if (no.length > 0) return [`Not picked, so a no for now: ${no.map((c) => `"${c}"`).join(", ")}.`];
   if (post.state !== "todo" || !said) return [];
   const reply = `board_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
   if (post.resolvedAt) {

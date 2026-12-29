@@ -1,6 +1,7 @@
 import { png } from "./png";
 import { expect, spyOn, test } from "bun:test";
 import { startBoardServer, type StartServerOptions } from "../src/server";
+import { taskStatus } from "../src/server/hub";
 import { callerIp, PeerLookup } from "../src/server/peers";
 import type { BoardState, Post, RexDelivery, T3ActionRequest, T3Thread } from "../src/shared/types";
 
@@ -378,6 +379,25 @@ test("a question can take several answers", async () => {
     });
     expect(one.multiSelect).toBe(false);
     expect((await b.http("POST", "/api/posts", { agent: "claude", message: "x", multiSelect: "yes" })).error).toContain("multiSelect");
+    // What wasn't picked is said to be a no, wherever the agent reads the answer
+    const answer = async (choices: string[], message: string) => {
+      const { id } = await b.http<Post>("POST", "/api/posts", { agent: "ada", host: "studio", state: "needs-you", message: "Which may go ahead?", choices, multiSelect: true });
+      b.hub.createReply({ postId: id, author: "human", source: "human", message, resolve: true });
+      return id;
+    };
+    const no = 'Not picked, so a no for now: "Forms".';
+    const some = await answer(choices, "Actions, Overlays");
+    expect(await b.mcp("board_reply", { post_id: some, author: "ada" })).toContain(no);
+    expect(taskStatus(b.db.getPost(some)!)).toEqual([no]);
+    const inbox = await answer(choices, "Actions, Overlays");
+    expect(await b.mcp("board_read", { for: "ada" })).toContain(no);
+    expect(b.db.getPost(inbox)!.choices).toEqual(choices);
+    const said = async (choices: string[], message: string) => taskStatus(b.db.getPost(await answer(choices, message))!);
+    expect(await said(choices, "Actions, Forms, Overlays")).toEqual([]);
+    // Words of their own say it themselves
+    expect(await said(choices, "Actions, but not before Monday")).toEqual([]);
+    expect(await said(["Move, then rename", "Sort"], "Move, then rename")).toEqual(['Not picked, so a no for now: "Sort".']);
+    expect(await said(["A", "B", "A, B"], "A, B")).toEqual([]);
   } finally {
     b.stop();
   }

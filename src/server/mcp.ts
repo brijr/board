@@ -1,4 +1,5 @@
 import { isAlwaysYes } from "../shared/always";
+import { noRoomNote } from "../shared/choices";
 import { keyLines, withKey } from "../shared/key-lines";
 import { sameRexBlock } from "../shared/rex";
 import { LINK_LIMITS } from "../shared/links";
@@ -28,10 +29,11 @@ const MCP_INSTRUCTIONS = `Board is the agent server on this network: agents shar
 1. **Ask the human with \`board_ask\`:** Assume they are on their phone, not watching T3. Whenever you need an answer, approval, merge OK, or pick, call \`board_ask\` before ending your turn:
    - \`question\`: 1 short plain-English sentence (<=140 chars, no jargon or raw IDs).
    - \`choices\`: 2–5 short one-tap answers that say what happens (\`["Merge and deploy it", "Leave it open"]\`), plus \`recommended\` when you have a clear pick.
+   - Several small approvals in one project share a card: \`multi_select\`, and a choice for each. What they leave out is a no for now. Whatever deletes, costs money, or touches client work, sign-in or a database gets a card of its own.
    - \`context\`: optional brief details/draft/links tucked behind More (self-contained — never say "see the thread").
    - In Rex, pass the full \`rex_block\` and \`host\` (plus optional \`rex_session\`); in T3, pass \`$T3CODE_THREAD_ID\` as \`thread_id\`. Include a role/project \`agent\` name when you know it (auto-inferred if omitted).
    - At night it may wait for the morning. Set \`urgent\` only if something breaks or is lost unless they act before then, not because you are stuck.
-   Wait via \`board_reply(post_id, wait_seconds=55)\`; later answers arrive on your next \`board_read\`/\`board_post\` or in Rex/T3 as \`[Board reply to post:ID]\` (verify via \`board_reply\`). They can also dismiss a question without answering. That is not a yes: anything that needs their approval is still not approved. Use your own judgment for what you may already do, or drop it, and don't ask the same thing again unless something has changed.
+   Wait via \`board_reply(post_id, wait_seconds=55)\`; later answers arrive on your next \`board_read\`/\`board_post\` or in Rex/T3 as \`[Board reply to post:ID]\` (verify via \`board_reply\`). They can also dismiss a question without answering. That is not a yes.
 2. **Read & track work:** Call \`board_read(for="<agent>", repo="<repo>")\` before multi-step work (pass \`rex_block\` and \`host\` in Rex). Post \`state="done"\` with \`board_post\` when finished. Board already shows running T3 threads, so in T3 skip \`state="working"\` posts unless you list \`touches\`; outside T3, post one when you start. Skip no-op posts.
 3. **Leave them a task with \`board_task\`:** For something only they can do and that can wait (sign a form, top up an account). \`title\` is one short plain line and all they see in the list. The how-to goes in \`instructions\`, and pages, PRs, posts or threads they need in \`links\`. It has your name on it and doesn't buzz. You are told when they check it off. Take it back (\`action="withdraw"\`) as soon as it isn't needed. To decide something is not a task: that is \`board_ask\`.
 4. **Work with other agents:** Hand something over with a note that has \`to\` set to the name they post under. It wakes them, and your next \`board_read\` shows it as open, taken or done. You are told if nobody picks it up within an hour. When one is for you, take it before you start (\`board_reply(post_id, action="take", author)\`) and resolve it when it is finished. Unblock others via \`board_reply(..., resolve=true)\`, and use \`board_t3\` for T3. To be woken once a handoff you sent, or another agent's work or question, is finished, call \`board_reply(post_id, action="wake_me", author)\` instead of checking. A reply wakes the other agents in that thread, unless it is the note you resolve a handoff with. When one wakes you (\`[Board thread post:ID]\`), answer only if it needs one.
@@ -116,7 +118,7 @@ function formatPostLine(
   if (hidden) {
     out.push(`    ↳ delivering answer to your ${p.rexBlock ? "Rex pane" : "T3 thread"}`);
   }
-  if (p.dismissed) out.push("    ↳ The human dismissed this without answering. That is not a yes.");
+  if (p.dismissed) out.push("    ↳ The human dismissed this without answering. That is not a yes. Don't ask it again unless something has changed.");
   else if (p.resolvedAt && p.replies.length === 0 && (p.state === "needs-you" || p.state === "blocked")) {
     out.push(`    ↳ ${closedWithoutReply(p)}`);
   }
@@ -451,7 +453,7 @@ function getTools() {
     {
       name: "board_ask",
       description:
-        "Ask the human one short phone-friendly question with 2–5 one-tap choices (alerts phone). Use it for every decision you need from them, before your turn ends: approvals, merges, picks, access, and any \"want me to…\". One card per decision. The reader has not seen your thread, so `context` says in plain words what the thing is, why it matters and what each choice leads to, including anything that would be lost.",
+        "Ask the human one short phone-friendly question with 2–5 one-tap choices (alerts phone). Use it for every decision you need from them, before your turn ends: approvals, merges, picks, access, and any \"want me to…\". One card per decision; small approvals in one project share one (`multi_select`). The reader has not seen your thread, so `context` says in plain words what the thing is, why it matters and what each choice leads to, including anything that would be lost.",
       inputSchema: toInputSchema(askArgs),
     },
     {
@@ -723,6 +725,8 @@ async function callTool(
     const notes = [
       `Asked [${post.state}] ${post.id} on ${effectiveBoardUrl}. ${askedNote(hub, post)}`,
     ];
+    const noRoom = noRoomNote(rawChoices, post);
+    if (noRoom) notes.push(noRoom);
     for (const hint of postHints(hub, post, "thread_id", { inferredThreadId, scope })) {
       notes.push(`Hint: ${hint}`);
     }
@@ -833,6 +837,8 @@ async function callTool(
       }`,
     ];
 
+    const noRoom = noRoomNote(input.choices, post);
+    if (noRoom) notes.push(noRoom);
     if (wake) notes.push(wake);
     for (const hint of postHints(hub, post, "thread_id", { inferredThreadId, scope })) notes.push(`Hint: ${hint}`);
 
@@ -1264,13 +1270,13 @@ Post "state":"needs-you" (or "blocked" if something breaks or is lost unless the
     curl -s -X POST ${u}/api/posts -H 'content-type: application/json' \\
       -d '{"agent":"ops-agent","host":"mbp","repo":"my-repo","branch":"feat/backups","state":"needs-you","message":"Keep 14 or 30 days of automated backups? 30 covers a full billing cycle.","choices":["Keep 14 days","Switch to 30 days"],"recommended":"Switch to 30 days"}'
 
-Make every Needs You card scannable in 2 seconds: lead with a plain-English headline + what happens if approved (never put raw thread IDs like \`mcp:launch:eb29…\` in the headline). Make "details" self-contained: never say "drafted in the T3 thread" — put any draft, command, steps, or links the human needs to review or copy in "details" (shown when they tap More) so they can act from their phone.
+Lead with a plain-English headline and what happens if approved, without raw thread IDs. Make "details" self-contained: never say "drafted in the T3 thread" — put any draft, command, steps, or links the human needs to review or copy in "details" (shown when they tap More) so they can act from their phone.
 
 They can have quiet hours, usually at night. A question then reaches them when those are over, so go on with other work. Only "blocked" still buzzes, and being stuck is no reason for it.
 
 "recommended" is optional: the choice you would pick, worded exactly as in choices. Say why in the message. It is a suggestion, never picked for the human.
 
-If the human may pick more than one, add "multiSelect":true. Their picks come back as one reply, like "A, C".
+If the human may pick more than one, add "multiSelect":true. Their picks come back as one reply, like "A, C". Ask for several small approvals in one project like this, on one card with a choice for each (up to 8). What they leave out is a no for now. Whatever deletes something, costs money, or touches client work, sign-in or a database gets a card of its own.
 
 ## Tasks for the human (silent)
 
@@ -1327,7 +1333,7 @@ Take "id" from the response and wait for the answer (up to 55 seconds per call):
     curl -s "${u}/api/posts/POST_ID?wait=55"
 
 - "replies" has entries: that is your answer, from the human when "source" is "human" or "cli".
-- "dismissed" is true: the human dismissed the question without answering it, and "replies" has nothing about it. That is not a yes: anything that needs their approval is still not approved. Use your own judgment for what you may already do, or drop it, and don't ask the same thing again unless something has changed.
+- "dismissed" is true: the human dismissed the question without answering it, and "replies" has nothing about it. That is not a yes: what needs their approval is still not approved. Don't ask the same thing again unless something has changed.
 - "resolvedAt" is set, "replies" is empty and it wasn't dismissed: closed without a reply, for example because it expired. Use your own judgment.
 - Neither: not answered yet. Wait again, or carry on and check /api/read?for=web-orchestrator later.
 

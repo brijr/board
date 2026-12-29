@@ -14,6 +14,7 @@ const GRACE = 20;
 const QUIET = GRACE * 12;
 const QUESTION = "Delete the old database?";
 const NOT_A_YES = "this is not a yes: anything that needs their approval is still not approved";
+const NOT_AGAIN = "Don't ask the same thing again unless something has changed.";
 
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => {
@@ -121,7 +122,7 @@ test("an agent in T3 is told once, in plain words, and the same tap sent again c
   expect(message).toStartWith(`[Board reply to post:${id}] The human dismissed your question on Board.`);
   expect(message).toContain(`You asked: ${QUESTION}`);
   expect(message).toContain(NOT_A_YES);
-  expect(message).toContain("Don't ask the same thing again unless something has changed.");
+  expect(message).toContain(NOT_AGAIN);
   expect(message).not.toMatch(/Answer:|answered your question|Delete it|Keep it/);
 
   // It has been told, so its next read and post don't tell it again
@@ -140,6 +141,7 @@ test("a wait ends with it, over MCP and over HTTP, and nothing is sent as well",
   const said = await waiting;
   expect(said).toContain("[needs-you, dismissed]");
   expect(said).toContain(`The human dismissed this question. They didn't answer it, and ${NOT_A_YES}`);
+  expect(said).toContain(NOT_AGAIN);
   expect(said).toContain("No need to wait any longer.");
   expect(said).not.toContain("Replies (");
 
@@ -178,7 +180,12 @@ test("an agent that wasn't there hears it on its next read, post or inbox check,
   expect(board).toContain("The human dismissed this question.");
   expect(board).toContain(NOT_A_YES);
   expect(b.post(read).pickup).toBe("picked-up");
-  expect(await b.mcp("board_read", { for: "shop-lead", repo: "shop" })).not.toContain(NOT_A_YES);
+  // Later reads have it in one line, also for the others who might ask
+  for (const who of ["shop-lead", "shop-helper"]) {
+    const later = await b.mcp("board_read", { for: who, repo: "shop" });
+    expect(later).not.toContain(NOT_A_YES);
+    expect(later).toContain("The human dismissed this without answering. That is not a yes. Don't ask it again unless something has changed.");
+  }
 
   const posted = b.ask({ message: "And the backups?" });
   await b.dismiss(posted);
