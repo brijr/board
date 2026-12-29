@@ -9,7 +9,7 @@ It is Board's own server and page, built from this repo, so it changes when Boar
 Every visitor has a board of their own, in memory, which nobody else can reach. In a browser a cookie says whose it is. The iPhone app makes up an address of its own, `<32 letters and digits>-demo.board.systems`, because its widget and its Share menu don't share cookies with its page.
 
 - **It starts over every hour**, counted from the first visit. Until then, what a visitor changed is kept so the board can be put away while nothing happens on it. Cloudflare deletes that by itself when the hour is over.
-- **A picture somebody sends is never kept.** Only its kind and size are noted.
+- **A picture somebody sends is never kept.** Only its kind, its size and the name made from it are noted, until the hour is over.
 - **The visitor's own browser** keeps the board as they last saw it, their settings for that device and what they haven't sent, as it does with any Board, until they clear its data.
 - **Nothing leaves it.** What runs a visitor's board can't call any address, sends no notifications, and refuses everything that isn't on the list in `visit.ts`.
 - **Settings that have no use there** say what they are for on a board of your own.

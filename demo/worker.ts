@@ -6,7 +6,9 @@
  * (<something random>-demo.board.systems), since its widget and its Share menu don't share cookies with its page.
  */
 import "./bun";
+import { createHash } from "node:crypto";
 import pictures from "../dist/demo-site/pictures.json";
+import { MAX_IMAGE_BYTES, saysTooBig } from "../src/server/images";
 import { loadSqlite } from "./sqlite";
 import { MOST_BYTES, refuse, ROUND_MS, Visit } from "./visit";
 
@@ -36,7 +38,7 @@ const COOKIE = "visit";
 /** When it began, then what nobody can guess. */
 const ID = "[0-9a-z]{8}[0-9a-f]{24}";
 const PERSONAL = new RegExp(`^(${ID})-demo\\.`);
-/** A picture's kind and size are in its first part, and nothing here needs the rest. */
+/** A picture's kind and size are in its first part. The rest only counts for its name, and goes no further than here. */
 const START_OF_PICTURE = 512 * 1024;
 /** How long nothing has to happen before a board is put away, with somebody looking and without. */
 const QUIET_MS = 10_000;
@@ -99,7 +101,14 @@ export default {
     headers.delete("cookie");
     if (pathname === "/api/events" && req.method === "GET") return live(board, new Request(url, { headers }));
 
-    const body = req.body && (await startOf(req.body, pathname === "/api/images" ? START_OF_PICTURE : MOST_BYTES + 1));
+    headers.delete("x-picture");
+    let body: Uint8Array<ArrayBuffer> | null = null;
+    if (req.body && pathname === "/api/images") {
+      const picture = saysTooBig(req) ? null : await readPicture(req.body);
+      if (!picture) return refuse("Images can be up to 10 MB.", 413);
+      headers.set("x-picture", picture.name);
+      body = picture.start;
+    } else if (req.body) body = await startOf(req.body, MOST_BYTES + 1);
     const res = await board.fetch(new Request(url, { method: req.method, headers, body }));
     if (known) return res;
     const first = new Response(res.body, res);
@@ -118,24 +127,55 @@ function cookie(id: string, { protocol }: URL): string {
 
 /** The rest is never read. */
 async function startOf(stream: ReadableStream<Uint8Array>, most: number): Promise<Uint8Array<ArrayBuffer>> {
-  const parts: Uint8Array[] = [];
-  let size = 0;
+  const start = new Start(most);
   const reader = stream.getReader();
-  while (size < most) {
+  while (start.size < most) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value);
-    size += value.length;
+    start.add(value);
   }
   void reader.cancel().catch(() => {});
-  const all = new Uint8Array(Math.min(size, most));
-  let at = 0;
-  for (const part of parts) {
-    const fits = part.subarray(0, all.length - at);
-    all.set(fits, at);
-    at += fits.length;
+  return start.bytes;
+}
+
+/** Its first part, and what the app calls it, which comes from all of it (`imageId`). Null when it is too large. */
+async function readPicture(stream: ReadableStream<Uint8Array>): Promise<{ start: Uint8Array<ArrayBuffer>; name: string } | null> {
+  const start = new Start(START_OF_PICTURE);
+  const hash = createHash("sha256");
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { start: start.bytes, name: `img_${hash.digest("hex").slice(0, 20)}` };
+    start.add(value);
+    hash.update(value);
+    if (start.size > MAX_IMAGE_BYTES) {
+      void reader.cancel().catch(() => {});
+      return null;
+    }
   }
-  return all;
+}
+
+/** Holds on to the first bytes and counts them all. */
+class Start {
+  size = 0;
+  private parts: Uint8Array[] = [];
+
+  constructor(private most: number) {}
+
+  add(part: Uint8Array): void {
+    if (this.size < this.most) this.parts.push(part.slice(0, this.most - this.size));
+    this.size += part.length;
+  }
+
+  get bytes(): Uint8Array<ArrayBuffer> {
+    const all = new Uint8Array(Math.min(this.size, this.most));
+    let at = 0;
+    for (const part of this.parts) {
+      all.set(part, at);
+      at += part.length;
+    }
+    return all;
+  }
 }
 
 /**

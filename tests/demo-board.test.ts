@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { arrivals, publicPosts, reactions } from "../demo/public";
 import { MOST_BYTES, ROUND_MS, Visit } from "../demo/visit";
 import { drawPictures } from "../scripts/build-demo";
-import type { BoardState } from "../src/shared/types";
+import type { BoardState, SendTo } from "../src/shared/types";
 
 const url = "https://demo.board.example";
 const { pictures } = drawPictures();
@@ -129,5 +129,17 @@ describe("the board that anybody can try", () => {
     const kept = v.hub.db.db.query("SELECT length(data) AS bytes FROM images WHERE id = ?1").get(made.id);
     expect(kept).toEqual({ bytes: 0 });
     expect((await call(`/api/images/${made.id}`)).status).toBe(403);
+  });
+
+  test("a large picture goes to an agent by the name of all of it, though only its start gets here", async () => {
+    const { call } = visit();
+    const start = [...drawPictures().files.values()][0]!.slice(0, 200);
+    const name = "img_0123456789abcdef0123";
+    expect((await call("/api/images", "POST", start, { "x-picture": name })).status).toBe(201);
+    const { threads } = (await (await call("/api/t3/threads")).json()) as { threads: SendTo[] };
+    const send = (id: string, key: string) =>
+      call("/api/t3/action", "POST", { action: "send", host: threads[0]!.host, threadId: threads[0]!.id, images: [id], key });
+    expect((await send(name, "k3y000000000000000001")).status).toBe(200);
+    expect((await send("img_00000000000000000000", "k3y000000000000000002")).status).toBe(400);
   });
 });

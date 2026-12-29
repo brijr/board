@@ -155,7 +155,8 @@ export class Visit {
     const bytes = new Uint8Array(await req.arrayBuffer());
     const info = sniffImage(bytes);
     if (!info) return refuse("That isn't a PNG, JPEG, GIF or WebP image.", 400);
-    const image = this.hub.db.saveImage(bytes, info);
+    // Of a large one, only the first part gets here
+    const image = this.hub.db.saveImage(bytes, info, null, req.headers.get("x-picture") ?? undefined);
     this.db.query("UPDATE images SET data = x'' WHERE id = ?1").run(image.id);
     return json({ ...image, url: `${this.hub.boardUrl}/api/images/${image.id}` }, 201);
   }
