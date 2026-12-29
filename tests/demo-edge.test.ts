@@ -37,12 +37,18 @@ class Storage {
   deleteAll = async () => this.kept.clear();
 }
 
-/** One end of a socket hears what the other sends. */
+/** One end of a socket hears what the other sends, once it listens. */
 class Socket extends EventTarget {
   other!: Socket;
-  accept() {}
+  private early: string[] | null = [];
+  accept() {
+    const { early } = this;
+    this.early = null;
+    for (const data of early ?? []) this.other.send(data);
+  }
   send(data: string) {
-    this.other.dispatchEvent(new MessageEvent("message", { data }));
+    if (this.other.early) this.other.early.push(data);
+    else this.other.dispatchEvent(new MessageEvent("message", { data }));
   }
   close() {
     this.other.dispatchEvent(new Event("close"));
@@ -55,7 +61,9 @@ function demo({ perHome = 300, perBlock = 1000 } = {}) {
   const doorStorage = new Storage();
   const door = new Door({ storage: doorStorage });
   let isDoorThere = true;
+  let isDoorStuck = false;
   const visits: Visit[] = [];
+  const answers: Response[] = [];
 
   /** As often as it is asked, and never again within this test. */
   const limit = (most: number) => {
@@ -88,16 +96,20 @@ function demo({ perHome = 300, perBlock = 1000 } = {}) {
     VISITOR: {
       idFromName: (name) => ({ name }),
       get: (id) => ({
-        fetch: (req) => {
+        fetch: async (req) => {
           const there = boardOf((id as { name: string }).name);
           there.got.push(req);
-          return there.board.fetch(req);
+          const res = await there.board.fetch(req);
+          answers.push(res);
+          return res;
         },
       }),
     },
     DOOR: {
       idFromName: (name) => ({ name }),
-      get: () => ({ fetch: (req) => (isDoorThere ? door.fetch(req) : Promise.reject(new Error("overloaded"))) }),
+      get: () => ({
+        fetch: (req) => (isDoorStuck ? new Promise(() => {}) : isDoorThere ? door.fetch(req) : Promise.reject(new Error("overloaded"))),
+      }),
     },
     KEPT: {
       get: async (key) => (kv.get(key)?.slice().buffer as ArrayBuffer | undefined) ?? null,
@@ -120,8 +132,13 @@ function demo({ perHome = 300, perBlock = 1000 } = {}) {
     ask,
     boards,
     kv,
+    answers,
     doorStorage,
     doorIsGone: () => (isDoorThere = false),
+    doorIsStuck: () => (isDoorStuck = true),
+    /** The board while it is awake, and what is written down of what it cost. */
+    awake: (id: string) => (boards.get(id)?.board as unknown as { visit: Visit | null } | undefined)?.visit ?? null,
+    bill: (id: string) => boards.get(id)!.storage.kept.get("bill") as { spent: number; may: number },
     /** What is only in memory is lost, as when nothing happens for a while, or when Cloudflare ends it without a word. */
     evict: (id: string) => {
       const { board, storage, sockets } = boards.get(id)!;
@@ -146,6 +163,16 @@ const newId = () => Date.now().toString(36).padStart(8, "0") + (++n).toString(16
 /** From another home each time, in another provider's part of the net. */
 const elsewhere = (i: number) => `${1 + (i % 200)}.${Math.floor(i / 200) % 250}.${Math.floor(i / 50_000)}.1`;
 const pass = (ms: number) => setSystemTime(new Date(Date.now() + ms));
+/** A second takes 20 milliseconds. */
+function hurry(): void {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void, ms = 0) => real(run, ms / 50)) as typeof setTimeout;
+  stops.push(() => (globalThis.setTimeout = real));
+}
+const until = async (isSo: () => boolean) => {
+  for (let i = 0; i < 400 && !isSo(); i++) await Bun.sleep(5);
+  expect(isSo()).toBe(true);
+};
 
 describe("a request to the demo", () => {
   test("takes only what a page needs to say along to the board", async () => {
@@ -193,7 +220,12 @@ describe("a request to the demo", () => {
     expect(said.split("event: state").length).toBeLessThan(15);
     for (const path of ["/api/state", "/api/posts"]) await ask(path, { id, headers: { upgrade: "websocket" } });
     expect(boards.get(id)!.sockets).toHaveLength(1);
-    const more = await Promise.all(Array.from({ length: 10 }, () => ask("/api/events", { id })));
+    // Another page starts with the whole board too, also when nothing happens
+    const second = (await ask("/api/events", { id })).body!.getReader();
+    expect(new TextDecoder().decode((await second.read()).value)).toContain("Task no. 29.");
+    void second.cancel();
+    boards.get(id)!.sockets.pop();
+    const more = await Promise.all(Array.from({ length: 15 }, () => ask("/api/events", { id })));
     expect(more.filter(({ status }) => status === 429)).toHaveLength(6);
 
     // Whoever takes nothing of what comes is let go, before it fills the memory that everybody here shares
@@ -226,6 +258,159 @@ describe("a request to the demo", () => {
     expect((await ask("/api/tasks", { method: "PUT", body: "{}" })).status).toBe(403);
     expect(boards.size).toBe(0);
     expect(doorStorage.sql.exec("SELECT * FROM spent").toArray()).toEqual([]);
+  });
+});
+
+describe("a board is awake only for as long as it is counted", () => {
+  const WAIT = "/api/posts/post_demo44?wait=55&after=99";
+
+  test("nobody can ask it to wait, not with the first thing they ask either", async () => {
+    hurry();
+    const { ask, awake, bill } = demo();
+    for (const before of [["/api/state"], []]) {
+      const id = newId();
+      for (const path of before) await ask(path, { id });
+      const res = await ask(WAIT, { id });
+      expect([res.status, ((await res.json()) as { id: string }).id]).toEqual([200, "post_demo44"]);
+      await until(() => awake(id) === null);
+      expect(bill(id).spent).toBeLessThan(bill(id).may);
+    }
+  });
+
+  test("Board hears only what the page adds to an address", async () => {
+    const { ask, awake } = demo();
+    const id = newId();
+    const posts = async (search: string) => ((await (await ask(`/api/posts${search}`, { id })).json()) as { posts: Array<{ repo: string }> }).posts;
+    expect(await posts("?limit=2&anything=else")).toHaveLength(2);
+    const [{ repo }] = (await posts("")) as [{ repo: string }];
+    expect(new Set((await posts(`?repo=${repo}&limit=50`)).map((p) => p.repo))).toEqual(new Set([repo]));
+    // This would leave out everything
+    expect(((await (await ask("/api/state?repo=none&since=2100-01-01", { id })).json()) as { stream: unknown[] }).stream.length).toBeGreaterThan(5);
+    expect(awake(id)).not.toBeNull();
+  });
+
+  test("whatever takes too long is broken off, and so is what has no end", async () => {
+    hurry();
+    const { ask, awake, bill } = demo();
+    for (const slow of [
+      () => new Promise<Response>(() => {}),
+      async () => new Response(new ReadableStream({ cancel: () => void ended++ })),
+    ]) {
+      const id = newId();
+      await ask("/api/state", { id });
+      let signal: AbortSignal | undefined;
+      awake(id)!.handle = (req) => ((signal = req.signal), slow());
+      const res = await ask("/api/push", { id });
+      expect([res.status, await res.json()]).toEqual([503, { error: "That took too long. Try again." }]);
+      expect(signal!.aborted).toBe(true);
+      await until(() => awake(id) === null);
+      expect(bill(id).spent).toBeLessThan(bill(id).may);
+    }
+    expect(ended).toBe(1);
+  });
+  let ended = 0;
+
+  test("what takes a while is counted meanwhile, and ends when nothing is left for it", async () => {
+    hurry();
+    setSystemTime(new Date("2026-12-29T10:00:00Z"));
+    const { ask, awake, bill, doorStorage } = demo();
+    const id = newId();
+    await ask("/api/state", { id });
+    const visit = awake(id)!;
+    visit.handle = () => new Promise<Response>(() => {});
+    const res = ask("/api/push", { id });
+    await Bun.sleep(5);
+    // That costs more than it may at the beginning, and there is no more to have
+    doorStorage.sql.exec("UPDATE spent SET cost = ? WHERE who = 'day everybody'", MOST.day);
+    pass(40_000);
+    const { status, ...answer } = await res.then(async (r) => ({ status: r.status, ...((await r.json()) as object) }));
+    expect([status, answer]).toEqual([503, { error: "The demo is full right now. Try again later.", closed: true }]);
+    expect(awake(id)).toBeNull();
+    expect(bill(id).spent).toBeGreaterThan(40 * 1.6);
+    // Whatever was still going on there can't begin anything
+    const left = visit as unknown as { handle?: unknown; later(seconds: number, run: () => void): void; timers: Set<unknown> };
+    delete left.handle;
+    expect((await visit.live()).status).toBe(503);
+    left.later(0, () => {});
+    expect(left.timers.size).toBe(0);
+  });
+
+  test("it stops when it is put away, also when nothing can be saved", async () => {
+    hurry();
+    const { ask, awake, kv, bill } = demo();
+    const id = newId();
+    await ask("/api/tasks", { id, method: "POST", body: JSON.stringify({ title: "Water the plants", key: crypto.randomUUID() }) });
+    const visit = awake(id)!;
+    visit.save = () => {
+      throw new Error("Out of memory");
+    };
+    let stopped = 0;
+    const { stop } = visit;
+    visit.stop = () => (stopped++, stop.call(visit));
+    await until(() => awake(id) === null);
+    expect([stopped, kv.size]).toEqual([1, 0]);
+    expect(bill(id).spent).toBeLessThan(bill(id).may);
+    expect((await ask("/api/state", { id })).status).toBe(200);
+  });
+
+  test("a counter that never answers is a no", async () => {
+    hurry();
+    const { ask, awake, doorIsStuck } = demo();
+    const id = newId();
+    doorIsStuck();
+    for (const path of ["/", "/api/state", "/api/health"]) expect([path, (await ask(path, { id })).status]).toEqual([path, 503]);
+    expect(awake(id)).toBeNull();
+  });
+
+  test("nobody has to take an answer for the board to be done with it", async () => {
+    const { ask, answers } = demo();
+    const res = await ask("/api/state", { id: newId() });
+    expect(answers.map(({ bodyUsed }) => bodyUsed)).toEqual([true]);
+    expect(((await res.json()) as { stream: unknown[] }).stream.length).toBeGreaterThan(5);
+  });
+});
+
+describe("another website", () => {
+  const from = (site: string, mode: string, dest: string, more = {}) => ({ "sec-fetch-site": site, "sec-fetch-mode": mode, "sec-fetch-dest": dest, ...more });
+
+  test("can't use up the demo with its own visitors", async () => {
+    const { ask, boards, doorStorage } = demo({ perHome: 3, perBlock: 3 });
+    const origin = { origin: "https://other.example" };
+    for (const [path, headers, method = "GET"] of [
+      ["/", from("cross-site", "no-cors", "image")],
+      ["/", from("cross-site", "navigate", "iframe")],
+      ["/", from("cross-site", "no-cors", "embed")],
+      ["/", from("cross-site", "navigate", "document", origin), "POST"],
+      ["/api/state", from("cross-site", "no-cors", "image")],
+      ["/api/state", from("cross-site", "cors", "empty", origin)],
+      ["/api/events", from("cross-site", "cors", "empty", origin)],
+      ["/api/health", from("cross-site", "no-cors", "script")],
+      ["/api/tasks", from("cross-site", "no-cors", "empty", origin), "POST"],
+      ["/api/posts", { origin: "null" }, "POST"],
+    ] as Array<[string, Record<string, string>, string?]>) {
+      expect([path, headers, (await ask(path, { headers, method, body: method === "POST" ? "{}" : undefined })).status]).toEqual([path, headers, 403]);
+    }
+    expect(boards.size).toBe(0);
+    expect(doorStorage.sql.exec("SELECT * FROM spent").toArray()).toEqual([]);
+    // Nor what their home may ask for in a minute
+    expect((await ask("/")).status).toBe(200);
+  });
+
+  test("can have a link to it, and the app and the page can ask for everything", async () => {
+    const { ask } = demo();
+    for (const site of ["cross-site", "same-site", "none", "same-origin"]) {
+      expect((await ask("/", { headers: from(site, "navigate", "document") })).status).toBe(200);
+    }
+    // As the page's own service worker sends it
+    expect((await ask("/", { headers: from("same-origin", "navigate", "empty") })).status).toBe(200);
+    const id = newId();
+    const task = (headers: Record<string, string>) =>
+      ask("/api/tasks", { id, method: "POST", headers, body: JSON.stringify({ title: "Water the plants", key: crypto.randomUUID() }) });
+    expect((await ask("/api/state", { id, headers: from("same-origin", "cors", "empty") })).status).toBe(200);
+    expect((await task(from("same-origin", "cors", "empty", { origin: DEMO }))).status).toBe(201);
+    // The app says only where it is from
+    expect((await ask("/api/state", { id, headers: { origin: DEMO } })).status).toBe(200);
+    expect((await task({ origin: DEMO })).status).toBe(201);
   });
 });
 

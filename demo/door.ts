@@ -91,12 +91,24 @@ export interface DoorOf {
   get(id: object): { fetch(req: Request): Promise<Response> };
 }
 
+/** The longest that a board waits for anything, as it is awake for as long. */
+export const LONGEST_MS = 5_000;
+
+/** What comes of it, or an error when it takes too long. */
+export async function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("It took too long.")), LONGEST_MS)));
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 /** Whether a board may cost that much more, and then it counts. Without `takes` whether one more could be opened. No answer is a no. */
 export async function hasRoom(door: DoorOf, from: string, takes = 0): Promise<boolean> {
+  const over = new AbortController();
   try {
-    const req = new Request("https://door/", { headers: { "x-from": from, "x-takes": String(takes) } });
-    return (await door.get(door.idFromName("door")).fetch(req)).ok;
+    const req = new Request("https://door/", { headers: { "x-from": from, "x-takes": String(takes) }, signal: over.signal });
+    return (await inTime(door.get(door.idFromName("door")).fetch(req))).ok;
   } catch {
+    over.abort();
     return false;
   }
 }

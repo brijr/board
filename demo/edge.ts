@@ -1,9 +1,10 @@
 /** Where every request to the demo comes in: whose board it is for, and whether it may go there. */
 import { createHash } from "node:crypto";
 import { MAX_IMAGE_BYTES, saysTooBig } from "../src/server/images";
+import { rejectCrossSite } from "../src/server/origin";
 import { networks } from "../src/shared/networks";
 import { hasRoom } from "./door";
-import { ALONE, closed, MOST_BYTES, NOT_HERE, refuse, works } from "./visit";
+import { ALONE, closed, MOST_BYTES, NOT_HERE, refuse, whole, works } from "./visit";
 import { type CloudSocket, FULL, THERE, type VisitorEnv } from "./visitor";
 
 interface Limit {
@@ -58,6 +59,9 @@ async function answer(req: Request, env: Env): Promise<Response> {
 
   // The rest are files, which Cloudflare sends without asking here
   if (!isApi && pathname !== "/") return plain("Not found\n", 404);
+  // Before anything is counted, or another website could use up the demo with its own visitors
+  const elsewhere = whyElsewhere(req, url);
+  if (elsewhere) return refuse(elsewhere);
 
   const from = networks(req.headers.get("cf-connecting-ip") ?? "");
   const [home, block] = from;
@@ -100,11 +104,18 @@ async function answer(req: Request, env: Env): Promise<Response> {
     headers.set("x-picture", picture.name);
     body = picture.start;
   } else if (req.body) body = await startOf(req.body, MOST_BYTES + 1);
-  const res = await board.fetch(new Request(url, { method: req.method, headers, body }));
+  // All of it at once, since the board is awake until it has said everything
+  const res = await whole(await board.fetch(new Request(url, { method: req.method, headers, body })));
   if (known) return res;
   const first = new Response(res.body, res);
   first.headers.append("set-cookie", cookie(id, url));
   return first;
+}
+
+/** Why it isn't for what another website makes a browser send. A link may lead here, and to a page of its own. */
+function whyElsewhere(req: Request, url: URL): string | null {
+  const isInside = /^(iframe|frame|embed|object|fencedframe)$/.test(req.headers.get("sec-fetch-dest") ?? "");
+  return isInside ? "The demo only opens as a page of its own." : rejectCrossSite(req, url.origin);
 }
 
 const visitorOf = (req: Request) => new RegExp(`(?:^|;\\s*)(?:__Host-)?${COOKIE}=(${ID})(?:;|$)`).exec(req.headers.get("cookie") ?? "")?.[1];
@@ -176,7 +187,7 @@ async function live(board: ReturnType<Env["VISITOR"]["get"]>, req: Request): Pro
   req.headers.set("upgrade", "websocket");
   const res = await board.fetch(req);
   const socket = res.webSocket;
-  if (!socket) return res;
+  if (!socket) return whole(res);
   const encoder = new TextEncoder();
   let ping: ReturnType<typeof setInterval>;
   let isOver = false;

@@ -45,7 +45,7 @@ export const ALONE = { "x-frame-options": "DENY", "content-security-policy": "fr
 
 /** What works in the demo as it does on any board. */
 const WORKS: Array<[methods: string, path: RegExp]> = [
-  ["GET", /^\/api\/(state|events|posts|search|push|push\/waiting|access|t3\/threads)$/],
+  ["GET", /^\/api\/(state|events|posts|push|push\/waiting|access|t3\/threads)$/],
   ["GET", /^\/api\/(posts|sent)\/\w+$/],
   ["POST", /^\/api\/(posts|tasks|images|settings|always-yes|t3\/action)$/],
   ["POST", /^\/api\/posts\/\w+\/(replies|dismiss|resolve|todo|nudge)$/],
@@ -59,11 +59,40 @@ const WORKS: Array<[methods: string, path: RegExp]> = [
 export const works = (method: string, pathname: string): boolean =>
   WORKS.some(([methods, path]) => methods.split(" ").includes(method) && path.test(pathname));
 
+/** What the page adds to an address, and the app adds nothing. Board knows more than that, and could be asked to wait with it. */
+const ADDED: Record<string, string[]> = { "/api/posts": ["cursor", "limit", "q", "repo", "kind"] };
+
+/** The address without anything else. */
+function known(url: URL): URL {
+  const plain = new URL(url.pathname, url);
+  for (const name of ADDED[url.pathname] ?? []) {
+    const value = url.searchParams.get(name);
+    if (value !== null) plain.searchParams.set(name, value);
+  }
+  return plain;
+}
+
+/** All of an answer, so nothing stays open for somebody who takes it slowly. One without an end is broken off with the signal. */
+export async function whole(res: Response, signal?: AbortSignal): Promise<Response> {
+  if (!res.body) return res;
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const end = () => void reader.cancel().catch(() => {});
+  if (signal?.aborted) end();
+  signal?.addEventListener("abort", end);
+  const parts: Uint8Array[] = [];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new Response(parts.length > 0 ? Buffer.concat(parts) : null, res);
+    parts.push(value);
+  }
+}
+
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 export const refuse = (error: string, status = 403) => json({ error }, status);
 /** Nothing works any more for now. The page shows why, and doesn't ask again so soon. */
 export const closed = (error: string, status: number) => json({ error, closed: true }, status);
 export const A_LOT = "That's a lot for one demo. It starts over within the hour.";
+export const TOO_LONG = "That took too long. Try again.";
 export const NOT_HERE = "That doesn't work in the demo. It does on a Board of your own.";
 
 /** Whoever is here is the human. There are no devices to tell apart, so nothing has to be confirmed on one. */
@@ -85,6 +114,7 @@ export class Visit {
   private changes: number;
   private written: number;
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  private isStopped = false;
 
   constructor(opts: {
     /** Where the visitor sees it. */
@@ -148,9 +178,10 @@ export class Visit {
   }
 
   async handle(req: Request): Promise<Response> {
-    const url = new URL(req.url);
-    const { method } = req;
+    const url = known(new URL(req.url));
+    const { method, headers, signal } = req;
     if (!works(method, url.pathname)) return refuse(NOT_HERE);
+    if (this.isStopped) return refuse(TOO_LONG, 503);
     const elsewhere = rejectCrossSite(req, this.hub.boardUrl);
     if (elsewhere) return refuse(elsewhere);
     if (url.pathname === "/api/access") return json({ addresses: [], you: null, entries: [] } satisfies AccessState);
@@ -162,15 +193,17 @@ export class Visit {
       this.changed = true;
     }
     if (url.pathname === "/api/images") return this.lookAt(req);
+    let body: string | undefined;
     if (method !== "GET") {
       const text = await req.text();
       if (text.length > MOST_BYTES) return refuse("That is too long for the demo.", 413);
       const written = this.written + Buffer.byteLength(text);
       if (written > MOST_IN_ALL) return refuse(A_LOT, 429);
       this.written = written;
-      req = new Request(req.url, { method, headers: req.headers, body: withoutCallback(text) });
+      body = withoutCallback(text);
     }
-    return (await handleApiRequest(req, url, this.hub, async () => null, VISITOR)) ?? refuse(NOT_HERE);
+    const asked = new Request(url, { method, headers, body, signal });
+    return (await handleApiRequest(asked, url, this.hub, async () => null, VISITOR)) ?? refuse(NOT_HERE);
   }
 
   /** What Board keeps telling the page while it is open. Only the page gets it, so with the logos and with what is behind the links. */
@@ -210,7 +243,9 @@ export class Visit {
     return this.db.serialize();
   }
 
+  /** Nothing goes on after this. */
   stop(): void {
+    this.isStopped = true;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     this.hub.stop();
@@ -220,6 +255,7 @@ export class Visit {
   // ------------------------------------------------------------ the agents
 
   private later(seconds: number, run: () => void): void {
+    if (this.isStopped) return;
     const timer = setTimeout(() => {
       this.timers.delete(timer);
       this.changed = true;
