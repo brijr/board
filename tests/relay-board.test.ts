@@ -323,6 +323,9 @@ test("while the service is down Board tries again, until it is up or the questio
   expect(service.sent).toHaveLength(had + 1);
 });
 
+/** How many notifications it still has to send. One that is on its way isn't among them, and never sent again. */
+const owed = ({ db }: { db: { getSetting(name: string): string | null } }) => JSON.parse(db.getSetting("push-owed") || "[]").length as number;
+
 /** A board in a file, on which three questions were asked while the service was down. Then it stops. */
 async function stoppedWhileDown() {
   const dir = mkdtempSync(path.join(tmpdir(), "bodo-owed-"));
@@ -336,7 +339,7 @@ async function stoppedWhileDown() {
   service.sent.length = 0;
   service.down(true);
   const ids = [await b.ask("One?"), await b.ask("Two?"), await b.ask("Three?", { state: "blocked" })];
-  await until(() => service.asked >= 6);
+  await until(() => service.asked >= 6 && owed(b.hub) === 3);
   b.stop();
   const again = () => board({ relay: service.address }, file);
   const items = async () => (await Promise.all(service.sent.map(read))).filter((m) => m.title).map((m) => m.item).sort();
@@ -349,7 +352,7 @@ test("a question the service couldn't take goes there once after Board was start
   const first = again();
   let asked = service.asked;
   first.hub.tick();
-  await until(() => service.asked >= asked + 3);
+  await until(() => service.asked >= asked + 3 && owed(first.hub) === 3);
   first.stop();
 
   const second = again();
@@ -391,8 +394,7 @@ test("a phone that is gone is owed nothing", async () => {
   stops.push(() => said.mockRestore());
   service.down(true);
   await b.ask("One?");
-  await until(() => service.asked >= 2);
-  expect(JSON.parse(b.db.getSetting("push-owed")!)).toHaveLength(1);
+  await until(() => service.asked >= 2 && owed(b.hub) === 1);
   await b.call("DELETE", "/api/push/subscription", { endpoint: b.phones()[0] });
   await until(() => b.db.getSetting("push-owed") === "");
   const asked = service.asked;
