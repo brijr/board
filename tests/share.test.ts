@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { startBoardServer } from "../src/server";
+import { imageId } from "../src/server/image-files";
 import type { SendTo, T3ActionRequest, T3Thread } from "../src/shared/types";
+import clean from "./pictures/clean.json";
 import { png } from "./png";
 
 const stops: Array<() => void> = [];
@@ -121,4 +124,31 @@ test("a machine on the restricted listener can open what was sent to it, and not
   expect(link).toBe(`${b.scoped}/api/images/${theirs}.png`);
   expect((await fetch(link)).status).toBe(200);
   expect((await fetch(`${b.scoped}/api/images/${mine}.png`)).status).toBe(404);
+});
+
+test("a photo loses where it was taken, and an older app can still call it what it was", async () => {
+  const b = board();
+  const photo = new Uint8Array(readFileSync(new URL("./pictures/photo.jpg", import.meta.url)));
+  expect(await b.upload(photo)).toBe(clean["photo.jpg"]);
+  // The name an app gives it that sent it as it was
+  expect((await b.send({ images: [imageId(photo)], key: key(1) })).status).toBe(200);
+  const link = `${BOARD}/api/images/${clean["photo.jpg"]}.jpg`;
+  expect(b.sent[0]!.message).toBe(`A picture, to download and look at:\n${link}`);
+  const got = Buffer.from(await (await fetch(link.replace(BOARD, b.base))).arrayBuffer());
+  expect(imageId(got)).toBe(clean["photo.jpg"]);
+  expect(got.includes("SECRET")).toBe(false);
+  expect(b.db.getImage(imageId(photo))).toBeNull();
+
+  // The older name goes when the picture does
+  b.db.pruneOldImages(30, 24, new Date(Date.now() + 40 * 24 * 3_600_000));
+  expect(b.db.db.query("SELECT count(*) AS n FROM image_names").get()).toEqual({ n: 0 });
+});
+
+test("a damaged picture is turned down and not kept", async () => {
+  const b = board();
+  const body = readFileSync(new URL("./pictures/screenshot.png", import.meta.url)).subarray(0, 200);
+  const res = await fetch(`${b.base}/api/images`, { method: "POST", body, headers: { origin: b.base } });
+  expect(res.status).toBe(400);
+  expect(((await res.json()) as { error: string }).error).toStartWith("That picture is damaged");
+  expect(b.db.db.query("SELECT count(*) AS n FROM images").get()).toEqual({ n: 0 });
 });

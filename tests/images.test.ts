@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { cleanImage } from "../src/server/clean-image";
+import { imageId } from "../src/server/image-files";
 import { sniffImage } from "../src/server/images";
+import clean from "./pictures/clean.json";
 import { png } from "./png";
 
 test("reads the type and size from the bytes", () => {
@@ -28,3 +32,47 @@ test("refuses anything that isn't a picture we show", () => {
   expect(sniffImage(new Uint8Array())).toBeNull();
 });
 
+/**
+ * Drawn, with an invented place, owner and serial number wherever its kind has room for one, all marked
+ * SECRET. clean.json has what each is called afterwards, and ios/Tests/CleanTests.swift is held to it too.
+ */
+const picture = (name: string) => new Uint8Array(readFileSync(new URL(`./pictures/${name}`, import.meta.url)));
+const holds = (b: Uint8Array, ...words: string[]) => words.filter((word) => Buffer.from(b).includes(word));
+const onlyTurn = (turn: number) => Buffer.from([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, turn, 0, 0, 0, 0, 0, 0]);
+
+test.each(Object.entries(clean))("%s says nothing but what it looks like", (name, id) => {
+  const before = picture(name);
+  const after = cleanImage(before)!;
+  expect(imageId(after)).toBe(id);
+  expect(sniffImage(after)).toEqual(sniffImage(before));
+  expect(cleanImage(after)).toEqual(after);
+  if (name.startsWith("plain")) return expect(after).toEqual(before);
+  expect(holds(before, "SECRET")).toEqual(["SECRET"]);
+  expect(holds(after, "SECRET", "SECR", "GPS", "2001", "http", "8BIM", "mmod")).toEqual([]);
+});
+
+test("a turned picture stays the right way up, and its colours stay what they were", () => {
+  for (const [name, turn] of [["photo.jpg", 6], ["photo.webp", 6], ["print.jpg", 3], ["turned.png", 8]] as const) {
+    expect(Buffer.from(cleanImage(picture(name))!).includes(onlyTurn(turn))).toBe(true);
+  }
+  for (const name of ["photo.jpg", "photo.webp", "screenshot.png", "moving.png"]) {
+    expect(holds(cleanImage(picture(name))!, "acsp", "rXYZ", "rTRC")).toHaveLength(3);
+  }
+  expect(holds(cleanImage(picture("print.jpg"))!, "Adobe")).toHaveLength(1);
+});
+
+test("what moves keeps moving", () => {
+  const count = (b: Uint8Array, word: string) => Buffer.from(b).toString("latin1").split(word).length - 1;
+  expect(count(cleanImage(picture("moving.webp"))!, "ANMF")).toBe(3);
+  expect(count(cleanImage(picture("moving.png"))!, "fcTL")).toBe(3);
+  const gif = cleanImage(picture("moving.gif"))!;
+  expect(count(gif, "\x21\xf9\x04")).toBe(3);
+  expect(count(gif, "NETSCAPE2.0\x03\x01")).toBe(1);
+});
+
+test("one that is cut off in the middle can't be cleaned", () => {
+  for (const [name, at] of [["photo.jpg", 300], ["screenshot.png", 200], ["moving.gif", 900], ["photo.webp", 500]] as const) {
+    expect(cleanImage(picture(name).slice(0, at))).toBeNull();
+  }
+  expect(cleanImage(new Uint8Array())).toBeNull();
+});

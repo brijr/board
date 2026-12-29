@@ -149,6 +149,10 @@ targets:
       - Shared
       - path: Widget
         excludes: [BoardWidget.swift]
+      # As a folder, or Xcode packs the PNGs anew
+      - path: ../tests/pictures
+        type: folder
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: $(BODO_BUNDLE_ID).tests
       GENERATE_INFOPLIST_FILE: YES

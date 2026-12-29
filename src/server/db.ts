@@ -299,6 +299,11 @@ export class BoardDb {
         image_id TEXT PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
         sent_at TEXT NOT NULL
       );
+      -- What a picture was called before Board took out more than its looks. An app that didn't do so itself says this
+      CREATE TABLE IF NOT EXISTS image_names (
+        name TEXT PRIMARY KEY,
+        image_id TEXT NOT NULL REFERENCES images(id) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS replies (
         id TEXT PRIMARY KEY,
         post_id TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -2537,8 +2542,8 @@ export class BoardDb {
     }));
   }
 
-  /** Stores an image, once per picture: the same bytes get the same ID. */
-  saveImage(bytes: Uint8Array, info: ImageInfo, scope?: string | null): PostImage {
+  /** Stores an image, once per picture: the same bytes get the same ID. It can be found as `alsoAs` too. */
+  saveImage(bytes: Uint8Array, info: ImageInfo, scope?: string | null, alsoAs?: string): PostImage {
     const id = imageId(bytes);
     // The file first: a row must never point to a picture that isn't there
     this.imageFiles?.write({ id, mime: info.mime }, bytes);
@@ -2553,6 +2558,7 @@ export class BoardDb {
         .query(`INSERT OR IGNORE INTO image_scopes (image_id, scope) VALUES (?1, ?2)`)
         .run(id, cleanScope);
     }
+    if (alsoAs && alsoAs !== id) this.db.query(`INSERT OR REPLACE INTO image_names (name, image_id) VALUES (?1, ?2)`).run(alsoAs, id);
     return { id, width: info.width, height: info.height };
   }
 
@@ -2646,8 +2652,10 @@ export class BoardDb {
       throw new UnknownImageError(`at most ${MAX_IMAGES_PER_POST} images per post (got ${unique.length}).`);
     }
     return unique.map((id) => {
-      const row = this.db.query(`SELECT id, width, height FROM images WHERE id = ?1`).get(id) as PostImage | null;
-      if (!row || (policy && !this.isImageInScope(id, policy))) {
+      const row = this.db
+        .query(`SELECT id, width, height FROM images WHERE id = coalesce((SELECT image_id FROM image_names WHERE name = ?1), ?1)`)
+        .get(id) as PostImage | null;
+      if (!row || (policy && !this.isImageInScope(row.id, policy))) {
         throw new UnknownImageError(
           `no uploaded image \`${id}\`. Upload it first: POST the file's bytes to /api/images, then pass the \`id\` it returns.`
         );

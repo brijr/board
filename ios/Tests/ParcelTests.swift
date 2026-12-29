@@ -232,18 +232,18 @@ struct ShrinkTests {
         return file
     }
 
-    @Test func `a screenshot goes as it is, under the name Board gives it`() throws {
+    @Test func `a screenshot keeps every pixel, under the name Board gives it`() throws {
         let file = try made(1320, 2868, .png)
         let picture = try Shrink(file).write(to: folder)
         let data = try Data(contentsOf: folder.appending(path: picture.file))
-        #expect(data == (try Data(contentsOf: file)))
+        #expect(data == (try Clean.picture(Data(contentsOf: file))))
         #expect(picture.file.hasSuffix(".png"))
         #expect(picture.id == "img_" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(20))
     }
 
     @Test func `what Board doesn't take becomes a JPEG, and a large one gets smaller`() throws {
         let picture = try Shrink(made(4032, 3024, .heic)).write(to: folder)
-        #expect(picture.file.hasSuffix(".jpg"))
+        #expect(picture.file.hasSuffix(".jpeg"))
         let made = try Shrink(folder.appending(path: picture.file))
         #expect((made.width, made.height) == (2016, 1512))
     }

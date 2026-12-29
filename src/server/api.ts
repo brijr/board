@@ -26,6 +26,8 @@ import type {
 import { normalizeHookEvents, VALID_HOOK_EVENTS } from "./db";
 import { byHuman, taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
+import { cleanImage } from "./clean-image";
+import { imageId } from "./image-files";
 import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
 import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, quietNote, sawResultsByRead, showsReply } from "./mcp";
@@ -184,17 +186,20 @@ export async function handleApiRequest(
     if (bytes.length > MAX_IMAGE_BYTES) return json({ error: "Images can be up to 10 MB." }, 413);
     const info = sniffImage(bytes);
     if (!info) return badRequest("That isn't a PNG, JPEG, GIF or WebP image.");
-    const image = hub.db.saveImage(bytes, info, scope?.policy.name);
+    const clean = cleanImage(bytes);
+    if (!clean) return badRequest("That picture is damaged, so what is hidden in it can't be taken out. Take a screenshot of it and send that.");
+    // An older app calls it by what was in it before
+    const image = hub.db.saveImage(clean, info, scope?.policy.name, imageId(bytes));
     return json({ ...image, url: `${effectiveBoardUrl}/api/images/${image.id}` }, 201);
   }
 
   const imageMatch = pathname.match(/^\/api\/images\/(img_[a-f0-9]{20})(?:\.(?:png|jpg|gif|webp))?$/);
   if (imageMatch && req.method === "GET") {
-    const imageId = imageMatch[1]!;
-    if (scope && !hub.db.isImageInScope(imageId, scope.policy)) {
+    const id = imageMatch[1]!;
+    if (scope && !hub.db.isImageInScope(id, scope.policy)) {
       return json({ error: "No such image." }, 404);
     }
-    const image = hub.db.getImage(imageId);
+    const image = hub.db.getImage(id);
     if (!image) return json({ error: "No such image." }, 404);
     return new Response(image.data as Uint8Array<ArrayBuffer>, {
       headers: {
