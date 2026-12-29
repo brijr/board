@@ -44,8 +44,10 @@ const QUIET_MS = 3_000;
 const ALONE_MS = 1_000;
 /** Cloudflare doesn't keep anything for less than a minute. */
 const LEAST_KEPT_MS = 60_000;
-/** Pages and widgets that listen at the same time. */
-const MOST_STREAMS = 20;
+/** Pages that are open at the same time. */
+const MOST_STREAMS = 5;
+/** How often each of them gets the whole board, at most. Only the newest one matters. */
+const EVERY_MS = 300;
 /** Asks whether there is a board already, without opening it. */
 export const THERE = "/there";
 
@@ -178,11 +180,36 @@ export class VisitorsBoard {
     const reader = (res.body as ReadableStream<Uint8Array>).getReader();
     this.streams.set(socket, reader);
     const decoder = new TextDecoder();
+    let newest = "";
+    let sentAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const send = (text: string) => {
+      try {
+        if (text) socket.send(text);
+      } catch {
+        void reader.cancel().catch(() => {});
+      }
+    };
+    const sendNewest = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      send(newest);
+      newest = "";
+      sentAt = Date.now();
+    };
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) return;
-        socket.send(decoder.decode(value, { stream: true }));
+        if (done) return sendNewest();
+        const said = decoder.decode(value, { stream: true });
+        if (!said.startsWith("event: state\n")) {
+          send(said);
+          continue;
+        }
+        newest = said;
+        const wait = sentAt + EVERY_MS - Date.now();
+        if (wait <= 0) sendNewest();
+        else timer ??= setTimeout(sendNewest, wait);
       }
     } catch {
       void reader.cancel().catch(() => {});

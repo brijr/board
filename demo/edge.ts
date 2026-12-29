@@ -27,6 +27,8 @@ const START_OF_PICTURE = 512 * 1024;
 const PASSED_ON = ["accept", "content-type", "origin", "sec-fetch-mode", "sec-fetch-site"];
 /** The page takes a stream that says nothing for lost. */
 const PING_MS = 25_000;
+/** How much may wait for somebody who doesn't take it. That is several boards with all that fits on them. */
+const MOST_BEHIND = 4 * 1024 * 1024;
 
 const newId = () =>
   Date.now().toString(36).padStart(8, "0") + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -177,9 +179,11 @@ async function live(board: ReturnType<Env["VISITOR"]["get"]>, req: Request): Pro
   if (!socket) return res;
   const encoder = new TextEncoder();
   let ping: ReturnType<typeof setInterval>;
-  const stream = new ReadableStream({
+  let isOver = false;
+  const source: UnderlyingDefaultSource<Uint8Array> = {
     start(controller) {
       const end = () => {
+        isOver = true;
         clearInterval(ping);
         try {
           controller.close();
@@ -187,17 +191,28 @@ async function live(board: ReturnType<Env["VISITOR"]["get"]>, req: Request): Pro
           // It was closed from the other side
         }
       };
-      socket.addEventListener("message", ({ data }) => controller.enqueue(encoder.encode(String(data))));
+      socket.addEventListener("message", ({ data }) => {
+        if (isOver) return;
+        controller.enqueue(encoder.encode(String(data)));
+        if (controller.desiredSize! > -MOST_BEHIND) return;
+        // The page comes back by itself, and gets the board as it is then
+        isOver = true;
+        clearInterval(ping);
+        socket.close();
+        controller.error(new Error("Too far behind."));
+      });
       socket.addEventListener("close", end);
       socket.addEventListener("error", end);
       ping = setInterval(() => controller.enqueue(encoder.encode(": ping\n\n")), PING_MS);
       socket.accept();
     },
     cancel() {
+      isOver = true;
       clearInterval(ping);
       socket.close();
     },
-  });
+  };
+  const stream = new ReadableStream(source, new ByteLengthQueuingStrategy({ highWaterMark: 0 }));
   return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform" } });
 }
 

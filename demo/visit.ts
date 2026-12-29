@@ -25,6 +25,8 @@ export const ROUND_MS = 60 * 60_000;
 const MOST_CHANGES = 400;
 /** The longest thing to write is a task's instructions. */
 export const MOST_BYTES = 48 * 1024;
+/** In all. Every open page gets the whole board whenever something changes, and a board has only so much memory. */
+export const MOST_IN_ALL = 128 * 1024;
 /** Where in the database the rest of a visit is. */
 const REST = "demo";
 
@@ -61,6 +63,7 @@ const json = (data: unknown, status = 200) => Response.json(data, { status, head
 export const refuse = (error: string, status = 403) => json({ error }, status);
 /** Nothing works any more for now. The page shows why, and doesn't ask again so soon. */
 export const closed = (error: string, status: number) => json({ error, closed: true }, status);
+export const A_LOT = "That's a lot for one demo. It starts over within the hour.";
 export const NOT_HERE = "That doesn't work in the demo. It does on a Board of your own.";
 
 /** Whoever is here is the human. There are no devices to tell apart, so nothing has to be confirmed on one. */
@@ -80,6 +83,7 @@ export class Visit {
   private db: Database;
   private t3: PretendT3;
   private changes: number;
+  private written: number;
   private timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(opts: {
@@ -113,8 +117,9 @@ export class Visit {
     });
     // There are no folders to look in. Like the pictures, each logo is a file next to the page
     this.hub.logos.of = (root) => opts.logos[root.split("/").at(-1)!] ?? null;
-    const kept = opts.saved ? (JSON.parse(board.getSetting(REST)!) as { t3: T3Now; changes: number }) : null;
+    const kept = opts.saved ? (JSON.parse(board.getSetting(REST)!) as { t3: T3Now; changes: number; written: number }) : null;
     this.changes = kept?.changes ?? 0;
+    this.written = kept?.written ?? 0;
     this.t3 = new PretendT3(this.hub, kept?.t3 ?? PretendT3.begin([...threads, ...idleThreads], [], opts.since), {
       onSent: (thread, text) => this.wasSent(thread, text),
       onStarted: (thread) => this.wasStarted(thread),
@@ -152,7 +157,7 @@ export class Visit {
     // The app and the page always say where they are from, and an agent has nothing to do here
     if (method !== "GET" && !req.headers.has("origin")) return refuse("Agents can't join the demo. They can join a Board of your own.");
     if (method !== "GET") {
-      if (this.changes >= MOST_CHANGES) return refuse("That's a lot for one demo. It starts over within the hour.", 429);
+      if (this.changes >= MOST_CHANGES) return refuse(A_LOT, 429);
       this.changes++;
       this.changed = true;
     }
@@ -160,6 +165,9 @@ export class Visit {
     if (method !== "GET") {
       const text = await req.text();
       if (text.length > MOST_BYTES) return refuse("That is too long for the demo.", 413);
+      const written = this.written + Buffer.byteLength(text);
+      if (written > MOST_IN_ALL) return refuse(A_LOT, 429);
+      this.written = written;
       req = new Request(req.url, { method, headers: req.headers, body: withoutCallback(text) });
     }
     return (await handleApiRequest(req, url, this.hub, async () => null, VISITOR)) ?? refuse(NOT_HERE);
@@ -197,7 +205,7 @@ export class Visit {
 
   /** Everything there is, to go on from in the same hour. */
   save(): Uint8Array {
-    this.hub.db.setSetting(REST, JSON.stringify({ t3: this.t3.now, changes: this.changes }));
+    this.hub.db.setSetting(REST, JSON.stringify({ t3: this.t3.now, changes: this.changes, written: this.written }));
     this.changed = false;
     return this.db.serialize();
   }

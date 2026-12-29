@@ -181,10 +181,25 @@ describe("a request to the demo", () => {
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let said = "";
     while (!said.includes("event: state")) said += (await reader.read()).value;
+    // Many changes at once don't all come one by one, and what comes last is right
+    said = "";
+    const add = (i: number) => ask("/api/tasks", { id, method: "POST", body: JSON.stringify({ title: `Task no. ${i}.`, key: crypto.randomUUID() }) });
+    for (let i = 0; i < 30; i++) expect((await add(i)).status).toBe(201);
+    while (!said.includes("Task no. 29.")) said += (await reader.read()).value;
+    expect(said.split("event: state").length).toBeLessThan(15);
     for (const path of ["/api/state", "/api/posts"]) await ask(path, { id, headers: { upgrade: "websocket" } });
     expect(boards.get(id)!.sockets).toHaveLength(1);
-    const more = await Promise.all(Array.from({ length: 25 }, () => ask("/api/events", { id })));
+    const more = await Promise.all(Array.from({ length: 10 }, () => ask("/api/events", { id })));
     expect(more.filter(({ status }) => status === 429)).toHaveLength(6);
+
+    // Whoever takes nothing of what comes is let go, before it fills the memory that everybody here shares
+    const lazy = boards.get(id)!.sockets.at(-1)!;
+    let closed = 0;
+    lazy.addEventListener("close", () => closed++);
+    for (let i = 0; i < 100 && closed === 0; i++) lazy.send("x".repeat(100_000));
+    expect(closed).toBe(1);
+    const last = more.filter(({ status }) => status === 200).at(-1)!.body!.getReader();
+    expect(await last.read().then(() => "went on", () => "broken off")).toBe("broken off");
     for (const { body } of [...more, res]) void (body?.locked ? reader.cancel() : body?.cancel());
   });
 
