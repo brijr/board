@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         await app.alerts.heard(info)
         await app.answers.flush()
         await parcels.flush()
+        await app.alerts.renew()
         return .newData
     }
 

@@ -10,13 +10,16 @@ final class Alerts {
 
     private var server: Board? { Store.board.map { Board(url: $0) } }
     private var registering: [CheckedContinuation<String, any Error>] = []
+    private let passes = Relay.ours.map { Passes(relay: $0) }
+    /// The service that this board's notifications go through, or nil when Board sends them to Apple itself.
+    private(set) var through: String?
 
     /// Nil until it has been asked for once.
     private var wanted: Bool? {
         get { Store.defaults.object(forKey: "alerts") as? Bool }
         set { Store.defaults.set(newValue, forKey: "alerts") }
     }
-    /// What Apple calls this phone, and Board too.
+    /// What Board calls this phone: what Apple calls it, or the pass it has.
     private var endpoint: String? {
         get { Store.defaults.string(forKey: "endpoint") }
         set { Store.defaults.set(newValue, forKey: "endpoint") }
@@ -26,7 +29,13 @@ final class Alerts {
 
     /// Whether they are on. Turns them on the first time, and says so to Board again every other time.
     func check(showQuestion: Bool) async -> Bool {
-        guard wanted != false else { return false }
+        // Without a connection some may still have to go back
+        Task { await passes?.returnAll() }
+        guard wanted != false else {
+            // So the page can say it before they are turned on
+            if let server { _ = try? await way(from: server) }
+            return false
+        }
         do {
             try await turnOn(showQuestion: showQuestion)
             return true
@@ -39,9 +48,7 @@ final class Alerts {
     func turnOn(showQuestion: Bool) async throws {
         guard let server else { return }
         Store.showsQuestion = showQuestion
-        guard try await server.reachesApp() else {
-            throw Failure(errorDescription: "Board has no key from Apple yet. Its README says how to give it one.")
-        }
+        let passes = try await way(from: server)
         let center = UNUserNotificationCenter.current()
         let before = await center.notificationSettings().authorizationStatus
         guard try await center.requestAuthorization(options: [.alert, .sound, .badge]) else {
@@ -52,21 +59,56 @@ final class Alerts {
             }
             throw Failure(errorDescription: "Notifications are off for Board in this iPhone’s Settings.")
         }
-        let endpoint = "apple:\(try await register())"
+        let token = try await register()
+        let topic = Bundle.main.bundleIdentifier ?? ""
+        let endpoint = if let passes { "relay:\(try await passes.pass(for: token, topic: topic))" } else { "apple:\(token)" }
         let keys = try PushKeys.savedOrNew()
         try await server.subscribe(
             Board.Phone(
                 endpoint: endpoint,
-                topic: Bundle.main.bundleIdentifier,
+                topic: topic,
                 keys: .init(p256dh: keys.publicKey.base64URL, auth: keys.auth.base64URL),
                 showQuestion: showQuestion
             ))
         self.endpoint = endpoint
         wanted = true
+        // Board got a key of its own
+        if passes == nil { giveBackPass() }
+    }
+
+    /// Nil when Board sends to Apple itself. Throws when it can't send to this copy of the app.
+    private func way(from server: Board) async throws -> Passes? {
+        let push = try await server.push()
+        if let passes, passes.relay.isAt(push.relay) {
+            through = passes.relay.host
+            return passes
+        }
+        through = nil
+        if push.app == true { return nil }
+        throw Failure(
+            errorDescription: passes == nil
+                ? "Board has no key from Apple yet. Its README says how to give it one."
+                : "Board on your computer can’t send to this app. Update it there first. If it is up to date, notifications for the app were turned off there."
+        )
+    }
+
+    /// Somebody who answers on the Lock Screen may not open the app for months, and a pass runs out.
+    func renew() async {
+        guard wanted == true, let passes, passes.isOld(),
+            await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+        else { return }
+        try? await turnOn(showQuestion: Store.showsQuestion)
+    }
+
+    private func giveBackPass() {
+        passes?.giveBack()
+        Task { await passes?.returnAll() }
     }
 
     func turnOff() async throws {
         wanted = false
+        // Works without Board too
+        giveBackPass()
         guard let server, let endpoint else { return }
         try await server.unsubscribe(Board.Phone(endpoint: endpoint))
     }
@@ -79,6 +121,11 @@ final class Alerts {
     /// The phone moves to another board, so this one stops sending to it.
     func forget(_ board: URL) {
         if wanted == true { wanted = nil }
+        through = nil
+        giveBackPass()
+        PushKeys.forget()
+        // Their answers would go to the new one
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         guard let endpoint else { return }
         Task { try? await Board(url: board).unsubscribe(Board.Phone(endpoint: endpoint)) }
     }

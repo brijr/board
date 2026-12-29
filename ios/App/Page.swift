@@ -78,7 +78,7 @@ final class Page: NSObject {
                 try await SavedPage.refresh(from: board)
             } catch {
                 if SavedPage.html == nil {
-                    let unreachable = "Check that Tailscale is on, on this iPhone, and that the computer Board runs on is awake."
+                    let unreachable = "Check that the computer Board runs on is awake. If you use Tailscale, it has to be on, on this iPhone."
                     problem = error is URLError ? unreachable : error.localizedDescription
                     return
                 }

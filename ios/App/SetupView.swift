@@ -76,18 +76,13 @@ struct SetupView: View {
         problem = nil
         Task {
             defer { checking = false }
-            var found = Board.Check.nothing
+            var answers: [Board.Check] = []
             for board in Board.addresses(from: address) {
-                switch await Board(url: board).check() {
-                case .board: return app.connect(to: board)
-                case .somethingElse: found = .somethingElse
-                case .nothing: break
-                }
+                let answer = await Board(url: board).check()
+                if answer == .board { return app.connect(to: board) }
+                answers.append(answer)
             }
-            problem =
-                found == .somethingElse
-                ? "Something answers there, but it isn’t Board."
-                : "Nothing answers there. Check that Tailscale is on, on this iPhone, and that the computer Board runs on is awake."
+            problem = Board.Check.best(of: answers).problem
         }
     }
 }

@@ -6,7 +6,7 @@ A Board with an Apple key of its own never uses it. Neither does one with `"rela
 
 ## How it works
 
-1. The phone gives this service the address Apple gave it. The service asks Apple whether that is a phone with this app, and hands out a **pass**: that same address, scrambled with a key that only this service has.
+1. Board tells the phone that it sends through here. The app only takes the one service it was built for, and gives it the address Apple gave the phone. The service asks Apple whether that is a phone with this app, and hands out a **pass**: that same address, scrambled with a key that only this service has.
 2. The phone gives the pass to its Board, together with a key of its own. Board never learns what Apple calls the phone.
 3. For a question, Board scrambles the words with the phone's key and sends them here with the pass.
 4. The service puts them under fixed words, "Has a question for you.", and gives them to Apple. The phone unscrambles what it gets and shows that instead. If it can't, the fixed words show.
@@ -60,12 +60,14 @@ rm secrets.json
 
 Later deploys leave the secrets alone: `bunx wrangler@4 deploy`. For another address, change `routes` in `wrangler.jsonc`, and put it in the config of the Boards that should use it.
 
+The app has to be built for it: `BODO_RELAY = push.board.systems` in `ios/Local.xcconfig`, for the copy that is signed by the team of that key and for no other. Without it a copy never talks to this service.
+
 To see whether Apple takes the key, ask for a pass for a phone that doesn't exist. `BadDeviceToken` is the good answer: Apple knows the key and not the phone.
 
 ```bash
 curl -s https://push.board.systems/v1/pass -d '{"token":"'$(printf 'a1%.0s' {1..32})'","topic":"com.yourname.board"}'
 ```
 
-Another `PASS_KEY` ends every pass at once. Each phone gets a new one when its app is opened the next time.
+Another `PASS_KEY` ends every pass at once. Each phone gets a new one within a day, when its app is opened.
 
 `wrangler dev` runs all of it except Apple, which only speaks HTTP/2 and wrangler on your computer doesn't. `bun test tests/relay.test.ts` runs it with a stand-in.

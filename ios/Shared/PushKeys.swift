@@ -65,6 +65,9 @@ extension PushKeys {
         return try? PushKeys(privateKey: data.prefix(32), auth: data.suffix(16))
     }
 
+    /// Nobody who sent to this phone so far can write on it anymore.
+    static func forget() { SecItemDelete(query as CFDictionary) }
+
     static func savedOrNew() throws -> PushKeys {
         if let saved = saved() { return saved }
         let keys = PushKeys()

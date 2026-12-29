@@ -26,17 +26,48 @@ struct Board: Sendable {
         }
     }
 
-    enum Check { case board, somethingElse, nothing }
+    enum Check: Int {
+        case insecure, nothing, somethingElse, needsKey, board
+
+        /// The answer to go by, when what was typed could mean more than one address. Without http in it, iOS
+        /// turning that down says nothing.
+        static func best(of answers: [Check]) -> Check { answers.max { $0.rawValue < $1.rawValue } ?? .nothing }
+
+        /// Why the app can't use that address, which is not about the app.
+        var problem: String? {
+            switch self {
+            case .board: nil
+            case .needsKey:
+                "That is Board, but on that network it wants a code, which this app can’t use yet. Use its Tailscale address here, or open it in Safari."
+            case .somethingElse: "Something answers there, but it isn’t Board."
+            case .insecure: "An iPhone only opens addresses with http on your own network or your tailnet. Use one with https."
+            case .nothing:
+                "Nothing answers there. Check the address, and that the computer Board runs on is awake. If you use Tailscale, it has to be on, on this iPhone."
+            }
+        }
+    }
 
     func check() async -> Check {
+        let answer: (Data, URLResponse)
+        do {
+            answer = try await session.data(for: request("api/health", wait: 10))
+        } catch {
+            return (error as? URLError)?.code == .appTransportSecurityRequiresSecureConnection ? .insecure : .nothing
+        }
+        return Self.check(answer.1, answer.0)
+    }
+
+    static func check(_ response: URLResponse, _ data: Data) -> Check {
         struct Health: Decodable {
             var ok: Bool
             var mcpUrl: String
         }
-        guard let (data, _) = try? await session.data(for: request("api/health", wait: 10)) else { return .nothing }
-        guard let health = try? JSONDecoder().decode(Health.self, from: data), health.ok, health.mcpUrl.hasSuffix("/mcp")
-        else { return .somethingElse }
-        return .board
+        if let health = try? JSONDecoder().decode(Health.self, from: data), health.ok, health.mcpUrl.hasSuffix("/mcp") { return .board }
+        // Other things have a sign-in too, so by its own words
+        if (response as? HTTPURLResponse)?.statusCode == 401, case .refused(let why) = heard(response, data), why.hasPrefix("Board needs a key") {
+            return .needsKey
+        }
+        return .somethingElse
     }
 
     // MARK: Answers
@@ -175,10 +206,16 @@ struct Board: Sendable {
         var showQuestion: Bool?
     }
 
-    /// Whether it has a key from Apple.
-    func reachesApp() async throws -> Bool {
-        struct Push: Decodable { var app: Bool? }
-        return try JSONDecoder().decode(Push.self, from: await data(for: request("api/push"))).app ?? false
+    struct Push: Decodable {
+        /// It has a key from Apple, for a copy that was signed by whoever made that key.
+        var app: Bool?
+        /// The service it sends through to the copy from TestFlight. Left out by a version from before that.
+        var relay: String?
+    }
+
+    /// How it sends to the app.
+    func push() async throws -> Push {
+        try JSONDecoder().decode(Push.self, from: await data(for: request("api/push")))
     }
 
     func subscribe(_ phone: Phone) async throws {

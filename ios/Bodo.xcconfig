@@ -2,6 +2,9 @@
 // cp Local.example.xcconfig Local.xcconfig
 BODO_BUNDLE_ID = com.example.bodo
 BODO_TEAM =
+// The service that sends to the copy from TestFlight, which can't send to one that you signed. Yours gets
+// its notifications straight from your computer, with a key you made (see the README)
+BODO_RELAY =
 
 #include? "Local.xcconfig"
 
