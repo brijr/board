@@ -258,6 +258,8 @@ describe("one tap soon after another on the same task", () => {
   let asked: string[];
   /** Whether a request gets there. */
   let connected: (path: string) => boolean;
+  /** How many requests are on their way. */
+  let underWay = 0;
 
   beforeEach(() => {
     running = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
@@ -272,7 +274,9 @@ describe("one tap soon after another on the same task", () => {
         if (!connected(path)) throw new TypeError("Load failed");
         const { message } = init.body ? JSON.parse(String(init.body)) : {};
         asked.push(message ?? path.split("/").at(-1));
-        return real(`${base}${path}`, { method: init.method, body: init.body, headers: { ...(init.headers as Record<string, string>), origin: base } });
+        underWay++;
+        return real(`${base}${path}`, { method: init.method, body: init.body, headers: { ...(init.headers as Record<string, string>), origin: base } })
+          .finally(() => underWay--);
       }) as unknown as typeof fetch),
     ];
     renderToString(createElement(() => ((page = useUndoableActions(() => {})), null)));
@@ -310,7 +314,11 @@ describe("one tap soon after another on the same task", () => {
     delete: (id: string) => send(id, { kind: "task", change: "delete", postId: id }),
   };
   beforeEach(() => acting.clear());
-  const later = () => Bun.sleep(UNDO_MS * 5);
+  /** Once the moment to undo is over, and all that went out then has been answered. */
+  const later = async () => {
+    await Bun.sleep(UNDO_MS * 5);
+    for (let quiet = 0; quiet < 10; await Bun.sleep(2)) quiet = underWay ? 0 : quiet + 1;
+  };
   const post = (id: string) => running.db.getPost(id);
   const said = (id: string) => post(id)!.replies.map((r) => r.message);
 
@@ -365,7 +373,8 @@ describe("one tap soon after another on the same task", () => {
 
   test("one that got stuck on its way doesn't come after it", async () => {
     const id = finished("shop-lead");
-    connected = (path) => !path.endsWith("/reopen");
+    // Nothing about it gets there, so it has given up by the time the next one goes
+    connected = (path) => !path.endsWith("/reopen") && !path.startsWith("/api/sent/");
     tap.putBack(id);
     const going = page.sendNow(checkId(id));
     tap.youDoIt(id);

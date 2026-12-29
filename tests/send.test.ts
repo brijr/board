@@ -34,6 +34,11 @@ afterEach(() => {
   for (const { id } of allNotices()) dropNotice(id);
 });
 
+async function until(what: () => unknown) {
+  for (let i = 0; i < 400; i++, await Bun.sleep(5)) if (what()) return;
+  throw new Error(`Never happened: ${what}`);
+}
+
 test("an answer goes out again under the same key when the connection drops", async () => {
   answers = [null, {}];
   const key = newSendKey();
@@ -78,18 +83,19 @@ test("the same words sent again are a new answer, also after one that may or may
   spies.push(spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => soon(run, 0)) as typeof setTimeout));
   let actions!: ReturnType<typeof useUndoableActions>;
   renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
-  const yes = async () => {
+  const yes = async (requests: number) => {
     asked = [];
     actions.send({ id: "t3stop:t1", label: "Sent", about: "", to, text: "yes", draftKey: "t1" });
+    await until(() => asked.length === requests);
     await Bun.sleep(50);
     return new Set(asked.flatMap((a) => a.body?.key ?? []));
   };
-  // Nothing is heard back from the first one, however often it is tried
-  const first = await yes();
+  // Nothing is heard back from the first one, however often it is tried, nor whether it arrived
+  const first = await yes(4);
   expect(asked.filter((a) => a.body)).toHaveLength(3);
   expect(first.size).toBe(1);
   answers = [{}];
-  const second = await yes();
+  const second = await yes(1);
   expect(asked).toHaveLength(1);
   expect([...second]).not.toEqual([...first]);
 });
@@ -101,7 +107,7 @@ test("words Board turned down stay on the page until you clear them", async () =
   renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
   answers = [{ status: 409, error: "This question is already closed." }];
   actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: "Only after\nthe backup", draftKey: "post:p1" });
-  await Bun.sleep(50);
+  await until(() => allNotices().some((n) => n.kind === "lost"));
   expect(allNotices()).toMatchObject([
     { kind: "lost", text: "Not sent", about: "shop: Ship it?", lost: { why: "This question is already closed.", words: "Only after\nthe backup", typed: true } },
   ]);
@@ -118,7 +124,7 @@ test("without a connection an answer is not called unsent: it is kept, words and
   renderToString(createElement(() => ((actions = useUndoableActions(() => {})), null)));
   const words = "Only after\nthe backup";
   actions.send({ id: "post:p1", label: "Sent", about: "shop: Ship it?", to, text: words, draftKey: "post:p1" });
-  await Bun.sleep(50);
+  await until(() => createOutbox(storage).all()[0]?.waiting);
 
   expect(allNotices()).toEqual([]);
   const [left] = createOutbox(storage).all();
@@ -128,7 +134,7 @@ test("without a connection an answer is not called unsent: it is kept, words and
 
   answers = [{ sent: false }];
   actions.undoWaiting(left!.key);
-  await Bun.sleep(50);
+  await until(() => createOutbox(storage).all().length === 0);
   expect(draftStore(ANSWER_DRAFTS).read()["post:p1"]).toBe(words);
   expect(createOutbox(storage).all()).toEqual([]);
   expect(asked.at(-1)!.path).toBe(`/api/sent/${left!.key}`);

@@ -28,9 +28,10 @@ function start() {
     }],
   });
   const sent: T3ActionRequest[] = [];
-  const t3 = { ok: true };
+  const t3 = { ok: true, hold: null as Promise<void> | null };
   hub.runT3Action = async (req) => {
     sent.push(req);
+    await t3.hold;
     return t3.ok ? { ok: true } : { ok: false, error: "asleep" };
   };
   const make = (extra: Partial<Post> = {}) =>
@@ -49,9 +50,12 @@ function start() {
 test("writing on a task reaches its agent and leaves the task open, until a reply finishes it", async () => {
   const b = start();
   const id = b.make();
+  let arrive!: () => void;
+  b.t3.hold = new Promise((done) => (arrive = done));
   await b.reply(id, "Which order is this for?");
   expect(b.post(id)).toMatchObject({ resolvedAt: null, pickup: "waiting" });
   expect(b.hub.getState().todos.map((t) => t.id)).toEqual([id]);
+  arrive();
   await Bun.sleep(GRACE * 3);
   expect(b.sent).toHaveLength(1);
   expect(b.sent[0]).toMatchObject({ action: "send", threadId: "t1" });
@@ -143,12 +147,16 @@ test("a hook that only hears about finished tasks is told when you did one, and 
   await Bun.sleep(GRACE * 3);
   expect(got).toHaveLength(0);
   await b.reply(task(), DONE, { resolve: true });
-  await Bun.sleep(GRACE * 3);
+  const heard = async (n: number) => {
+    for (const end = Date.now() + 3000; got.length < n && Date.now() < end; ) await Bun.sleep(5);
+    await Bun.sleep(GRACE * 3);
+  };
+  await heard(1);
   expect(got.map((g) => g.event)).toEqual(["todo_done"]);
   // One that hears every reply gets "You do it" as that
   await b.send("/api/hooks", { agent: "worker", url: `http://127.0.0.1:${receiver.port}/`, events: ["todo_done", "reply"] });
   await b.reply(task(), YOU_DO_IT, { resolve: true });
-  await Bun.sleep(GRACE * 3);
+  await heard(2);
   expect(got.map((g) => g.event)).toEqual(["todo_done", "reply"]);
 });
 
@@ -388,6 +396,9 @@ test("saving a question for later that was answered meanwhile leaves it answered
   const b = start();
   const id = b.make({ state: "needs-you", message: "Which plan?" });
   await b.reply(id, "Large", { resolve: true });
+  // Its agent gets the answer first, since that shows on the post too
+  await Bun.sleep(GRACE * 3);
+  expect(b.post(id).pickup).toBe("picked-up");
   const before = b.post(id);
   expect((await b.send(`/api/posts/${id}/todo`)).status).toBe(200);
   expect(b.post(id)).toEqual(before);

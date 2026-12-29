@@ -39,6 +39,8 @@ const tailnet = () => {
 
 /** A board on this computer that is also open to another network. Here that is a second port, where nobody is at home. */
 async function open(file = false) {
+  // Web hooks have made-up addresses, so no name server is asked about them
+  names({});
   const dir = mkdtempSync(path.join(os.tmpdir(), "board-access-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const webDir = path.join(dir, "web");
@@ -264,8 +266,13 @@ async function raw(base: string, ...sent: string[]): Promise<string> {
   socket.on("data", (data) => (got += data)).on("error", () => {});
   await once(socket, "connect");
   for (const text of sent) {
+    const [before, end] = [got.length, Date.now() + 2000];
     socket.write(text.replace(/\n/g, "\r\n"));
-    await Bun.sleep(60);
+    // An answer has come, and then nothing for twelve looks in a row
+    for (let quiet = 0, seen = before; quiet < 12 && Date.now() < end; quiet++) {
+      await Bun.sleep(5);
+      if (got.length === before || got.length > seen) [quiet, seen] = [0, got.length];
+    }
   }
   return got;
 }

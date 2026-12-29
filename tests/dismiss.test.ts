@@ -74,7 +74,12 @@ function start(extra: Partial<Parameters<typeof startBoardServer>[0]> = {}) {
     for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (await what()) return;
     throw new Error(`Never happened: ${what}`);
   };
-  return { ...running, base, work, call, mcp, sent, t3, threads, ask, seen, dismiss, answer, until, post: (id: string) => db.getPost(id)! };
+  /** Sends what waits for its time now. */
+  const due = () => {
+    db.db.exec("UPDATE deliveries SET next_at = 0 WHERE next_at IS NOT NULL");
+    threads("t1");
+  };
+  return { ...running, base, work, call, mcp, sent, t3, threads, ask, seen, dismiss, answer, until, due, post: (id: string) => db.getPost(id)! };
 }
 
 /** Somebody's webhook. */
@@ -339,14 +344,16 @@ test("one that was answered or closed in the meantime stays as it is", async () 
 });
 
 test("an answer after all takes its place", async () => {
-  const b = start();
+  const b = start({ deliveryGraceMs: 60_000 });
   const id = b.ask({ threadId: "t1" });
   await b.dismiss(id);
   // Before anybody was told
   expect((await b.answer(id, "Keep it", { seen: { replies: [], open: false } })).status).toBe(201);
   expect(b.post(id)).toMatchObject({ replies: [{ message: "Keep it" }], pickup: "waiting" });
   expect(b.post(id).dismissed).toBeUndefined();
+  b.due();
   await b.until(() => b.post(id).pickup === "picked-up");
+  b.due();
   await Bun.sleep(QUIET);
   expect(b.sent).toHaveLength(1);
   expect(b.sent[0]!.message).toContain("Answer: Keep it");

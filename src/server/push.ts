@@ -145,6 +145,7 @@ export class PushSender {
   private tidyMs: number;
   private tidying: ReturnType<typeof setTimeout> | undefined;
   private waiting: Waiting = { count: 0, open: [] };
+  private stopped = false;
 
   constructor(
     private db: BoardDb,
@@ -261,6 +262,7 @@ export class PushSender {
   }
 
   stop(): void {
+    this.stopped = true;
     clearTimeout(this.tidying);
   }
 
@@ -280,8 +282,11 @@ export class PushSender {
   ): Promise<string | null> {
     const app = isApp(sub);
     const endpointHost = app ? new URL(PRODUCTION).hostname : URL.canParse(sub.endpoint) ? new URL(sub.endpoint).hostname : "invalid";
-    const log = (status: number | null, error: string | null) =>
+    const log = (status: number | null, error: string | null) => {
+      // One that was still on its way when the board stopped can't be written down any more
+      if (this.stopped) return;
       this.db.logPush({ alertKey, endpointHost, status, ok: error === null, error: error?.slice(0, 500) ?? null });
+    };
     if (!app && !this.allowed(sub.endpoint)) {
       log(null, "Not a browser push service.");
       return "Not a browser push service.";

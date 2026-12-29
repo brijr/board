@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { BoardDb } from "../src/server/db";
 import { WAKES_PER_HOUR } from "../src/server/handoffs";
@@ -6,7 +6,10 @@ import { isDirectHumanMessage } from "../src/t3/reader";
 import type { HookEvent } from "../src/shared/types";
 import { cleanUp, GRACE, MIN, QUIET, receiver, start, tempDb } from "./agent-board";
 
-afterEach(cleanUp);
+afterEach(() => {
+  setSystemTime();
+  cleanUp();
+});
 
 const ALL: HookEvent[] = ["reply", "handoff", "todo_done", "thread_reply"];
 /** How often a text is in another. */
@@ -205,7 +208,7 @@ test("the human's reply tells the others in the thread, and says it is not for t
   const id = await b.ask();
   await b.reply(id, "builder", "The one in limits.ts");
   await b.reply(id, "watcher", "Or the other");
-  await b.until(() => b.to("lead").length === 1 && b.to("builder").length === 1);
+  await b.until(() => b.to("builder").length === 1 && b.waiting().length === 0);
   b.sent.length = 0;
 
   const res = await b.human(id, "Yes, merge it");
@@ -250,7 +253,10 @@ test("a burst of five is one message, in order, and one line about each particip
   const id = await b.ask();
   await b.reply(id, "watcher", "Here");
   await b.until(() => b.to("lead").length === 1);
+  // The clock stands still, so they come in close together however long it takes to send them
+  setSystemTime(Date.now());
   for (let i = 1; i <= 5; i++) await b.reply(id, "builder", `step ${i}`);
+  setSystemTime();
   await b.until(() => b.to("lead").length === 2 && hook.got.length === 1);
   await Bun.sleep(QUIET);
   expect(b.to("lead")).toHaveLength(2);
@@ -267,14 +273,15 @@ test("replies that keep coming don't hold a message back for more than fifteen g
   const b = start();
   for (const name of ["lead", "builder"]) b.agent(name);
   const id = await b.ask();
+  // The clock moves on by one grace for each, however long it takes to send them
   const from = Date.now();
-  for (let i = 0; b.to("lead").length === 0 && Date.now() - from < 3000; i++) {
-    await b.reply(id, "builder", `still here ${i}`);
-    await Bun.sleep(GRACE);
+  let graces = -1;
+  while (b.to("lead").length === 0 && graces < 60) {
+    setSystemTime(from + ++graces * GRACE);
+    await b.reply(id, "builder", `still here ${graces}`);
   }
   expect(b.to("lead")).toHaveLength(1);
-  expect(Date.now() - from).toBeGreaterThanOrEqual(GRACE * 14);
-  expect(Date.now() - from).toBeLessThan(GRACE * 60);
+  expect(graces).toBe(15);
 });
 
 test("a busy agent gets everything at once when its turn ends, and isn't steered", async () => {
@@ -300,8 +307,11 @@ test("a machine that can't be reached is tried again, and later replies go along
   b.t3.ok = false;
   await b.reply(id, "builder", "one");
   await b.until(() => b.to("lead").length === 1);
+  // Before the next try
+  setSystemTime(Date.now());
   await b.reply(id, "builder", "two");
   b.t3.ok = true;
+  setSystemTime();
   await b.until(() => b.to("lead").length === 2);
   await Bun.sleep(QUIET);
   expect(b.to("lead")).toHaveLength(2);
@@ -415,9 +425,11 @@ test("two agents that keep answering each other stop waking each other", async (
 });
 
 test("an agent that read the replies meanwhile isn't woken for them", async () => {
-  const b = start({ deliveryGraceMs: 60 });
+  const b = start();
   for (const name of ["lead", "builder"]) b.agent(name);
   const id = await b.ask();
+  // It isn't woken while it is busy, so it always reads them first
+  b.thread("t-lead", { runStatus: "running" });
   const reads: [string, () => Promise<unknown>][] = [
     ["reading the thread", () => b.mcp("board_reply", { post_id: id, author: "lead" })],
     ["board_read", () => b.mcp("board_read", { for: "Lead" })],
@@ -439,6 +451,7 @@ test("an agent that read the replies meanwhile isn't woken for them", async () =
   await b.reply(id, "builder", "last");
   await b.mcp("board_read", { for: "tester" });
   expect(b.waiting()).toHaveLength(1);
+  b.thread("t-lead", { runStatus: "idle" });
   await b.until(() => b.to("lead").length === 1);
   expect(b.to("lead")[0]).toContain("> last");
   expect(b.to("lead")[0]).not.toContain("> before");
@@ -457,6 +470,8 @@ test("with agents waking each other off, only what the human writes arrives, and
   b.sent.length = 0;
 
   b.thread("t-lead", { runStatus: "running" });
+  // The webhook would hear of it before the switch is turned otherwise
+  setSystemTime(Date.now());
   await b.reply(id, "builder", "from an agent");
   await b.human(id, "from the human");
   await b.http("POST", "/api/settings", { agentsWake: false }, { origin: b.base });
@@ -466,6 +481,7 @@ test("with agents waking each other off, only what the human writes arrives, and
   );
   // What was waiting doesn't come back with the switch
   b.hub.setAgentsWake(true);
+  setSystemTime();
   b.thread("t-lead", { runStatus: "idle" });
   await b.until(() => b.to("lead").length === 1 && hook.got.length === 1);
   await Bun.sleep(QUIET);
@@ -490,7 +506,7 @@ test("a scoped board stays closed both ways", async () => {
   const shared = await b.ask({ agent: "lead", host: "laptop", repo: "os" }, b.work);
   await b.reply(shared, "home", "From outside");
   await b.reply(shared, "home-hook", "Me too");
-  await b.until(() => b.to("lead").length === 1);
+  await b.until(() => b.to("lead").length > 0);
   expect(b.sent[0]).toMatchObject({ host: "laptop", scoped: true });
   expect(b.to("lead")[0]).toContain(`http://work.local/api/posts/${shared}`);
   const told = await b.reply(shared, "mate", "From inside", {}, b.work);

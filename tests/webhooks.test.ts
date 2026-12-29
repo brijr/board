@@ -62,6 +62,11 @@ function startHub() {
   return { ...running, base, req };
 }
 
+async function until(what: () => unknown, ms = 3000) {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (await what()) return;
+  throw new Error(`Never happened: ${what}`);
+}
+
 test("Standard Webhooks HMAC-SHA256 signing matches whsec_ spec", () => {
   const rawKey = Buffer.from("super-secret-signing-key-32bytes", "utf8");
   const secret = `whsec_${rawKey.toString("base64")}`;
@@ -208,14 +213,13 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
       { message: "Approve", author: "you", source: "human", resolve: true },
       { origin: hub.base }
     );
-    await Bun.sleep(GRACE * 2.5);
+    await until(() => hub.db.getPost(askPost.id)!.nudgedAt);
 
     const replyHits = receiver.received.filter((r) => r.body.event === "reply");
     expect(replyHits).toHaveLength(1);
     expect(replyHits[0]!.body.post.id).toBe(askPost.id);
     expect(replyHits[0]!.body.reply.message).toBe("Approve");
     expect(replyHits[0]!.body.text).toContain("Answer: Approve");
-    expect(hub.db.getPost(askPost.id)!.nudgedAt).toBeTruthy();
 
     // 2. Failed delivery sets deliveryFailed & canNudge, then nudge succeeds once healthy
     receiver.setFail(true);
@@ -234,10 +238,11 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
       { message: "Yes send it", author: "you", source: "human", resolve: true },
       { origin: hub.base }
     );
-    await Bun.sleep(GRACE * 2.5);
+    const inStream = (state: BoardState) => state.stream.find((p) => p.id === askPost2.id)!;
+    await until(() => inStream(hub.hub.getState()).deliveryFailed);
 
     const failedState = (await (await hub.req("GET", "/api/state")).json()) as BoardState;
-    const failedPost = failedState.stream.find((p) => p.id === askPost2.id)!;
+    const failedPost = inStream(failedState);
     expect(failedPost.deliveryFailed).toBe(true);
     expect(failedPost.canNudge).toBe(true);
     expect(failedState.hooks![0]!.lastError).toBeTruthy();
@@ -246,7 +251,7 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
     const nudgeRes = await hub.req("POST", `/api/posts/${askPost2.id}/nudge`, {});
     expect(nudgeRes.status).toBe(200);
     const recoveredState = (await (await hub.req("GET", "/api/state")).json()) as BoardState;
-    const recoveredPost = recoveredState.stream.find((p) => p.id === askPost2.id)!;
+    const recoveredPost = inStream(recoveredState);
     expect(recoveredPost.deliveryFailed).toBeUndefined();
     expect(recoveredPost.nudgedAt).toBeTruthy();
 
@@ -265,8 +270,9 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
         { origin: hub.base }
       )
     ).json()) as Post;
-    await Bun.sleep(40);
-    const handoffHits = receiver.received.filter((r) => r.body.event === "handoff");
+    const hits = (event: string) => receiver.received.filter((r) => r.body.event === event);
+    await until(() => hits("handoff").length > 0);
+    const handoffHits = hits("handoff");
     expect(handoffHits).toHaveLength(1);
     expect(handoffHits[0]!.body.post.id).toBe(handoffPost.id);
     expect(handoffHits[0]!.body.text).toContain("Prep Monday calendar summary");
@@ -281,11 +287,14 @@ test("reply, handoff, and todo_done wake registered webhook; failures retry via 
       })
     ).json()) as Post;
     await hub.req("POST", `/api/posts/${todoPost.id}/replies`, { message: "Done", author: "you", source: "human", resolve: true }, { origin: hub.base });
-    await Bun.sleep(GRACE * 2.5);
-    const todoHits = receiver.received.filter((r) => r.body.event === "todo_done");
+    await until(() => hits("todo_done").length > 0);
+    const todoHits = hits("todo_done");
     expect(todoHits).toHaveLength(1);
     expect(todoHits[0]!.body.post.id).toBe(todoPost.id);
     expect(todoHits[0]!.body.text).toContain("They did it");
+    // Each of them once, and the one that failed again after the nudge
+    await Bun.sleep(GRACE * 2.5);
+    expect(receiver.received.map((r) => r.body.event)).toEqual(["reply", "reply", "reply", "handoff", "todo_done"]);
   } finally {
     receiver.stop();
     hub.stop();
@@ -315,6 +324,7 @@ test("per-post callbackUrl delivers replies without a global hook and never leak
       { message: "Go for it", author: "you", source: "human", resolve: true },
       { origin: hub.base }
     );
+    await until(() => receiver.received.length > 0);
     await Bun.sleep(GRACE * 2.5);
     expect(receiver.received).toHaveLength(1);
     expect(receiver.received[0]!.body.event).toBe("reply");

@@ -128,6 +128,9 @@ async function withTwo() {
     const res = await call(headers ? lan : home, "POST", "/api/posts", headers, { agent: `agent-${threadId}`, message: "Ship it?", state: "needs-you", threadId, host });
     const { id } = (await res.json()) as { id: string };
     hub.createReply({ postId: id, author: "you", message: "Yes", source: "human" }, true);
+    // Until T3 on the machine it is for has it, if there is one
+    const goes = () => hub.db.getDelivery(id) && hub.db.getPost(id)!.pickup === "waiting";
+    for (const end = Date.now() + 3000; goes() && Date.now() < end; ) await Bun.sleep(5);
     await Bun.sleep(80);
     return id;
   };

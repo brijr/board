@@ -409,7 +409,8 @@ test("a question closed elsewhere takes its notification away, quietly and once"
   await until(() => b.sent.length === 3);
   const { tag } = await read(b.sent[2]!);
 
-  for (const id of [first, second]) await b.call("POST", `/api/posts/${id}/resolve`, {});
+  // In one go, since what closes later than that is told separately
+  for (const id of [first, second]) b.running.hub.resolvePost(id, "claude");
   await until(() => b.sent.length === 4);
   await Bun.sleep(60);
   expect(b.sent).toHaveLength(4);

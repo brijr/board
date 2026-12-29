@@ -1,10 +1,11 @@
 import { png } from "./png";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { startBoardServer, type StartServerOptions } from "../src/server";
 import { callerIp, PeerLookup } from "../src/server/peers";
 import type { BoardState, Post, RexDelivery, T3ActionRequest, T3Thread } from "../src/shared/types";
 
 const GRACE = 40;
+const MINUTE = 60_000;
 
 function start(opts: Partial<StartServerOptions> = {}) {
   const running = startBoardServer({
@@ -45,27 +46,39 @@ function start(opts: Partial<StartServerOptions> = {}) {
     return http("POST", `/api/posts/${id}/replies`, { message, author: "you", source: "human", resolve: true }, headers);
   };
   const post = (id: string) => running.db.getPost(id)!;
-  return { ...running, base, http, mcp, thread, sync, sent, t3, ask, answer, post };
+  const until = async (what: () => unknown, ms = 3000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (await what()) return;
+    throw new Error(`Never happened: ${what}`);
+  };
+  /** Sends what waits for its time now. */
+  const due = () => {
+    running.db.db.exec("UPDATE deliveries SET next_at = 0 WHERE next_at IS NOT NULL");
+    sync("studio", [thread("t1")]);
+  };
+  return { ...running, base, http, mcp, thread, sync, sent, t3, ask, answer, post, until, due };
 }
 
 test("an answer goes to the thread that asked, unless its agent takes it first", async () => {
-  const b = start();
+  // Long enough that its agent is always first, however slow the machine is
+  const b = start({ deliveryGraceMs: MINUTE });
   try {
     b.sync("studio", [b.thread("t1")]);
     let id = await b.ask();
     await b.answer(id);
     expect(b.sent).toHaveLength(0);
-    await Bun.sleep(GRACE * 2);
+    expect(b.db.getDelivery(id)!.nextAt! - Date.now()).toBeLessThanOrEqual(MINUTE);
+    b.due();
+    await b.until(() => b.post(id).nudgedAt);
     expect(b.sent).toHaveLength(1);
     expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t1" });
     expect(b.sent[0]!.message).toStartWith(`[Board reply to post:${id}]`);
     expect(b.sent[0]!.message).toContain("Answer: Yes");
-    expect(b.post(id).nudgedAt).toBeTruthy();
 
     // A second answer is sent too, and two in a row go together
     await b.answer(id, "Actually, no");
     await b.answer(id, "Wait for Friday");
-    await Bun.sleep(GRACE * 2);
+    b.due();
+    await b.until(() => b.sent.length > 1);
     expect(b.sent).toHaveLength(2);
     expect(b.sent[1]!.message).toContain("Answer: Actually, no\n\nAnswer: Wait for Friday");
     expect(b.sent[1]!.message).not.toContain("Answer: Yes");
@@ -76,16 +89,18 @@ test("an answer goes to the thread that asked, unless its agent takes it first",
     await Bun.sleep(20);
     await b.answer(id);
     expect(await wait).toContain("Yes");
-    await Bun.sleep(GRACE * 7);
+    b.due();
+    await Bun.sleep(GRACE);
     expect(b.sent).toHaveLength(2);
 
     // Between two waits, it has longer to ask again
     id = await b.ask();
     await b.mcp("board_reply", { post_id: id, wait_seconds: 1 });
     await b.answer(id);
-    await Bun.sleep(GRACE * 2);
+    expect(b.db.getDelivery(id)!.nextAt! - Date.now()).toBeGreaterThan(MINUTE * 4);
     expect(await b.mcp("board_reply", { post_id: id, wait_seconds: 1 })).toContain("Yes");
-    await Bun.sleep(GRACE * 5);
+    b.due();
+    await Bun.sleep(GRACE);
     expect(b.sent).toHaveLength(2);
 
     // Somebody else waiting isn't the asker having it
@@ -94,7 +109,8 @@ test("an answer goes to the thread that asked, unless its agent takes it first",
     await Bun.sleep(20);
     await b.answer(id);
     await other;
-    await Bun.sleep(GRACE * 2);
+    b.due();
+    await b.until(() => b.sent.length > 2);
     expect(b.sent).toHaveLength(3);
   } finally {
     b.stop();
@@ -108,12 +124,14 @@ test("a wait whose caller hung up doesn't count as having the answer", async () 
     const id = await b.ask();
     const gone = new AbortController();
     const wait = fetch(`${b.base}/api/posts/${id}?wait=5`, { signal: gone.signal }).catch(() => null);
-    await Bun.sleep(30);
+    const waits = () => b.hub["waiters"].has(id);
+    await b.until(waits);
     gone.abort();
     await wait;
-    await Bun.sleep(30);
+    await b.until(() => !waits());
     await b.answer(id);
-    await Bun.sleep(GRACE * 2);
+    await b.until(() => b.sent.length > 0);
+    await Bun.sleep(GRACE);
     expect(b.sent).toHaveLength(1);
   } finally {
     b.stop();
@@ -142,7 +160,7 @@ test("only what the human typed on the board is sent to T3, and a failure leaves
     b.t3.ok = false;
     id = await b.ask();
     await b.answer(id);
-    await Bun.sleep(GRACE * 2);
+    await b.until(async () => (await inStream(id)).deliveryFailed);
     expect(b.sent).toHaveLength(1);
     expect(await inStream(id)).toMatchObject({ canNudge: true, deliveryFailed: true, nudgedAt: null });
     b.t3.ok = true;
@@ -153,9 +171,10 @@ test("only what the human typed on the board is sent to T3, and a failure leaves
     b.t3.ms = GRACE * 2;
     id = await b.ask();
     await b.answer(id, "First");
-    await Bun.sleep(GRACE * 1.5);
+    await b.until(() => b.sent.length === 3);
     await b.answer(id, "Second");
-    await Bun.sleep(GRACE * 8);
+    await b.until(() => b.sent.length === 4 && b.post(id).pickup === "picked-up");
+    await Bun.sleep(GRACE * 4);
     expect(b.sent.slice(2).map((s) => s.message!.match(/Answer: (.*)/)![1])).toEqual(["First", "Second"]);
     expect(b.post(id).nudgedAt).toBeTruthy();
   } finally {
@@ -520,7 +539,7 @@ test("an answer the agent already has isn't handed over again", async () => {
     // Delivered to its thread: its next post doesn't repeat it
     const id = await b.ask();
     await b.answer(id, "Ship it");
-    await Bun.sleep(GRACE * 3);
+    await b.until(() => b.post(id).nudgedAt);
     expect(b.sent).toHaveLength(1);
     expect(await b.mcp("board_post", { ...at, message: "Shipping" })).not.toContain("Answers to your earlier posts");
 
@@ -797,8 +816,7 @@ test("a missing thread_id comes only from the agent's own earlier post, never fr
         | undefined;
     expect((await item())?.unreachable).toBe(true);
     const waiting = b.http<Post>("GET", `/api/posts/${outsideId}?wait=5`);
-    await Bun.sleep(30);
-    expect((await item())?.unreachable).toBeUndefined();
+    await b.until(async () => !(await item())!.unreachable);
     await b.answer(outsideId, "Merge");
     expect((await waiting).replies[0]!.message).toBe("Merge");
     await Bun.sleep(GRACE * 3);
@@ -1003,7 +1021,8 @@ test("human tasks (state='todo') stay silent, take questions saved for later, an
 
     // 4. "Done" on an agent's card closes it AND tells the agent's T3 thread
     await b.http("POST", `/api/posts/${qId}/replies`, { message: "Done", author: "you", source: "human", resolve: true }, { origin: b.base });
-    await Bun.sleep(GRACE * 3);
+    await b.until(() => b.sent.length > 0);
+    await Bun.sleep(GRACE);
     expect(b.hub.getState().todos).toHaveLength(0);
     expect(b.sent).toHaveLength(1);
     expect(b.sent[0]).toMatchObject({ action: "send", host: "studio", threadId: "t-todo" });
@@ -1200,6 +1219,11 @@ test("Rex delivery is private, requires a matching receipt and permits retry aft
 
 test("Rex respects pickup during grace and releases a failed delivery on disconnect", async () => {
   const b = start();
+  // The grace is over when this says so, not when a slow machine gets to it
+  const [soon, graces] = [globalThis.setTimeout, [] as Array<() => void>];
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) =>
+    ms === GRACE ? void graces.push(run) : soon(run, ms)) as typeof setTimeout);
+  const over = () => graces.splice(0).forEach((run) => run());
   try {
     const target = { agent: "claude", host: "studio", rexBlock: "block-A" };
     const sent: RexDelivery[] = [];
@@ -1208,12 +1232,15 @@ test("Rex respects pickup during grace and releases a failed delivery on disconn
     const taken = await ask();
     await b.answer(taken);
     await b.mcp("board_reply", { post_id: taken });
-    await Bun.sleep(GRACE * 2);
+    expect(graces).toHaveLength(1);
+    over();
+    await Bun.sleep(GRACE);
     expect(sent).toHaveLength(0);
     expect(b.post(taken)).toMatchObject({ pickup: "picked-up", nudgedAt: null });
     const waiting = await ask();
     await b.answer(waiting);
-    await Bun.sleep(GRACE * 2);
+    over();
+    await b.until(() => sent.length > 0);
     expect(sent).toHaveLength(1);
     off();
     await Bun.sleep(5);
@@ -1224,6 +1251,7 @@ test("Rex respects pickup during grace and releases a failed delivery on disconn
     expect(b.db.listAnsweredPosts("claude", target).map((p) => p.id)).toContain(waiting);
     reconnect();
   } finally {
+    timers.mockRestore();
     b.stop();
   }
 });

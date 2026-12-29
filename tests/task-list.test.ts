@@ -300,6 +300,7 @@ describe("checking off", () => {
     cleanups.push(() => void receiver.stop(true));
     const hooked = (await b.agentAdds({ threadId: undefined, callbackUrl: `http://127.0.0.1:${receiver.port}/` })).body.id;
     await b.check(hooked);
+    for (const end = Date.now() + 3000; got.length === 0 && Date.now() < end; ) await Bun.sleep(5);
     await Bun.sleep(GRACE * 4);
     expect(got).toMatchObject([{ event: "todo_done", agent: "shop-lead", post: { id: hooked } }]);
 

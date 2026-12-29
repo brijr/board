@@ -194,7 +194,7 @@ for (const [name, make, end, says] of ENDINGS) {
 }
 
 test("a task the human puts back right away is waited for again", async () => {
-  const b = board({ deliveryGraceMs: 200 });
+  const b = board({ deliveryGraceMs: HOUR });
   const id = await task(b);
   await b.wait(id);
   const says = (message: string) => b.http("POST", `/api/posts/${id}/replies`, { message, author: "you", source: "human", ...(message === "Done" && { resolve: true }) }, { origin: b.base });
@@ -362,8 +362,11 @@ test("an agent can stop waiting, also when it is about to be told", async () => 
   expect(await b.stopWaiting(await b.busy())).toStartWith("You aren't woken for post_");
   expect(b.waits()).toEqual([]);
   await b.wait(id);
+  // It isn't told while it is busy, so there is time to stop
+  b.thread("t-lead", { runStatus: "running" });
   await b.post("builder", "done", "Passed", { branch: "main", topic: "soak" });
   expect(await b.stopWaiting(id)).toBe(`You aren't woken for ${id} any more.`);
+  b.thread("t-lead", { runStatus: "completed" });
   await settled();
   expect(b.to("lead")).toEqual([]);
 });
@@ -467,6 +470,8 @@ test("an agent that ends it itself isn't told", async () => {
 
 test("an agent that reads it first isn't woken for it", async () => {
   const b = board();
+  // It isn't told while it is busy, so it always reads it first
+  b.thread("t-lead", { runStatus: "running" });
   for (const see of [
     () => b.read("lead"),
     () => b.http("GET", "/api/read?for=lead&repo=shop").then((r) => r.text),
@@ -481,6 +486,7 @@ test("an agent that reads it first isn't woken for it", async () => {
   await b.wait(id);
   await b.human(id, "The token bucket");
   expect(await b.mcp("board_reply", { post_id: id, author: "lead" })).toContain("The token bucket");
+  b.thread("t-lead", { runStatus: "completed" });
   await settled();
   expect(b.to("lead")).toEqual([]);
   expect((await b.http("GET", "/api/inbox?for=lead")).status).toBe(204);
@@ -527,8 +533,11 @@ test("off means off: nothing is kept or sent, and what ended meanwhile is read o
 test("turning it off stops what is already on its way", async () => {
   const b = board();
   await b.wait(await b.busy());
+  b.thread("t-lead", { runStatus: "running" });
   await b.post("builder", "done", "Passed", { branch: "main", topic: "soak" });
+  expect(b.notices()).toHaveLength(1);
   b.hub.setAgentsWake(false);
+  b.thread("t-lead", { runStatus: "completed" });
   await settled();
   expect(b.sent).toEqual([]);
   expect(await b.read("lead")).toContain("> Passed");

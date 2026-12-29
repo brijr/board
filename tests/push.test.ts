@@ -290,3 +290,29 @@ test("only browser push services are accepted by default", async () => {
     running.stop();
   }
 });
+
+test("an alert that is still on its way when the board stops ends without an error", async () => {
+  let answer!: () => void;
+  const held = new Promise<void>((done) => (answer = done));
+  let reached!: () => void;
+  const arrived = new Promise<void>((done) => (reached = done));
+  const service = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async () => (reached(), await held, new Response(null, { status: 201 })),
+  });
+  const running = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio", push: { allow: () => true } });
+  try {
+    const keys = (await crypto.subtle.generateKey(ecdh, true, ["deriveBits"])) as CryptoKeyPair;
+    const p256dh = text(await crypto.subtle.exportKey("raw", keys.publicKey));
+    const endpoint = `http://127.0.0.1:${service.port}/phone`;
+    expect(running.hub.push!.subscribe({ endpoint, keys: { p256dh, auth: text(new Uint8Array(16)) } })).toBeNull();
+    const sending = running.hub.push!.test(endpoint);
+    await arrived;
+    running.stop();
+    answer();
+    expect(await sending).toBeNull();
+  } finally {
+    service.stop(true);
+  }
+});
