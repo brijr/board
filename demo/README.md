@@ -16,19 +16,22 @@ Every visitor has a board of their own, in memory, which nobody else can reach. 
 - **It only opens as a page of its own**, in no other site's frame.
 - **Settings that have no use there** say what they are for on a board of your own.
 - It writes no logs of its own, and Cloudflare's are turned off in `wrangler.jsonc`.
-- **To know when it is full**, one place (`door.ts`) counts how many boards are opened, in all and from each network. It keeps no addresses, only fingerprints made with something new every day, and deletes both when the day is over. Cloudflare can restore what was deleted for 30 days.
+- **To know when it is full**, one place (`door.ts`) counts what the boards cost, in all and from each network. It keeps no addresses, only fingerprints made with something new every day, and deletes both when the day is over. Cloudflare can restore what was deleted for 30 days.
 
 ## Limits
 
-| | |
-| --- | --- |
-| One home (an IPv4 address or an IPv6 `/64`) | 300 requests a minute, 60 new boards an hour, 300 a day |
-| One block (an IPv4 `/24` or an IPv6 `/48`) | 1,000 requests a minute, 200 new boards an hour, 1,000 a day |
-| One provider (an IPv4 `/16` or an IPv6 `/32`) | 600 new boards an hour, 3,000 a day |
-| Everybody | 3,000 new boards an hour, 15,000 a day |
-| One board | 400 changes an hour, each up to 48 KB, and a tenth of a cent |
+| | Requests a minute | What its boards may cost |
+| --- | --- | --- |
+| One home (an IPv4 address or an IPv6 `/64`) | 300 | 5 cents an hour, 25 cents a day |
+| One block (an IPv4 `/24` or an IPv6 `/48`) | 1,000 | 20 cents an hour, $1 a day |
+| One provider (an IPv4 `/16` or an IPv6 `/32`) | | 60 cents an hour, $3 a day |
+| Everybody | | $3 an hour, $15 a day |
 
-A board counts again for every hour that somebody uses it. After that the page says that the demo is full, and so does the iPhone app. Whoever is in stays in until their hour is over.
+An ordinary visit costs about a hundredth of a cent, so 5 cents are more than 300 of them. A network gets a share of what all the others leave, so these get smaller as the demo fills up. That is why a few networks can't fill it: to use up a single hour takes boards that cost all $3 from more than 400 addresses, each at a provider of its own.
+
+One board takes 400 changes an hour, each up to 48 KB and 128 KB in all, has five pages open at once, and costs a tenth of a cent at most.
+
+A board asks for what it costs before it spends it, first for a visit's beginning and then for about a minute at a time. When nothing is left, the page says that the demo is full, and so does the iPhone app. Whoever is in can go on for about a minute.
 
 ## What it costs
 
@@ -36,14 +39,14 @@ On Cloudflare's $5 plan, without what that includes, in December 2026:
 
 | | Price | A day with 10,000 visitors | The most in a day |
 | --- | --- | --- | --- |
-| Boards | $1.60 for a million seconds of being awake, $5 for a million times something is kept | about $1 | $15 |
-| Counting them | one place that is awake all day, and 8 rows for each board | $0.25 | $0.30 |
+| Boards | $1.60 for a million seconds of being awake, $5 for a million times something is kept | $1 to $1.50 | $15 |
+| Counting it | one place that is awake all day. What it writes is in the boards' own sums | $0.14 | $0.14 |
 | Requests | $0.30 a million, and about 5 cents for the computing. $0.15 more for those that get to a board | $0.10 | see below |
 | Pictures, scripts and styles | nothing | $0 | $0 |
 
-Each board counts what it costs and stops at a tenth of a cent (`MOST_PER_BOARD` in `visitor.ts`). It is put away a second after nobody asks anything of it, or three while a page is open, and costs nothing while it is.
+Each board counts what it costs and stops at a tenth of a cent (`MOST_PER_BOARD` in `visitor.ts`). While it is awake, what is kept says that it has spent all it asked for, so nothing goes uncounted when Cloudflare ends it in the middle. It is put away a second after nobody asks anything of it, or three while a page is open, and costs nothing while it is.
 
-**What nothing in here can stop is requests that are turned down.** Cloudflare charges for them as for any other: $20 is about 60 million of them, or 700 every second for a whole day. Only a rule that Cloudflare applies before the demo runs can, and those it blocks are free. With one for more than 500 requests in 10 seconds, a single address can't cost more than $1.50 a day.
+**What nothing in here can stop is requests that are turned down.** Cloudflare charges for them as for any other. $20 is about 57 million of those that come too fast, or 660 every second for a whole day, and 30 to 40 million of those that have to ask whether the demo is full. Only a rule that Cloudflare applies before the demo runs can, and those it blocks are free. With one for more than 500 requests in 10 seconds, a single address can't cost more than about $1.50 a day, and what its boards may.
 
 ## Trying it on your computer
 

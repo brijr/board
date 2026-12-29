@@ -67,7 +67,7 @@ async function answer(req: Request, env: Env): Promise<Response> {
   const within = await Promise.all([env.PER_HOME.limit({ key: home }), env.PER_BLOCK.limit({ key: block })]);
   const isBusy = within.some(({ success }) => !success);
   const isFull = async () =>
-    !(await hasRoom(env.DOOR, from.join(" "), false)) && !(known && (await board.fetch(new Request(new URL(THERE, url), { headers: { "x-visitor": id } }))).ok);
+    !(await hasRoom(env.DOOR, from.join(" "))) && !(known && (await board.fetch(new Request(new URL(THERE, url), { headers: { "x-visitor": id } }))).ok);
 
   if (!isApi) {
     if (isBusy || (await isFull())) return fullPage();

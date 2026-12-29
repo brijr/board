@@ -1,8 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { Door, MOST } from "../demo/door";
+import { Door, FIRST, MOST } from "../demo/door";
 import { edge, type Env } from "../demo/edge";
-import { MOST_BYTES, Visit } from "../demo/visit";
+import { MOST_BYTES, MOST_IN_ALL, Visit } from "../demo/visit";
 import { MOST_PER_BOARD, VisitorsBoard } from "../demo/visitor";
 import { drawLogos, drawPictures } from "../scripts/build-demo";
 import { networks } from "../src/shared/networks";
@@ -122,9 +122,13 @@ function demo({ perHome = 300, perBlock = 1000 } = {}) {
     kv,
     doorStorage,
     doorIsGone: () => (isDoorThere = false),
-    /** What is only in memory is lost, as when nothing happens for a while. */
+    /** What is only in memory is lost, as when nothing happens for a while, or when Cloudflare ends it without a word. */
     evict: (id: string) => {
-      const { storage, sockets } = boards.get(id)!;
+      const { board, storage, sockets } = boards.get(id)!;
+      const gone = board as unknown as { timer?: Timer; visit: Visit | null };
+      clearTimeout(gone.timer);
+      gone.visit?.stop();
+      gone.visit = null;
       const room = { acceptWebSocket: (s: never) => void sockets.push(s), getWebSockets: () => sockets as never[], waitUntil: () => {}, storage };
       boards.set(id, { board: new VisitorsBoard(room, env, make), storage, sockets, got: [] });
     },
@@ -221,7 +225,7 @@ describe("a request to the demo", () => {
     for (const path of ["/api/.env", "/api/devices", "/wp-login.php", "/there", "/api/there"]) expect((await ask(path)).ok).toBe(false);
     expect((await ask("/api/tasks", { method: "PUT", body: "{}" })).status).toBe(403);
     expect(boards.size).toBe(0);
-    expect(doorStorage.sql.exec("SELECT * FROM opened").toArray()).toEqual([]);
+    expect(doorStorage.sql.exec("SELECT * FROM spent").toArray()).toEqual([]);
   });
 });
 
@@ -252,43 +256,61 @@ describe("what the demo keeps", () => {
 });
 
 describe("what the demo costs", () => {
-  test("is counted for everybody together, and no home, block or provider can use it up", async () => {
-    setSystemTime(new Date("2026-12-29T10:00:00Z"));
-    const { ask, doorStorage } = demo();
-    /** Opens as many as it can. */
-    const open = async (tries: number, ip: (i: number) => string) => {
-      // It is put away whenever nobody comes for a while
-      const door = new Door({ storage: doorStorage });
-      let opened = 0;
-      for (let i = 0; i < tries; i++) {
-        const req = new Request("https://door/", { method: "POST", headers: { "x-from": networks(ip(i)).join(" ") } });
-        if ((await door.fetch(req)).ok) opened++;
-      }
-      return opened;
-    };
-    expect(await open(100, () => "203.0.113.7")).toBe(MOST.hour / 50);
-    expect(await open(300, (i) => `2001:db8:1:${i}::1`)).toBe(MOST.hour / 15);
-    expect(await open(800, (i) => `2001:db9:${i}:1::1`)).toBe(MOST.hour / 5);
-    // Everybody else gets all that is left
-    expect(await open(3000, elsewhere)).toBe(MOST.hour - MOST.hour / 50 - MOST.hour / 15 - MOST.hour / 5);
-    expect((await ask("/api/health", { ip: "198.51.100.1" })).status).toBe(503);
-
-    let opened = MOST.hour;
-    for (let hour = 1; hour < 6; hour++) {
-      pass(HOUR);
-      opened += await open(3100, (i) => elsewhere(i + hour * 7));
+  /** Each takes as much as it gets, one after the other, until nobody gets anything. Every time from a counter that was put away. */
+  const takeAll = async (storage: Storage, ips: string[], step = 1000) => {
+    for (let on = ips; on.length > 0; ) {
+      const door = new Door({ storage });
+      const got = [];
+      for (const ip of on) if (await mayCost(door, ip, step)) got.push(ip);
+      on = got;
     }
-    expect(opened).toBe(MOST.day);
-    expect(opened * (MOST_PER_BOARD / 1e6)).toBe(15);
-    setSystemTime(new Date("2026-12-30T00:00:01Z"));
-    expect((await ask("/api/health")).status).toBe(200);
+  };
+  const mayCost = async (door: Door, ip: string, takes = 0) =>
+    (await door.fetch(new Request("https://door/", { headers: { "x-from": networks(ip).join(" "), "x-takes": String(takes) } }))).ok;
+  const counted = (storage: Storage, who: string) =>
+    Number(storage.sql.exec("SELECT cost FROM spent WHERE who = ? AND until > ?", who, Date.now()).toArray()[0]?.cost ?? 0);
+
+  test("is counted for everybody together, and a few people can't use it up for the others", async () => {
+    setSystemTime(new Date("2026-12-29T00:00:00Z"));
+    const storage = new Storage();
+    const lets = (ip: string) => mayCost(new Door({ storage }), ip);
+    // 60 addresses at 5 providers
+    const few = Array.from({ length: 60 }, (_, i) => `${20 + (i % 5)}.${i % 5}.${i % 3}.${i}`);
+    for (let hour = 0; hour < 24; hour++) {
+      await takeAll(storage, few, 10_000);
+      expect(counted(storage, "hour everybody")).toBeLessThan(MOST.hour / 3);
+      // Somebody else, at another provider and at one of theirs
+      expect([await lets("99.1.2.3"), await lets("20.0.9.1")]).toEqual([true, true]);
+      if (hour < 23) pass(HOUR);
+    }
+    expect(counted(storage, "day everybody")).toBeLessThan(MOST.day / 3);
+
+    // 12 homes at one provider, and one that has it all
+    pass(HOUR);
+    await takeAll(storage, Array.from({ length: 12 }, (_, i) => `2001:db8:${1 + (i % 3)}:${i}::1`));
+    expect([await lets("2001:db8:77:1::9"), await lets("2001:db8:1:77::9")]).toEqual([true, true]);
+    expect(await mayCost(new Door({ storage }), "2001:db8:1:0::9", 1000)).toBe(false);
+  });
+
+  test("never comes to more than it may, from however many it comes", async () => {
+    setSystemTime(new Date("2026-12-29T00:00:00Z"));
+    const storage = new Storage();
+    const everybody = Array.from({ length: 2000 }, (_, i) => elsewhere(i * 7));
+    for (let hour = 0; hour < 7; hour++) {
+      await takeAll(storage, everybody, 2000);
+      expect(counted(storage, "hour everybody")).toBeLessThanOrEqual(MOST.hour);
+      pass(HOUR);
+    }
+    expect(counted(storage, "day everybody")).toBeGreaterThan(MOST.day * 0.8);
+    expect(counted(storage, "day everybody")).toBeLessThanOrEqual(MOST.day);
+    expect(MOST.day).toBe(15e6);
   });
 
   test("the counts say nothing about who it was, and are gone when the day is over", async () => {
     setSystemTime(new Date("2026-12-29T10:00:00Z"));
     const { ask, doorStorage } = demo();
     expect((await ask("/api/state", { id: newId() })).status).toBe(200);
-    const all = () => JSON.stringify([doorStorage.sql.exec("SELECT * FROM opened").toArray(), doorStorage.sql.exec("SELECT * FROM salt").toArray()]);
+    const all = () => JSON.stringify([doorStorage.sql.exec("SELECT * FROM spent").toArray(), doorStorage.sql.exec("SELECT * FROM salt").toArray()]);
     expect(all()).toContain("hour everybody");
     expect(all()).not.toMatch(/203\.0/);
     expect(new Date(doorStorage.alarmAt).toISOString()).toBe("2026-12-30T00:00:00.000Z");
@@ -302,7 +324,7 @@ describe("what the demo costs", () => {
     const { ask, doorStorage, doorIsGone } = demo();
     const early = newId();
     expect((await ask("/api/state", { id: early })).status).toBe(200);
-    doorStorage.sql.exec("UPDATE opened SET boards = ? WHERE who = 'day everybody'", MOST.day);
+    doorStorage.sql.exec("UPDATE spent SET cost = ? WHERE who = 'day everybody'", MOST.day);
 
     const page = await ask("/");
     expect([page.status, page.headers.get("retry-after"), page.headers.get("cache-control"), page.headers.get("x-frame-options")]).toEqual([503, "600", "no-store", "DENY"]);
@@ -341,6 +363,39 @@ describe("what the demo costs", () => {
     evict(id);
     expect((await ask("/api/state", { id })).status).toBe(429);
     pass(HOUR);
+    expect((await ask("/api/state", { id })).status).toBe(200);
+  });
+
+  test("nothing goes uncounted when a board is ended without a word, however often", async () => {
+    setSystemTime(new Date("2026-12-29T10:00:00Z"));
+    const { ask, evict, doorStorage } = demo({ perHome: Infinity, perBlock: Infinity });
+    const id = newId();
+    let seconds = 0;
+    // Every 10 minutes, then at moments that don't fit with when it is written down
+    for (const every of [600, 600, 47, 13, 5, 1]) {
+      for (let i = 0; i < every && (await ask("/api/push", { id })).ok; i++, seconds++) {
+        pass(1000);
+        expect(seconds * 1.6).toBeLessThan(counted(doorStorage, "hour everybody"));
+      }
+      evict(id);
+    }
+    expect(seconds).toBeGreaterThan(400);
+    expect(counted(doorStorage, "hour everybody")).toBe(MOST_PER_BOARD);
+    expect((await ask("/api/push", { id })).status).toBe(429);
+  });
+
+  test("a board that is only opened counts as little, and one that is full of words takes no more", async () => {
+    const { ask, evict, doorStorage } = demo({ perHome: Infinity, perBlock: Infinity });
+    const id = newId();
+    expect((await ask("/api/state", { id })).status).toBe(200);
+    expect(counted(doorStorage, "day everybody")).toBe(FIRST);
+    const said: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      said.push((await ask("/api/tasks", { id, method: "POST", body: JSON.stringify({ title: `Long ${i}`, instructions: "é".repeat(9_900), key: crypto.randomUUID() }) })).status);
+    }
+    expect(said).toEqual([...Array(6).fill(201), ...Array(14).fill(429)]);
+    expect((await (await ask("/api/state", { id })).arrayBuffer()).byteLength).toBeLessThan(3 * MOST_IN_ALL);
+    evict(id);
     expect((await ask("/api/state", { id })).status).toBe(200);
   });
 

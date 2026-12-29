@@ -1,15 +1,18 @@
 /**
- * Counts the boards that are opened, in one place for all of Cloudflare's, so whatever anybody does the demo
- * can't cost more than it may. Nobody gets so many of them that others find it full.
+ * Counts what the boards cost, in one place for all of Cloudflare's. A board asks here before it spends anything,
+ * so what is counted is never less than what they cost, and they can't cost more than they may. A network gets
+ * only a share of what the others leave, so it takes very many of them to leave nothing for the next visitor.
  */
 import { createHash } from "node:crypto";
 
 const DAY_MS = 24 * 3600_000;
-/** Each costs at most a tenth of a cent (`MOST_PER_BOARD`), so a day costs at most 15 dollars. */
-export const MOST = { hour: 3_000, day: 15_000 };
+/** In millionths of a dollar, as everything here: 15 dollars a day, and no more than 3 of them in one hour. */
+export const MOST = { hour: 3_000_000, day: 15_000_000 };
+/** What a board asks for to be opened. Most need as much again. */
+export const FIRST = 50;
 const SPANS = [["hour", 3600_000], ["day", DAY_MS]] as const;
-/** How much of that one home, one owner of many addresses and one provider get. */
-const SHARES = [1 / 50, 1 / 15, 1 / 5];
+/** What a provider gets of what all others leave, a block of what the rest of its provider does, and a home of what the rest of its block does. */
+const SHARES = [1 / 5, 1 / 3, 1 / 4];
 
 interface Storage {
   sql: { exec(query: string, ...values: Array<string | number>): { toArray(): Array<Record<string, unknown>> } };
@@ -21,12 +24,13 @@ export class Door {
 
   constructor(private room: { storage: Storage }) {
     this.sql = room.storage.sql;
-    this.sql.exec("CREATE TABLE IF NOT EXISTS opened (who TEXT, until INTEGER, boards INTEGER, PRIMARY KEY (who, until)) WITHOUT ROWID");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS spent (who TEXT, until INTEGER, cost REAL, PRIMARY KEY (who, until)) WITHOUT ROWID");
     this.sql.exec("CREATE TABLE IF NOT EXISTS salt (until INTEGER, value TEXT)");
   }
 
   async fetch(req: Request): Promise<Response> {
-    const has = this.hasRoom((req.headers.get("x-from") ?? "").split(" "), req.method === "POST");
+    const takes = Number(req.headers.get("x-takes") ?? 0);
+    const has = this.hasRoom((req.headers.get("x-from") ?? "").split(" "), takes);
     return new Response(null, { status: has ? 204 : 503 });
   }
 
@@ -35,20 +39,29 @@ export class Door {
     this.forget(Date.now());
   }
 
-  private hasRoom(networks: string[], takes: boolean): boolean {
+  private hasRoom(networks: string[], takes: number): boolean {
     const now = Date.now();
     const salt = this.salt(now);
-    const names = networks.map((name, i) => createHash("sha256").update(`${salt} ${i} ${name}`).digest("base64url").slice(0, 16));
-    const counts = SPANS.flatMap(([span, ms]) =>
-      ["everybody", ...names].map((name, i) => ({ who: `${span} ${name}`, until: (Math.floor(now / ms) + 1) * ms, most: MOST[span] * (SHARES[i - 1] ?? 1) }))
-    );
-    for (const { who, until, most } of counts) {
-      const [row] = this.sql.exec("SELECT boards FROM opened WHERE who = ? AND until = ?", who, until).toArray();
-      if (row && Number(row.boards) >= most) return false;
+    // From the widest to the narrowest
+    const names = networks.map((name, i) => createHash("sha256").update(`${salt} ${i} ${name}`).digest("base64url").slice(0, 16)).reverse();
+    const counts = SPANS.map(([span, ms]) => {
+      const until = (Math.floor(now / ms) + 1) * ms;
+      return ["everybody", ...names].map((name) => {
+        const who = `${span} ${name}`;
+        const [row] = this.sql.exec("SELECT cost FROM spent WHERE who = ? AND until = ?", who, until).toArray();
+        return { who, until, cost: Number(row?.cost ?? 0), most: MOST[span] };
+      });
+    });
+    for (const span of counts) {
+      for (const [i, one] of span.entries()) {
+        const around = span[i - 1];
+        if (around) one.most = SHARES[i - 1]! * (around.most - (around.cost - one.cost));
+        if (one.cost + (takes || FIRST) > one.most) return false;
+      }
     }
-    if (takes) {
-      for (const { who, until } of counts) {
-        this.sql.exec("INSERT INTO opened VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET boards = boards + 1", who, until);
+    if (takes > 0) {
+      for (const { who, until } of counts.flat()) {
+        this.sql.exec("INSERT INTO spent VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET cost = cost + excluded.cost", who, until, takes);
       }
     }
     return true;
@@ -67,7 +80,7 @@ export class Door {
   }
 
   private forget(now: number): void {
-    this.sql.exec("DELETE FROM opened WHERE until <= ?", now);
+    this.sql.exec("DELETE FROM spent WHERE until <= ?", now);
     this.sql.exec("DELETE FROM salt WHERE until <= ?", now);
   }
 }
@@ -78,10 +91,10 @@ export interface DoorOf {
   get(id: object): { fetch(req: Request): Promise<Response> };
 }
 
-/** Whether one more board can be opened from there, and with `takes` it counts. No answer is a no. */
-export async function hasRoom(door: DoorOf, from: string, takes: boolean): Promise<boolean> {
+/** Whether a board may cost that much more, and then it counts. Without `takes` whether one more could be opened. No answer is a no. */
+export async function hasRoom(door: DoorOf, from: string, takes = 0): Promise<boolean> {
   try {
-    const req = new Request("https://door/", { method: takes ? "POST" : "GET", headers: { "x-from": from } });
+    const req = new Request("https://door/", { headers: { "x-from": from, "x-takes": String(takes) } });
     return (await door.get(door.idFromName("door")).fetch(req)).ok;
   } catch {
     return false;
