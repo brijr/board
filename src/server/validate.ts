@@ -197,11 +197,12 @@ export const replyArgs: Spec = {
   post_id: { type: "string", required: true, description: "e.g. post_abc123." },
   action: {
     type: "string",
-    enum: ["read", "reply", "take", "resolve"],
-    description: "'reply' if `message`, else 'read'. 'take' a handoff before starting on it, 'resolve' it when finished.",
+    enum: ["read", "reply", "take", "resolve", "wake_me", "dont_wake_me"],
+    description:
+      "'reply' if `message`, else 'read'. 'take' a handoff before starting on it, 'resolve' it when finished. 'wake_me': be woken once when this is finished or ends another way.",
   },
   message: { type: "string" },
-  author: { type: "string", description: "Your agent name (for reply, take, resolve). On a read, it keeps you from being woken for what you just read." },
+  author: { type: "string", description: "Your agent name (needed for all but read). On a read, it keeps you from being woken for what you just read." },
   resolve: { type: "boolean", description: "Also close the question, task or handoff." },
   wait_seconds: { type: "number", description: "Block up to 55s for reply/close." },
   after_reply_count: { type: "number", description: "Wait past N replies." },

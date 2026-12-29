@@ -110,6 +110,7 @@ const ROUTES: Record<string, { agent: string[]; person: string[]; machine?: stri
   "/api/posts/x/resolve": { agent: ["POST"], person: [] },
   "/api/posts/x/take": { agent: ["POST"], person: [] },
   "/api/posts/x/todo": { agent: [], person: ["POST"] },
+  "/api/posts/x/wake-me": { agent: ["POST", "DELETE"], person: [] },
   "/api/push": { agent: [], person: ["GET"] },
   "/api/push/subscription": { agent: [], person: ["POST", "DELETE"] },
   "/api/push/test": { agent: [], person: ["POST"] },
@@ -364,6 +365,7 @@ test("an agent's key can't speak as the human", async () => {
   for (const author of ["you", "You", " YOU ", "@you", "y\u200bou", "ｙｏｕ", "you\u00a0", "you\u034f", "you\ufe0f", "The human", "human", "always yes", "yоu", `you${" ".repeat(90)}x`, "Board"]) {
     for (const [url, body] of [
       [`/api/posts/${post.id}/take`, { author }],
+      [`/api/posts/${post.id}/wake-me`, { author }],
       [`/api/posts/${post.id}/replies`, { author, message: "Yes" }],
       [`/api/posts/${post.id}/resolve`, { author }],
       ["/api/posts", { agent: author, message: "hi" }],

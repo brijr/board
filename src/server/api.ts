@@ -25,13 +25,14 @@ import { byHuman, taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
-import { formatAnswers, formatDecisions, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, sawResultsByRead, showsReply } from "./mcp";
+import { formatAnswers, formatDecisions, formatStateSummary, noticesFor, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
 import { linkTitles, readLinks, type SentLink } from "./links";
+import { noticeLines } from "./waits";
 import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose, whyNotReplace } from "./tasks";
 import {
   authorInput,
@@ -279,7 +280,9 @@ export async function handleApiRequest(
       .listDirected(target, { since, policy: scope?.policy })
       .filter((p) => !p.resolvedAt && p.handoff?.status !== "taken");
 
-    if (answered.length === 0 && handoffs.length === 0) {
+    const over = noticesFor(hub, target, scope);
+
+    if (answered.length === 0 && handoffs.length === 0 && over.length === 0) {
       return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     }
 
@@ -291,7 +294,7 @@ export async function handleApiRequest(
     const wantsJson =
       q("format") === "json" || (req.headers.get("accept") || "").includes("application/json");
     if (wantsJson) {
-      return json({ agent: target, answered, handoffs });
+      return json({ agent: target, answered, handoffs, ...(over.length > 0 && { waited: over }) });
     }
 
     const lines: string[] = [`Board inbox for ${target} (${effectiveBoardUrl}):`];
@@ -305,6 +308,7 @@ export async function handleApiRequest(
         if (p.details) lines.push(p.details.replace(/^/gm, "    "));
       }
     }
+    if (over.length > 0) lines.push("", `WHAT YOU WAITED FOR IS OVER (${over.length}):`, ...over.flatMap(noticeLines));
     return new Response(lines.join("\n") + "\n", {
       headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
     });
@@ -847,9 +851,27 @@ export async function handleApiRequest(
       if (why) return json({ error: why }, 403);
     }
     // A board left open since before it could dismiss them closes questions this way
-    const post = (browser && hub.dismissPost(postId)) || hub.resolvePost(postId, author);
-    if (!post) return json({ error: "Post not found" }, 404);
-    return json(post);
+    const dismissed = browser && hub.dismissPost(postId);
+    if (dismissed) return json(dismissed);
+    const closed = hub.resolvePostFor(postId, author, scope);
+    if (!closed) return json({ error: "Post not found" }, 404);
+    return json({ ...closed.post, ...(closed.wake && !browser && { hints: [closed.wake] }) });
+  }
+
+  const wakeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/wake-me$/);
+  if (wakeMatch && (req.method === "POST" || req.method === "DELETE")) {
+    const checked = validate(await readJson(req), authorInput, "Body");
+    if (!checked.ok) return badRequest(checked.error);
+    const author = agentName(checked.value.author);
+    if (!author) return badRequest("Body: `author` must be your agent name.");
+    const post = hub.db.getPost(decodeURIComponent(wakeMatch[1]!));
+    if (!post || isOwnTask(post) || (scope && !scope.policy.allowsPost(post))) return json({ error: "Post not found" }, 404);
+    if (req.method === "DELETE") {
+      hub.dontWakeWhenOver(post, author, scope);
+      return json({ waiting: false });
+    }
+    const { ok, waiting, text } = hub.wakeWhenOver(post, author, scope);
+    return ok ? json({ waiting, message: text }) : json({ error: text }, 409);
   }
 
   const takeMatch = pathname.match(/^\/api\/posts\/([^/]+)\/take$/);

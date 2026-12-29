@@ -3,6 +3,9 @@ import type { Post } from "../shared/types";
 /** Names many agents answer to at once. Nobody can tell which of them a handoff is for. */
 export const SHARED_NAME = /^(claude|codex|antigravity|cursor|assistant|agent)$/i;
 
+/** Said of an agent on the other side of a scoped board too, so nobody learns there is one. */
+export const UNKNOWN_AGENT = "no T3 thread or webhook is known for that name";
+
 /** How far back a thread still counts as where an agent works. */
 export const SESSION_DAYS = 14;
 /** Two agents handing things back and forth stop waking each other after this many in an hour. */

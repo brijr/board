@@ -29,6 +29,7 @@ import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
 import { type ImageInfo, MAX_IMAGES_PER_POST } from "./images";
 import type { ScopePolicy } from "./scope";
 import type { ReplyWake, WakeReply } from "./thread-replies";
+import type { Notice, NoticeItem, Wait, Waited } from "./waits";
 import { validateWebhookUrl } from "./webhook";
 
 export interface PushSubscriptionKeys {
@@ -174,6 +175,18 @@ const IS_KIND: Record<PostKind, string> = {
 const NO_LIMIT = -1;
 /** A handoff nobody finishes closes by itself after this long. */
 const HANDOFF_DAYS = 14;
+
+/** Something an agent was to be told, and never read, is kept this long. */
+const NOTICE_DAYS = 14;
+const UNTOLD = `(woken_at IS NULL AND runs_json = '[]' AND (over = 1 OR next_at IS NOT NULL))`;
+
+const toNotice = (r: Record<string, unknown>): Notice => ({
+  kind: r.kind as Notice["kind"],
+  agent: String(r.agent),
+  scope: r.scope ? String(r.scope) : null,
+  createdAt: String(r.created_at),
+  items: JSON.parse(String(r.items_json)) as NoticeItem[],
+});
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 3_600_000).toISOString();
 
@@ -338,6 +351,36 @@ export class BoardDb {
         created_at TEXT NOT NULL,
         replies_json TEXT NOT NULL,
         board_url TEXT NOT NULL,
+        -- Empty when it goes to a webhook
+        host TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        fails INTEGER NOT NULL DEFAULT 0,
+        next_at INTEGER,
+        runs_json TEXT NOT NULL DEFAULT '[]',
+        woken_at TEXT,
+        over INTEGER NOT NULL DEFAULT 0
+      );
+
+      -- What agents asked to be woken for, until it is over. The post may be deleted before that, so nothing
+      -- here depends on it. Earlier versions leave these two tables alone
+      CREATE TABLE IF NOT EXISTS waits (
+        post_id TEXT NOT NULL,
+        agent TEXT NOT NULL COLLATE NOCASE,
+        -- The scoped board it asked on, or empty
+        scope TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        post_json TEXT NOT NULL,
+        PRIMARY KEY (post_id, agent, scope)
+      );
+      -- What Board tells an agent on its own account, a row for each message. One that didn't get there
+      -- stays until the agent reads it
+      CREATE TABLE IF NOT EXISTS agent_notices (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        agent TEXT NOT NULL COLLATE NOCASE,
+        scope TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        items_json TEXT NOT NULL,
         -- Empty when it goes to a webhook
         host TEXT NOT NULL,
         thread_id TEXT NOT NULL,
@@ -1009,7 +1052,194 @@ export class BoardDb {
       runs: JSON.parse(String(r.runs_json)),
       gaveUpAt: r.gave_up_at === null ? null : String(r.gave_up_at),
     }));
-    return [...answers, ...this.listReplyWakes()];
+    return [...answers, ...this.listReplyWakes(), ...this.listWaitingNotices()];
+  }
+
+  private listWaitingNotices(): Delivery[] {
+    const rows = this.db.query(`SELECT * FROM agent_notices WHERE over = 0 ORDER BY next_at, rowid`).all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      postId: String(r.id),
+      host: String(r.host),
+      threadId: String(r.thread_id),
+      message: "",
+      notice: toNotice(r),
+      // Never put into a running turn, whoever it is about
+      byHuman: false,
+      fails: Number(r.fails),
+      nextAt: r.next_at === null ? null : Number(r.next_at),
+      runs: JSON.parse(String(r.runs_json)),
+      gaveUpAt: null,
+    }));
+  }
+
+  /** Something to tell an agent. Without a place to send it, it waits to be read. */
+  addNotice(notice: Notice, to: Pick<Delivery, "host" | "threadId"> | null, nextAt: number): void {
+    this.db
+      .query(`DELETE FROM agent_notices WHERE over = 1 AND (created_at < ?1 OR woken_at IS NOT NULL AND created_at < ?2)`)
+      .run(daysAgo(NOTICE_DAYS), daysAgo(1));
+    this.db
+      .query(
+        `INSERT INTO agent_notices (id, kind, agent, scope, created_at, items_json, host, thread_id, next_at, over)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`
+      )
+      .run(
+        makeId("ntc"), notice.kind, notice.agent, notice.scope ?? "", notice.createdAt, JSON.stringify(notice.items),
+        to?.host ?? "", to?.threadId ?? "", to ? nextAt : null, to ? 0 : 1
+      );
+  }
+
+  private saveNotice({ notice, ...d }: Delivery & { notice: Notice }): void {
+    this.db
+      .query(
+        `UPDATE agent_notices SET items_json = ?2, host = ?3, thread_id = ?4, fails = ?5, next_at = ?6, runs_json = ?7
+         WHERE id = ?1`
+      )
+      .run(d.postId, JSON.stringify(notice.items), d.host, d.threadId, d.fails, d.nextAt, JSON.stringify(d.runs));
+  }
+
+  /** What an agent hasn't been told, and isn't being told just now. */
+  listNotices(agent: string, scope: string | null): Notice[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM agent_notices WHERE agent = ?1 AND scope = ?2 AND ${UNTOLD} ORDER BY created_at, rowid`
+      )
+      .all(agent, scope ?? "") as Record<string, unknown>[];
+    return rows.map(toNotice);
+  }
+
+  /** The agent has read these, or no longer needs them. All it hasn't been told, or only what is about one post. */
+  dropNotices(agent: string, scope: string | null, postId?: string): boolean {
+    const rows = this.db
+      .query(`SELECT * FROM agent_notices WHERE agent = ?1 AND scope = ?2 AND ${UNTOLD}`)
+      .all(agent, scope ?? "") as Record<string, unknown>[];
+    let dropped = false;
+    for (const row of rows) {
+      const { items } = toNotice(row);
+      const left = postId ? items.filter((i) => i.postId !== postId) : [];
+      if (left.length === items.length) continue;
+      dropped = true;
+      if (left.length === 0) this.db.query(`DELETE FROM agent_notices WHERE id = ?1`).run(String(row.id));
+      else this.db.query(`UPDATE agent_notices SET items_json = ?2 WHERE id = ?1`).run(String(row.id), JSON.stringify(left));
+    }
+    return dropped;
+  }
+
+  /** How often `to` was woken since `since` over what `from` did, or is about to be. Not counting `except`. */
+  countNotices(from: string, to: string, since: string, except = ""): number {
+    const row = this.db
+      .query(
+        `SELECT count(*) AS n FROM agent_notices
+         WHERE agent = ?2 AND created_at > ?3 AND id <> ?4 AND (over = 0 OR woken_at IS NOT NULL)
+           AND EXISTS (SELECT 1 FROM json_each(items_json) j WHERE lower(json_extract(j.value, '$.from')) = lower(?1))`
+      )
+      .get(from, to, since, except) as { n: number };
+    return row.n;
+  }
+
+  /** What an agent that asks now would wait for. */
+  waitedFor(post: Post): Waited {
+    const row = this.db.query(`SELECT replace_key, key_id FROM posts WHERE id = ?1`).get(post.id) as { replace_key: string | null; key_id: string | null };
+    const { id, createdAt, agent, host, repo, branch, topic, to, state, deferred, threadId, rexBlock, scope } = post;
+    return {
+      id, createdAt, agent, host, repo, branch, topic, to, state, deferred, threadId, rexBlock,
+      message: post.message.slice(0, 1000), scope: scope ?? null, replaceKey: row.replace_key, keyId: row.key_id,
+    };
+  }
+
+  /** All of it happens, or nothing does. */
+  atomic(run: () => void): void {
+    this.db.transaction(run)();
+  }
+
+  addWait({ agent, scope, createdAt, post }: Wait): void {
+    this.db
+      .query(`INSERT OR IGNORE INTO waits (post_id, agent, scope, created_at, post_json) VALUES (?1, ?2, ?3, ?4, ?5)`)
+      .run(post.id, agent, scope ?? "", createdAt, JSON.stringify(post));
+  }
+
+  dropWait(postId: string, agent: string, scope: string | null): boolean {
+    return this.db.query(`DELETE FROM waits WHERE post_id = ?1 AND agent = ?2 AND scope = ?3`).run(postId, agent, scope ?? "").changes > 0;
+  }
+
+  listWaits(): Wait[] {
+    const rows = this.db.query(`SELECT * FROM waits ORDER BY created_at, rowid`).all() as Record<string, string>[];
+    return rows.map((r) => ({ agent: r.agent!, scope: r.scope || null, createdAt: r.created_at!, post: JSON.parse(r.post_json!) as Waited }));
+  }
+
+  /**
+   * Posts about the same work as this one, by what clears a row: the same agent in the same thread, or on
+   * the same machine, repo and branch, and with the same topic. What one of the two leaves out fits.
+   */
+  private sameWork(w: Waited, p = "p"): { sql: string; params: Record<string, string | null> } {
+    return {
+      sql: `lower(${p}.agent) = lower($agent) AND ${p}.rex_block IS $rex
+        AND ($topic IS NULL OR ${p}.topic IS NULL OR lower(${p}.topic) = lower($topic))
+        AND CASE WHEN $rex IS NOT NULL THEN ${p}.host = $host
+          ELSE ${p}.thread_id = $thread
+            OR ${p}.host = $host AND lower(${p}.repo) IS lower($repo)
+              AND ($branch IS NULL OR ${p}.branch IS NULL OR ${p}.branch = $branch)
+              -- Another thread is another session, unless both name the same task
+              AND ($thread IS NULL OR ${p}.thread_id IS NULL OR lower(${p}.topic) = lower($topic)) END`,
+      params: { $agent: w.agent, $rex: w.rexBlock ?? null, $topic: w.topic, $host: w.host, $thread: w.threadId, $repo: w.repo, $branch: w.branch },
+    };
+  }
+
+  /**
+   * The first `done` that ended some work. While the row is still there it hasn't ended: a `done` that
+   * may mean several rows clears none of them.
+   */
+  doneWith(w: Waited): Post | null {
+    const work = this.sameWork(w);
+    const row = this.sameWork(w, "r");
+    const found = this.db
+      .query(
+        `SELECT p.* FROM posts p
+         WHERE p.state = 'done' AND p.created_at >= $since AND ${work.sql}
+           AND p.key_id IS $key AND (lower(p.scope) IS lower($scope) OR lower(p.host) = lower($host))
+           AND NOT EXISTS (SELECT 1 FROM presence r WHERE ${row.sql} AND ($branch IS NULL OR r.branch IS NOT NULL) AND r.updated_at <= p.created_at)
+         ORDER BY p.created_at, p.rowid LIMIT 1`
+      )
+      .get({ ...work.params, $since: w.createdAt, $key: w.keyId, $scope: w.scope }) as Record<string, unknown> | null;
+    return found && this.mapPost(found, []);
+  }
+
+  /** Whether a post is about the same work. */
+  isSameWork(w: Waited, postId: string): boolean {
+    const { sql, params } = this.sameWork(w);
+    return Boolean(this.db.query(`SELECT 1 FROM posts p WHERE p.id = $id AND ${sql}`).get({ ...params, $id: postId }));
+  }
+
+  /** When an agent last wrote or heard anything about some work, and where. `asking` while the human has a question from it. */
+  lastHeard(w: Waited): { at: string; threadId: string | null; asking: boolean } {
+    const { sql, params } = this.sameWork(w);
+    const posts = this.db
+      .query(
+        `SELECT p.thread_id AS threadId, max(p.created_at, coalesce(p.resolved_at, '')) AS at,
+           p.state <> 'working' AND p.resolved_at IS NULL AS asking FROM posts p
+         WHERE p.state IN ('working', 'needs-you', 'blocked') AND p.created_at >= $since AND ${sql}
+         ORDER BY at DESC`
+      )
+      .all({ ...params, $since: w.createdAt }) as { threadId: string | null; at: string; asking: number }[];
+    const replied = this.db
+      .query(`SELECT max(created_at) AS at FROM replies WHERE post_id = ?1 AND lower(author) = lower(?2)`)
+      .get(w.id, w.agent) as { at: string | null };
+    return {
+      at: [w.createdAt, posts[0]?.at ?? "", replied.at ?? ""].sort().at(-1)!,
+      threadId: posts.find((p) => p.threadId)?.threadId ?? w.threadId,
+      asking: posts.some((p) => p.asking === 1),
+    };
+  }
+
+  /** What an agent posted in the place of something, under the same key. */
+  replacementOf(w: Waited): string | null {
+    if (!w.replaceKey) return null;
+    const row = this.db
+      .query(
+        `SELECT id FROM posts WHERE lower(agent) = lower(?1) AND replace_key = ?2 AND created_at >= ?3 AND id <> ?4
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      )
+      .get(w.agent, w.replaceKey, w.createdAt, w.id) as { id: string } | null;
+    return row?.id ?? null;
   }
 
   private listReplyWakes(): Delivery[] {
@@ -1080,6 +1310,7 @@ export class BoardDb {
 
   saveDelivery(d: Delivery): void {
     if (d.wake) return this.saveReplyWake({ ...d, wake: d.wake });
+    if (d.notice) return this.saveNotice({ ...d, notice: d.notice });
     this.db
       .query(
         `INSERT INTO deliveries (post_id, host, thread_id, message, by_human, fails, next_at, runs_json, gave_up_at)
@@ -1096,6 +1327,7 @@ export class BoardDb {
     this.db.query(`DELETE FROM deliveries WHERE post_id = ?1`).run(postId);
     this.db.query(`DELETE FROM reply_wakes WHERE id = ?1 AND woken_at IS NULL`).run(postId);
     this.db.query(`UPDATE reply_wakes SET over = 1 WHERE id = ?1`).run(postId);
+    this.db.query(`UPDATE agent_notices SET over = 1 WHERE id = ?1`).run(postId);
   }
 
   /**
@@ -1339,7 +1571,7 @@ export class BoardDb {
   markWoken(postId: string): void {
     const now = new Date().toISOString();
     this.db.query(`UPDATE posts SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
-    this.db.query(`UPDATE reply_wakes SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
+    for (const table of ["reply_wakes", "agent_notices"]) this.db.query(`UPDATE ${table} SET woken_at = ?1 WHERE id = ?2`).run(now, postId);
     this.markResultsSeen([postId], now);
   }
 
@@ -1351,7 +1583,7 @@ export class BoardDb {
          WHERE id = ?1`
       )
       .run(postId);
-    this.db.query(`UPDATE reply_wakes SET woken_at = NULL WHERE id = ?1`).run(postId);
+    for (const table of ["reply_wakes", "agent_notices"]) this.db.query(`UPDATE ${table} SET woken_at = NULL WHERE id = ?1`).run(postId);
   }
 
   /** Records that the agent a finished update was for has seen it. */
@@ -2404,8 +2636,8 @@ export class BoardDb {
     const agent = hookName(input.agent);
     const now = new Date().toISOString();
     const existing = this.getAgentHook(agent);
-    // Settings changes the address without a list, which shouldn't turn replies in threads off
-    const kept: HookEvent[] = !input.events && existing?.events.includes("thread_reply") ? ["thread_reply"] : [];
+    // Settings changes the address without a list, which shouldn't turn off what was asked for
+    const kept = input.events ? [] : OPT_IN_HOOK_EVENTS.filter((e) => existing?.events.includes(e));
     const events = [...normalizeHookEvents(input.events), ...kept];
     // Preserve saved secret if caller omits `secret`; empty string or null clears it.
     const nextSecret =
@@ -2519,7 +2751,9 @@ const hookName = (agent: string) => keptName(agent.replace(/^[@\s]+/, "")).trimE
 
 /** What a hook hears about when nobody says. */
 const DEFAULT_HOOK_EVENTS: readonly HookEvent[] = ["reply", "handoff", "todo_done"];
-export const VALID_HOOK_EVENTS: readonly HookEvent[] = [...DEFAULT_HOOK_EVENTS, "thread_reply"];
+/** What it only hears about once its list has it. */
+const OPT_IN_HOOK_EVENTS: readonly HookEvent[] = ["thread_reply", "wait_over"];
+export const VALID_HOOK_EVENTS: readonly HookEvent[] = [...DEFAULT_HOOK_EVENTS, ...OPT_IN_HOOK_EVENTS];
 
 export function normalizeHookEvents(raw?: readonly string[] | null): HookEvent[] {
   const picked = VALID_HOOK_EVENTS.filter((e) => raw?.includes(e));

@@ -1,5 +1,6 @@
 import type { T3Run } from "../shared/types";
 import type { ReplyWake } from "./thread-replies";
+import type { Notice } from "./waits";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -38,6 +39,8 @@ export interface Delivery {
   message: string | null;
   /** Replies for somebody else in the thread. They are put together when sent too, and `postId` is this message's own ID. */
   wake?: ReplyWake;
+  /** What Board tells the agent on its own account. `postId` is this message's own ID here too. */
+  notice?: Notice;
   byHuman: boolean;
   /** Tries that came to nothing since the human last wrote. */
   fails: number;

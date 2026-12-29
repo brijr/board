@@ -56,8 +56,8 @@ export const isClosingNote = (was: Post, author: string, resolve: boolean) =>
 const isFor = (post: Post, takenBy: string | null, agent: string) =>
   same(post.agent, agent) || (isHumans(post) && (same(post.to, agent) || same(takenBy, agent)));
 
-const quoted = (text: string) => text.replace(/^/gm, "> ");
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…\n(The rest is on Board.)` : text);
+export const quoted = (text: string) => text.replace(/^/gm, "> ");
+export const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…\n(The rest is on Board.)` : text);
 
 /**
  * The message that tells an agent what others wrote in a thread it is in. All of that is quoted line

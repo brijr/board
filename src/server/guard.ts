@@ -68,6 +68,7 @@ const FOR_AGENTS: Routes = [
   ["GET", /^\/api\/(posts|images|icons)\/[^/]+$/],
   ["POST", /^\/api\/(posts|tasks|images|hooks|t3\/action)$/],
   ["POST", /^\/api\/posts\/[^/]+\/(replies|resolve|take|delivery-ack)$/],
+  ["POST DELETE", /^\/api\/posts\/[^/]+\/wake-me$/],
   ["POST", /^\/api\/tasks\/[^/]+\/(done|withdraw)$/],
   ["POST", /^\/api\/hooks\/[^/]+\/test$/],
   ["DELETE", /^\/api\/hooks\/[^/]+$/],
@@ -362,7 +363,7 @@ export class Guard {
   /** What an agent or a machine sends, without anything that says the human sent it. Or why it is refused. */
   private async asAgent(req: Request, pathname: string, from: string): Promise<Request | Response> {
     const reads =
-      req.method === "POST" && (pathname === "/mcp" || /^\/api\/((posts|tasks)(\/[^/]+\/\w+)?|hooks|nodes\/sync)$/.test(pathname));
+      req.method === "POST" && (pathname === "/mcp" || /^\/api\/((posts|tasks)(\/[^/]+\/[\w-]+)?|hooks|nodes\/sync)$/.test(pathname));
     if (!reads) return req;
     let body: Record<string, unknown>;
     const text = await req.text();

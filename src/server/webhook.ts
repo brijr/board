@@ -3,9 +3,10 @@ import { createHmac, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { isLinkLocal, isLoopback, isPrivate, isTailnet, isUnspecified, reaches } from "../shared/addresses";
-import type { Post, PostSource, Reply, WorkState } from "../shared/types";
+import type { HookEvent, Post, PostSource, Reply, WorkState } from "../shared/types";
+import type { Outcome } from "./waits";
 
-export type WebhookEventType = "reply" | "handoff" | "todo_done" | "thread_reply" | "test";
+export type WebhookEventType = HookEvent | "test";
 
 export interface WebhookPayload {
   event: WebhookEventType;
@@ -45,6 +46,8 @@ export interface WebhookPayload {
     createdAt: string;
     closing?: true;
   }>;
+  /** Everything the agent was waiting for that this is about. Only with `wait_over`. */
+  ended?: Array<{ postId: string; outcome: Outcome }>;
 }
 
 export interface WebhookSendResult {
