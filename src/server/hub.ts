@@ -1284,7 +1284,7 @@ export class BoardHub {
     };
   }
 
-  private whoFinishes(w: Waited): string | null {
+  whoFinishes(w: Waited): string | null {
     return finisher(this.db.getPost(w.id) ?? w, this.db.takenBy(w.id));
   }
 
@@ -1308,7 +1308,7 @@ export class BoardHub {
     if (why) return { ok: false, waiting: false, text: `You can't wait for this: ${why}` };
     const waited = this.db.waitedFor(post);
     const name = scope?.policy.name ?? null;
-    const over = post.state === "done" ? doneAlready(post) : this.endingOf(waited, name, "you asked to wait for");
+    const over = post.state === "done" ? doneAlready(post) : this.endingOf({ agent, scope: name, post: waited }, "you asked to wait for");
     if (over) return { ok: true, waiting: false, text: alreadyOverText(over) };
     if (!this.agentsWake()) return { ok: false, waiting: false, text: `Not kept, and nobody will wake you: ${TURNED_OFF}. Look again later with board_read.` };
     const already = this.findWait(post, agent, name);
@@ -1324,7 +1324,7 @@ export class BoardHub {
     const agent = as.trim().replace(/^@/, "");
     const name = scope?.policy.name ?? null;
     const wait = this.findWait(post, agent, name);
-    const told = this.db.dropNotices(agent, name, post.id);
+    const told = this.db.dropNotices(agent, name, post.id, "wait_over");
     return (wait !== undefined && this.db.dropWait(wait.post.id, agent, name)) || told;
   }
 
@@ -1335,7 +1335,7 @@ export class BoardHub {
   }
 
   /** How something somebody waits for ended, or null while it hasn't. `asked` when that agent is just asking. */
-  private endingOf(waited: Waited, scope: string | null, asked?: string): NoticeItem | null {
+  private endingOf({ agent, scope, post: waited }: Pick<Wait, "agent" | "scope" | "post">, asked?: string): NoticeItem | null {
     const live = this.db.getPost(waited.id);
     // Its agent may have gone on with it in another post
     let work = waited;
@@ -1348,6 +1348,7 @@ export class BoardHub {
     const done = !isWork ? null : next?.state === "done" ? next : (this.db.doneWith(waited) ?? this.db.doneWith(work));
     const item = endingOf(
       waited,
+      agent,
       { live, done, newer: live ? null : this.db.replacementOf(waited), quiet: isWork && !done && this.isQuiet(work), typed: (id) => asked !== undefined || this.typed.has(id) },
       asked
     );
@@ -1368,6 +1369,14 @@ export class BoardHub {
     return Date.now() - Math.max(Date.parse(at), ...seen) > QUIET_HOURS * HOUR_MS;
   }
 
+  /** An agent that asks again for what it waits for goes on waiting, for the new one. */
+  private waitForNext({ post, ...wait }: Wait): void {
+    const by = this.db.getPost(post.id)?.resolvedBy;
+    const id = by ? by.replace(/^replaced by /, "") : this.db.replacementOf(post);
+    const next = id ? this.db.getPost(id) : null;
+    if (next?.handoff && !whyNotWait(next, wait.agent, null)) this.db.addWait({ ...wait, post: this.db.waitedFor(next) });
+  }
+
   /**
    * Tells those that waited for something that is over now. Returns whom, for the agent that ended it.
    * `sent` is a post that its recipient is being woken with, and doesn't need to hear of twice.
@@ -1376,11 +1385,15 @@ export class BoardHub {
     const told: { agent: string; postId: string; route: WakeRoute }[] = [];
     this.db.atomic(() => {
       for (const wait of this.db.listWaits()) {
-        const item = this.endingOf(wait.post, wait.scope);
+        const item = this.endingOf(wait);
         if (!item) continue;
         this.db.dropWait(wait.post.id, wait.agent, wait.scope);
         // It ended this itself
-        if (same(item.from, wait.agent) || (sent && item.said?.postId === sent.id && same(sent.to, wait.agent))) continue;
+        if (same(item.from, wait.agent)) {
+          if (item.outcome === "replaced") this.waitForNext(wait);
+          continue;
+        }
+        if (sent && item.said?.postId === sent.id && same(sent.to, wait.agent)) continue;
         const { route } = this.findWaiter(wait, "wait_over");
         this.queueNotice("wait_over", wait, item, route);
         if (!by || wait.scope === by.policy.name) told.push({ agent: wait.agent, postId: wait.post.id, route });
@@ -1395,7 +1408,7 @@ export class BoardHub {
     if (post.resolvedAt) return;
     for (const { notice } of this.db.listDeliveries()) {
       if (notice?.kind !== "wait_over" || !notice.items.some((i) => i.postId === post.id)) continue;
-      if (!this.db.dropNotices(notice.agent, notice.scope, post.id)) continue;
+      if (!this.db.dropNotices(notice.agent, notice.scope, post.id, notice.kind)) continue;
       this.db.addWait({ agent: notice.agent, scope: notice.scope, createdAt: new Date().toISOString(), post: this.db.waitedFor(post) });
     }
   }
@@ -1439,7 +1452,12 @@ export class BoardHub {
   private unclaimed(post: Post): NoticeItem {
     const d = this.db.getDelivery(post.id);
     const why = this.db.handoffWatch(post.id)?.why ?? null;
-    return unclaimedItem(post, { why, underWay: d !== null && !d.gaveUpAt, atWork: this.isWorking(post.to!) });
+    return unclaimedItem(post, {
+      why,
+      underWay: d !== null && !d.gaveUpAt,
+      atWork: this.isWorking(post.to!),
+      waits: this.findWait(post, post.agent, post.scope ?? null) !== undefined,
+    });
   }
 
   /** What is still true of what an agent is to be told. Somebody may have picked up a handoff since. */
@@ -1490,7 +1508,7 @@ export class BoardHub {
     const { kind, agent, scope } = row.notice;
     const items = this.stillSo(row.notice);
     if (items.length < row.notice.items.length) {
-      for (const { postId } of row.notice.items) if (!items.some((i) => i.postId === postId)) this.db.dropNotices(agent, scope, postId);
+      for (const { postId } of row.notice.items) if (!items.some((i) => i.postId === postId)) this.db.dropNotices(agent, scope, postId, kind);
       if (items.length === 0) return;
       row.notice = { ...row.notice, items };
     }

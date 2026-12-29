@@ -1122,14 +1122,15 @@ export class BoardDb {
     return rows.map(toNotice);
   }
 
-  /** The agent has read these, or no longer needs them. All it hasn't been told, or only what is about one post. */
-  dropNotices(agent: string, scope: string | null, postId?: string): boolean {
+  /** The agent has read these, or no longer needs them. All it hasn't been told, or only what is about one post, or one kind. */
+  dropNotices(agent: string, scope: string | null, postId?: string, kind?: Notice["kind"]): boolean {
     const rows = this.db
       .query(`SELECT * FROM agent_notices WHERE agent = ?1 AND scope = ?2 AND ${UNTOLD}`)
       .all(agent, scope ?? "") as Record<string, unknown>[];
     let dropped = false;
     for (const row of rows) {
-      const { items } = toNotice(row);
+      const { items, kind: its } = toNotice(row);
+      if (kind && its !== kind) continue;
       const left = postId ? items.filter((i) => i.postId !== postId) : [];
       if (left.length === items.length) continue;
       dropped = true;

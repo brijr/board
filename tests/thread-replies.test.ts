@@ -685,4 +685,5 @@ test("agents are told about it where they learn how Board works", async () => {
   expect(llms).toContain("[Board thread post:ID]");
   const init = await b.http("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   expect(init.json.result.instructions).toContain("[Board thread post:ID]");
+  expect(init.json.result.instructions).toContain('once a handoff you sent, or another agent\'s work or question, is finished, call `board_reply(post_id, action="wake_me", author)`');
 });

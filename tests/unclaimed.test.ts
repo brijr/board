@@ -90,6 +90,60 @@ test("one that is picked up before its sender could be told is no news", async (
   expect(b.to("lead")[0]).not.toContain("invoices");
 });
 
+test("a sender that also waits for it is told both, each once", async () => {
+  const b = board();
+  const id = await b.leave();
+  await b.mcp("board_reply", { post_id: id, action: "wake_me", author: "lead" });
+  await b.woken();
+  b.later(HOUR);
+  await b.until(() => b.to("lead").length);
+  b.later(2 * HOUR);
+  await settled();
+  expect(b.to("lead")).toHaveLength(1);
+  expect(b.to("lead")[0]).toStartWith(`[Board handoff post:${id}] Nobody has picked up`);
+  expect(b.to("lead")[0]).toContain("isn't working right now. You still wait for it to be finished.\n\n");
+  expect(b.db.listWaits()).toHaveLength(1);
+  await b.mcp("board_reply", { post_id: id, action: "resolve", author: "builder", message: "All paid" });
+  await b.until(() => b.to("lead").length > 1);
+  b.later(HOUR);
+  await settled();
+  expect(b.to("lead")).toHaveLength(2);
+  expect(b.to("lead")[1]).toStartWith(`[Board wait post:${id}] builder finished the handoff you were waiting for on Board (shop, main).`);
+  expect(b.to("lead")[1]).toContain("> All paid");
+  expect(b.db.listWaits()).toEqual([]);
+});
+
+test("one that is finished before its sender could be told is only told as finished", async () => {
+  const b = board();
+  const id = await b.leave();
+  await b.mcp("board_reply", { post_id: id, action: "wake_me", author: "lead" });
+  await b.woken();
+  b.thread("t-lead", { runStatus: "running" });
+  b.later(HOUR);
+  await b.mcp("board_reply", { post_id: id, action: "resolve", author: "builder", message: "All paid" });
+  b.thread("t-lead", { runStatus: "completed" });
+  await b.until(() => b.to("lead").length);
+  await settled();
+  expect(b.to("lead")).toHaveLength(1);
+  expect(b.to("lead")[0]).toStartWith(`[Board wait post:${id}] builder finished`);
+});
+
+test("a sender that stops waiting still hears that nobody picked it up", async () => {
+  const b = board();
+  const id = await b.leave();
+  const wait = (action: string) => b.mcp("board_reply", { post_id: id, action, author: "lead" });
+  await wait("wake_me");
+  await b.woken();
+  b.thread("t-lead", { runStatus: "running" });
+  b.later(HOUR);
+  expect(await wait("dont_wake_me")).toBe(`You aren't woken for ${id} any more.`);
+  expect(await wait("dont_wake_me")).toBe(`You didn't wait for ${id}.`);
+  b.thread("t-lead", { runStatus: "completed" });
+  await b.until(() => b.to("lead").length);
+  expect(b.to("lead")[0]).toStartWith(`[Board handoff post:${id}] Nobody has picked up`);
+  expect(b.to("lead")[0]).not.toContain("You still wait");
+});
+
 test("it says why nobody could be woken", async () => {
   const b = board();
   await b.leave("Hello", { to: "nobody" });

@@ -22,6 +22,8 @@ export interface Unclaimed {
   /** Board is still trying to get it to the agent's thread. */
   underWay: boolean;
   atWork: boolean;
+  /** Its sender asked to be woken once it is over, which goes on. */
+  waits: boolean;
 }
 
 function ago(iso: string): string {
@@ -31,7 +33,7 @@ function ago(iso: string): string {
 }
 
 /** One handoff that nobody picked up, as it is now. */
-export function unclaimedItem(post: Post, { why, underWay, atWork }: Unclaimed): NoticeItem {
+export function unclaimedItem(post: Post, { why, underWay, atWork, waits }: Unclaimed): NoticeItem {
   const to = oneLine(post.to ?? "");
   const where = [post.repo, post.branch].filter((x): x is string => Boolean(x)).map(oneLine).join(", ");
   const wokenAt = post.handoff?.wokenAt;
@@ -47,7 +49,7 @@ export function unclaimedItem(post: Post, { why, underWay, atWork }: Unclaimed):
     outcome: "unclaimed",
     from: post.to,
     head: `Nobody has picked up what you left for ${to} ${ago(post.createdAt)} on Board${where ? ` (${where})` : ""}.`,
-    about: `You wrote:\n${quoted(short(post.message))}\n\n${reached}`,
+    about: `You wrote:\n${quoted(short(post.message))}\n\n${reached}${waits ? " You still wait for it to be finished." : ""}`,
     said: null,
   };
 }
