@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -29,6 +29,7 @@ const registration = {
 const stops: Array<() => unknown> = [];
 afterEach(() => {
   for (const stop of stops.splice(0).reverse()) stop();
+  setSystemTime();
 });
 
 interface Sent {
@@ -502,4 +503,33 @@ test("the key is read from the file Apple gave, and a wrong one is no reason to 
   expect(load("AuthKey_ZZZ123DEFG.p8")).toBeUndefined();
   expect(load("key.p8")).toBeUndefined();
   expect(lines).toHaveLength(3);
+});
+
+test("in quiet hours the app only gets the number, and once they are over one notification for all of it", async () => {
+  const b = await board();
+  await b.register();
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString().slice(11, 16);
+  b.running.hub.setQuietHours({ on: true, from: at(-60), to: at(5), zone: "UTC" });
+  const first = await b.ask({ message: "One?" });
+  await until(() => b.sent.length === 1);
+  await b.ask({ message: "Two?", repo: "docs" });
+  await until(() => b.sent.length === 2);
+  for (const [i, sent] of b.sent.entries()) {
+    expect(sent.payload.aps).toEqual({ "content-available": 1 });
+    expect(await read(sent)).toEqual({ count: i + 1, open: Array(i + 1).fill(expect.any(String)) });
+  }
+
+  for (const seconds of [0, 30, 60]) {
+    setSystemTime(now + 6 * 60_000 + seconds * 1000);
+    b.running.hub.tick();
+  }
+  await until(() => b.sent.length === 3);
+  const { headers, payload } = b.sent[2]!;
+  expect(payload.aps).toMatchObject({ sound: "default", "mutable-content": 1 });
+  expect(headers["apns-collapse-id"]).toBe("quiet-hours");
+  const { open, ...message } = await read(b.sent[2]!);
+  // With a tag the app would take it for one question, and away again as soon as that isn't open
+  expect(message).toEqual({ title: expect.stringMatching(/^2 questions from /), body: "shop and docs", item: `post:${first}`, count: 2, answers: null });
+  expect(open).toHaveLength(2);
 });

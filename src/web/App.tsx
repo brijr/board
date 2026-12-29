@@ -7,7 +7,7 @@ import { isUndelivered, lastSaid } from "./fold";
 import { laterFrom, type Card } from "./cards";
 import { useOlderPosts, withOlder } from "./feed";
 import { type BoardCopy, copyBoard, keepsHistory, slidePages, useSwipeBack } from "./back";
-import { alertText } from "../shared/alert";
+import { alertText, type AlertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { isTask, lastWord, STILL_NEEDED } from "../shared/tasks";
@@ -283,6 +283,16 @@ export function App() {
           ) {
             const { title, body } = alertText(item, showsQuestion());
             new Notification(title, { body, tag: item.id });
+          }
+        } catch {
+          // Ignore
+        }
+      });
+      next.addEventListener("quiet_over", (ev) => {
+        try {
+          const { title, body } = JSON.parse((ev as MessageEvent).data) as AlertText;
+          if (pageAlerts.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification(title, { body, tag: ev.type });
           }
         } catch {
           // Ignore

@@ -1,5 +1,6 @@
 import { ALWAYS_AUTHOR, alwaysKind, isAlwaysYes, mustAsk, type AlwaysKind } from "../shared/always";
 import type { AccessKind } from "../shared/access";
+import { quietText } from "../shared/alert";
 import type { PostKind } from "../shared/kinds";
 import { isHumansName } from "../shared/reserved-names";
 import { searchWords } from "../shared/search";
@@ -14,6 +15,7 @@ import type {
   CreateReplyInput,
   NeedsYouItem,
   Post,
+  QuietHours,
   Reply,
   SeenCard,
   SeenPost,
@@ -60,6 +62,7 @@ import { SignIns } from "./signins";
 import { executeLocalT3Action, t3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
+import { isNight, QuietHeld, type Reach } from "./quiet";
 import {
   isAnswerTo,
   isClosingNote,
@@ -99,7 +102,7 @@ import {
   type WebhookSendResult,
 } from "./webhook";
 
-/** How long a T3 thread that stopped on a question stays in Needs you. */
+/** How long a T3 thread that stopped on a question stays in Needs you, once quiet hours let the human hear of it. */
 const STOPPED_ASK_WINDOW_MS = 6 * 60 * 60 * 1000;
 /** Default cooldown between tool-approval alerts for the same T3 thread (10 minutes). */
 const DEFAULT_APPROVAL_COOLDOWN_MS = 10 * 60 * 1000;
@@ -112,8 +115,11 @@ const CONVERSATION_MS = 30 * 60 * 1000;
 /** How long they get to read and write back in one before a question there counts as left. */
 const CONVERSATION_GRACE_MS = 15 * 60 * 1000;
 
+/** The computer Board runs on and its open pages, among those who are told what came in during quiet hours. */
+const HERE = "here";
+
 export interface HubEvent {
-  type: "state" | "needs_you" | "post" | "reply" | "resolved" | "t3_sync" | "agent_event";
+  type: "state" | "needs_you" | "quiet_over" | "post" | "reply" | "resolved" | "t3_sync" | "agent_event";
   data: unknown;
 }
 
@@ -285,6 +291,7 @@ export class BoardHub {
   private t3ActiveWindowMinutes: number;
   private notifyMacos: boolean;
   readonly push: PushSender | null;
+  private quiet: QuietHeld;
 
   constructor(db: BoardDb, opts: BoardHubOptions) {
     this.db = db;
@@ -297,6 +304,7 @@ export class BoardHub {
     this.t3ActiveWindowMinutes = opts.t3ActiveWindowMinutes ?? 90;
     this.notifyMacos = opts.notifyMacos ?? false;
     this.push = opts.push ?? null;
+    this.quiet = new QuietHeld(db, (items, waiting, reach) => this.tellHeld(items, waiting, reach));
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
     this.deliveryGaps = opts.deliveryGaps ?? GAPS;
     this.approvalCooldownMs = opts.approvalCooldownMs ?? DEFAULT_APPROVAL_COOLDOWN_MS;
@@ -322,7 +330,7 @@ export class BoardHub {
     const changed = this.db.tick();
     this.endWaits();
     this.checkHandoffs();
-    if (changed || this.hasGracedStop) this.broadcastStateAndAlerts();
+    if (this.quiet.tick() || changed || this.hasGracedStop) this.broadcastStateAndAlerts();
   }
 
   get mcpUrl(): string {
@@ -493,7 +501,7 @@ export class BoardHub {
             !answeredAfterStop(resolvedOnBoard.get(t.id), t.latestMessageAt || t.updatedAt) &&
             !answeredAfterStop(t.lastHumanMessageAt, t.latestMessageAt || t.updatedAt) &&
             (t.latestMessageFull || t.latestMessage) &&
-            nowMs - Date.parse(t.latestMessageAt || t.updatedAt) <= STOPPED_ASK_WINDOW_MS &&
+            nowMs - this.quiet.heardAt(Date.parse(t.latestMessageAt || t.updatedAt)) <= STOPPED_ASK_WINDOW_MS &&
             !refersToBoard((t.latestMessageFull || t.latestMessage)!)
           ) {
             const stopId = stopAlertId(t);
@@ -1049,8 +1057,19 @@ export class BoardHub {
     return this.whenBusy() === "now" && (state === "on" || state === "partly");
   }
 
+  setQuietHours(hours: QuietHours): void {
+    this.quiet.set(hours);
+    this.broadcastStateAndAlerts();
+  }
+
+  /** How long quiet hours still keep this question from the human (ms), or null when they have heard about it. */
+  heldFor(post: Post): number | null {
+    const waits = post.state === "needs-you" && !post.resolvedAt && post.replies.length === 0;
+    return waits && !this.db.wasAlerted(`post:${post.id}`) ? this.quiet.left() : null;
+  }
+
   settings(): BoardSettings {
-    return { agentsWake: this.agentsWake(), whenBusy: this.whenBusy() };
+    return { agentsWake: this.agentsWake(), whenBusy: this.whenBusy(), quietHours: this.quiet.hours() };
   }
 
   /** Tells the agent a post is for about it. Returns how, or why it can't, when whoever left it should know. */
@@ -2264,6 +2283,7 @@ export class BoardHub {
     this.stopped = true;
     this.rex.stop();
     this.push?.stop();
+    this.quiet.stop();
     clearInterval(this.ticker);
     for (const timer of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();
@@ -2520,15 +2540,38 @@ export class BoardHub {
     const state = this.getState();
     this.emit({ type: "state", data: state });
 
-    this.push?.changed(state.needsYou);
-    for (const item of state.needsYou) {
+    const { loud, more } = this.quiet.sort(state.needsYou);
+    this.push?.changed(state.needsYou, more);
+    for (const item of loud) {
       if (!this.shouldAlert(item)) continue;
-      this.emit({ type: "needs_you", data: item });
+      this.alertHere(item);
       void this.push?.alert(item, state.needsYou);
-      if (this.notifyMacos && process.platform === "darwin") {
-        this.sendMacosNotification(item);
-      }
     }
+    void this.quiet.morning(state.needsYou);
+  }
+
+  /** On this computer and on every page that is open. */
+  private alertHere(item: NeedsYouItem): void {
+    this.emit({ type: "needs_you", data: item });
+    const subtitle = [item.repo, item.host, item.actor].filter(Boolean).join(" · ");
+    this.sendMacosNotification(`Board · ${item.state === "blocked" ? "Blocked" : "Needs You"}`, item.message, subtitle);
+  }
+
+  /** What came in during quiet hours, in one notification. A single question can come as itself. */
+  private async tellHeld(items: NeedsYouItem[], waiting: NeedsYouItem[], reach: Reach): Promise<boolean> {
+    // One that buzzed in the night may still have its own notification, and a browser would only change its words
+    const first = items.find((i) => i.state !== "blocked") ?? items[0]!;
+    const text = quietText(items, isNight(this.quiet.hours()));
+    if (!reach.told.includes(HERE)) {
+      if (items.length === 1) this.alertHere(first);
+      else {
+        this.emit({ type: "quiet_over", data: text });
+        this.sendMacosNotification(text.title, text.body);
+      }
+      reach.heard(HERE);
+    }
+    if (!this.push) return false;
+    return items.length === 1 ? this.push.alert(first, waiting, reach) : this.push.summary(text, first, waiting, reach);
   }
 
   /**
@@ -2570,10 +2613,9 @@ export class BoardHub {
     return nowMs - stopMs < (talking ? Math.max(grace, CONVERSATION_GRACE_MS) : grace);
   }
 
-  private sendMacosNotification(item: NeedsYouItem): void {
-    const title = `Board · ${item.state === "blocked" ? "Blocked" : "Needs You"}`;
-    const subtitle = [item.repo, item.host, item.actor].filter(Boolean).join(" · ");
-    const body = item.message.replace(/\s+/g, " ").slice(0, 140);
+  private sendMacosNotification(title: string, message: string, subtitle = ""): void {
+    if (!this.notifyMacos || process.platform !== "darwin") return;
+    const body = message.replace(/\s+/g, " ").slice(0, 140);
     const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const script = `display notification "${esc(body)}" with title "${esc(title)}" subtitle "${esc(subtitle)}"`;
     try {

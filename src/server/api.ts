@@ -15,6 +15,7 @@ import type {
   Post,
   PostAnswer,
   PostSource,
+  QuietHours,
   Reply,
   SeenCard,
   SeenPost,
@@ -25,10 +26,11 @@ import { byHuman, taskStatus, type BoardHub } from "./hub";
 import { lucideSvg } from "./icons";
 import { MAX_IMAGE_BYTES, saysTooBig, sniffImage } from "./images";
 import { readNode } from "./node-payload";
-import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, sawResultsByRead, showsReply } from "./mcp";
+import { formatAnswers, formatDecisions, formatNotices, formatStateSummary, pickedUpByPost, pickedUpByRead, pickedUpByTasks, postHints, quietNote, sawResultsByRead, showsReply } from "./mcp";
 import { type Who, whyNotSignal } from "./access";
 import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
+import { whyNotQuiet } from "./quiet";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
 import { linkTitles, readLinks, type SentLink } from "./links";
@@ -411,9 +413,14 @@ export async function handleApiRequest(
       return json({ error: "Only the human can change this, from the board itself." }, 403);
     }
     const body = await readJson<Record<string, unknown>>(req);
-    const { agentsWake, whenBusy } = body ?? {};
-    if (whenBusy === undefined && typeof agentsWake !== "boolean") {
+    const { agentsWake, whenBusy, quietHours } = body ?? {};
+    if (whenBusy === undefined && quietHours === undefined && typeof agentsWake !== "boolean") {
       return badRequest("Body: `agentsWake` must be true or false.");
+    }
+    if (quietHours !== undefined) {
+      const problem = whyNotQuiet(quietHours);
+      if (problem) return badRequest(problem);
+      hub.setQuietHours(quietHours as QuietHours);
     }
     if (whenBusy !== undefined) {
       if (whenBusy !== "wait" && whenBusy !== "now") return badRequest("Body: `whenBusy` must be wait or now.");
@@ -511,6 +518,8 @@ export async function handleApiRequest(
             else if (scope.policy.allowsNeedsYouItem(item, (id) => hub.db.getPost(id))) {
               send(ev.type, { ...item, seen: undefined });
             }
+          } else if (ev.type === "quiet_over") {
+            if (!scope) send(ev.type, ev.data);
           } else if (ev.type === "post") {
             if (mayRead(ev.data as Post)) send(ev.type, ev.data);
           } else if (ev.type === "reply") {
@@ -586,6 +595,8 @@ export async function handleApiRequest(
     const { post, wake } = hub.createPostFor({ ...input, source: input.source || "http" }, { scope, byHuman: human, keyId: who?.id });
     if (human) return { post, more: {} };
     const hints = postHints(hub, post, "threadId", { inferredThreadId, scope });
+    const quiet = quietNote(hub, post);
+    if (quiet) hints.unshift(quiet);
     if (wake) hints.unshift(wake);
     if (post.replies.some(isAlwaysYes)) {
       hints.unshift("Already answered: the human always says yes to this kind of question here. See `replies`.");

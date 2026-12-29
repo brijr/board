@@ -738,13 +738,13 @@ const UNREAD: T3Run = { status: "running", ranMs: 60 * MIN };
 
 test("whether a busy agent hears at once is the human's to choose, and only where it can be done", async () => {
   const b = steerable();
-  expect(await b.settings()).toEqual({ agentsWake: true, whenBusy: "wait" });
+  expect(await b.settings()).toMatchObject({ agentsWake: true, whenBusy: "wait" });
   expect((await b.choose("now", {})).status).toBe(403);
   expect((await b.choose("restart")).status).toBe(400);
-  expect((await b.choose("now")).json).toEqual({ agentsWake: true, whenBusy: "now" });
+  expect((await b.choose("now")).json).toMatchObject({ agentsWake: true, whenBusy: "now" });
   // The other setting is left as it was, and the other way round
-  expect((await b.http("POST", "/api/settings", { agentsWake: false }, { origin: b.base })).json).toEqual({ agentsWake: false, whenBusy: "now" });
-  expect(await b.settings()).toEqual({ agentsWake: false, whenBusy: "now" });
+  expect((await b.http("POST", "/api/settings", { agentsWake: false }, { origin: b.base })).json).toMatchObject({ agentsWake: false, whenBusy: "now" });
+  expect(await b.settings()).toMatchObject({ agentsWake: false, whenBusy: "now" });
 
 });
 

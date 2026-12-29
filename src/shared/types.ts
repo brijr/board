@@ -452,6 +452,18 @@ export interface BoardSettings {
   agentsWake: boolean;
   /** What the human writes to a busy agent waits for its turn to end, or goes in at once where they allowed it. */
   whenBusy: "wait" | "now";
+  /** Missing from a board that doesn't have them yet. */
+  quietHours?: QuietHours;
+}
+
+/** When nothing buzzes but what is urgent, every day between two times. */
+export interface QuietHours {
+  on: boolean;
+  /** Like 07:00. When they end earlier than they start, that is the next day. */
+  from: string;
+  to: string;
+  /** Where those times are, as browsers name it. Null until somebody has set them. */
+  zone: string | null;
 }
 
 export interface CreatePostInput {

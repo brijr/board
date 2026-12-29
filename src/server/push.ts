@@ -4,11 +4,12 @@
  * read a message, not the push service that carries it. The iPhone app gets the
  * same, scrambled the same way, from Apple.
  */
-import { alertAnswers, alertText, type AlertAnswers } from "../shared/alert";
+import { alertAnswers, alertText, type AlertAnswers, type AlertText } from "../shared/alert";
 import { setting } from "../shared/home";
 import type { NeedsYouItem } from "../shared/types";
 import { type AppleKey, ApplePush, MAX_PAYLOAD, PRODUCTION, refusesKey, SANDBOX, signedToken } from "./apple";
 import type { BoardDb, PushSubscriptionKeys } from "./db";
+import type { Reach } from "./quiet";
 
 export interface PushOptions {
   /** Which push services to send to (default: the browsers' own). */
@@ -55,9 +56,18 @@ interface Heard {
   gone: boolean;
 }
 
+interface Refusal {
+  why: string;
+  /** Trying again may well work. */
+  passes: boolean;
+}
+
 // Says nothing about whose board this is
 const DEFAULT_CONTACT = "mailto:push@example.com";
 const TTL_SECONDS = 4 * 3600;
+/** What came in during quiet hours is told once, so also to a phone that is turned on late. */
+const SUMMARY_TTL_SECONDS = 12 * 3600;
+const SUMMARY = "quiet-hours";
 const VAPID_KEY = "vapid";
 const TIDY_MS = 5_000;
 /** An iPhone app is known by what Apple calls its phone. */
@@ -224,36 +234,68 @@ export class PushSender {
   async test(endpoint: string): Promise<string | null> {
     const sub = this.db.listPushSubscriptions().find((s) => s.endpoint === endpoint);
     if (!sub) return "This device isn't subscribed. Turn alerts off and on again.";
-    return this.send(sub, { title: "Board", body: "Alerts work on this device." }, "test");
+    return (await this.send(sub, { title: "Board", body: "Alerts work on this device." }, "test"))?.why ?? null;
   }
 
-  /** `waiting` is every question that waits, this one included. */
-  async alert(item: NeedsYouItem, waiting: NeedsYouItem[]): Promise<void> {
+  /** `waiting` is every question that waits, this one included. Says whether trying again could reach more. */
+  alert(item: NeedsYouItem, waiting: NeedsYouItem[], reach?: Reach): Promise<boolean> {
     const { count, open } = waitingNow(waiting);
-    const subs = this.db.listPushSubscriptions();
-    const words = (sub: PushSubscriptionKeys) => ({ ...alertText(item, sub.showQuestion), item: item.id, count });
-    // This says it too
-    clearTimeout(this.tidying);
+    const message = (sub: PushSubscriptionKeys) =>
+      isApp(sub)
+        ? { ...appQuestion(item, sub.showQuestion), count, open }
+        : { ...alertText(item, sub.showQuestion), item: item.id, count };
+    return this.sendAll(message, item.id, reach);
+  }
 
-    const inApp = new Map<string | null | undefined, Promise<string | null>>();
-    for (const sub of subs.filter(isApp)) {
-      const message = { ...appQuestion(item, sub.showQuestion), count, open };
-      inApp.set(sub.device ?? sub.endpoint, this.send(sub, message, item.id));
-    }
+  /** Several questions in one. A tap opens the first of them. */
+  summary(text: AlertText, first: NeedsYouItem, waiting: NeedsYouItem[], reach: Reach): Promise<boolean> {
+    const { count, open } = waitingNow(waiting);
+    // Without a tag, which is what the app goes by to show a question and to take it away again
+    const words = { ...text, item: first.id, count };
+    return this.sendAll((sub) => (isApp(sub) ? { ...words, answers: null, open } : words), SUMMARY, reach);
+  }
+
+  /** Reaches each device once. Says whether trying again could reach more. */
+  private async sendAll(
+    message: (sub: PushSubscriptionKeys) => PushMessage | AppMessage,
+    alertKey: string,
+    { told, heard }: Reach = { told: [], heard: () => {} }
+  ): Promise<boolean> {
+    const deviceOf = (sub: PushSubscriptionKeys) => tagOf(sub.device ?? sub.endpoint);
+    const subs = this.db.listPushSubscriptions().filter((sub) => !told.includes(deviceOf(sub)));
+    // This says it too
+    if (told.length === 0) clearTimeout(this.tidying);
+
+    const has = new Set<string>();
+    const missed = new Set<string>();
+    const send = async (sub: PushSubscriptionKeys): Promise<boolean> => {
+      const refused = await this.send(sub, message(sub), alertKey);
+      const device = deviceOf(sub);
+      if (refused?.passes) missed.add(device);
+      if (refused) return false;
+      if (!has.has(device)) heard(device);
+      has.add(device);
+      return true;
+    };
+    const inApp = new Map(subs.filter(isApp).map((sub) => [deviceOf(sub), send(sub)]));
     const inBrowsers = subs.map(async (sub) => {
       // A phone with the app has the web app too, maybe, and must not buzz twice
-      if (isApp(sub) || (sub.device && inApp.has(sub.device) && (await inApp.get(sub.device)) === null)) return;
-      await this.send(sub, words(sub), item.id);
+      if (!isApp(sub) && !(await inApp.get(deviceOf(sub)))) await send(sub);
     });
     await Promise.all([...inApp.values(), ...inBrowsers]);
+    return [...missed].some((device) => !has.has(device));
   }
 
-  /** Call with what waits whenever that may have changed: the app takes away what was answered elsewhere. */
-  changed(items: NeedsYouItem[]): void {
+  /**
+   * Call with what waits whenever that may have changed: the app takes away what was answered elsewhere.
+   * `more` is whether something came in without a sound, which only changes the number on the app.
+   */
+  changed(items: NeedsYouItem[], more = false): void {
     const { open: before } = this.waiting;
     this.waiting = waitingNow(items);
     const open = new Set(this.waiting.open);
-    if (!this.apple || before.every((tag) => open.has(tag)) || !this.db.listPushSubscriptions().some(isApp)) return;
+    const same = !more && before.every((tag) => open.has(tag));
+    if (!this.apple || same || !this.db.listPushSubscriptions().some(isApp)) return;
     clearTimeout(this.tidying);
     this.tidying = setTimeout(() => {
       for (const sub of this.db.listPushSubscriptions().filter(isApp)) void this.send(sub, this.waiting);
@@ -279,7 +321,7 @@ export class PushSender {
     sub: PushSubscriptionKeys,
     message: PushMessage | AppMessage,
     alertKey: string | null = null
-  ): Promise<string | null> {
+  ): Promise<Refusal | null> {
     const app = isApp(sub);
     const endpointHost = app ? new URL(PRODUCTION).hostname : URL.canParse(sub.endpoint) ? new URL(sub.endpoint).hostname : "invalid";
     const log = (status: number | null, error: string | null) => {
@@ -289,10 +331,11 @@ export class PushSender {
     };
     if (!app && !this.allowed(sub.endpoint)) {
       log(null, "Not a browser push service.");
-      return "Not a browser push service.";
+      return { why: "Not a browser push service.", passes: false };
     }
+    const ttl = alertKey === SUMMARY ? SUMMARY_TTL_SECONDS : TTL_SECONDS;
     try {
-      const { status, detail, gone } = await (app ? this.toApp(sub, message) : this.toBrowser(sub, message as PushMessage));
+      const { status, detail, gone } = await (app ? this.toApp(sub, message, ttl) : this.toBrowser(sub, message as PushMessage, ttl));
       if (status >= 200 && status < 300) {
         log(status, null);
         return null;
@@ -300,19 +343,20 @@ export class PushSender {
       log(status, detail ? `HTTP ${status}: ${detail}` : `HTTP ${status}`);
       if (gone) {
         this.unsubscribe(sub.endpoint);
-        return "This device's subscription expired. Turn alerts off and on again.";
+        return { why: "This device's subscription expired. Turn alerts off and on again.", passes: false };
       }
       console.error(`Push refused (${status} from ${endpointHost}): ${detail}`);
-      return app ? `Apple refused it (${detail || status}).` : `The push service refused it (${status}).`;
+      const why = app ? `Apple refused it (${detail || status}).` : `The push service refused it (${status}).`;
+      return { why, passes: status === 429 || status >= 500 };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       log(null, errMsg);
       console.error(`Push failed: ${errMsg}`);
-      return app ? "Could not reach Apple." : "Could not reach the push service.";
+      return { why: app ? "Could not reach Apple." : "Could not reach the push service.", passes: true };
     }
   }
 
-  private async toBrowser(sub: PushSubscriptionKeys, message: PushMessage): Promise<Heard> {
+  private async toBrowser(sub: PushSubscriptionKeys, message: PushMessage, ttl: number): Promise<Heard> {
     const { privateKey, publicKey } = await this.keys();
     const claims = {
       aud: new URL(sub.endpoint).origin,
@@ -328,7 +372,7 @@ export class PushSender {
         authorization: `vapid t=${token}, k=${publicKey}`,
         "content-type": "application/octet-stream",
         "content-encoding": "aes128gcm",
-        ttl: String(TTL_SECONDS),
+        ttl: String(ttl),
         urgency: "high",
       },
       body: (await encryptPush(JSON.stringify(message), sub)) as BodyInit,
@@ -338,7 +382,7 @@ export class PushSender {
     return { status: res.status, detail, gone: res.status === 404 || res.status === 410 };
   }
 
-  private async toApp(sub: PushSubscriptionKeys, message: AppMessage): Promise<Heard> {
+  private async toApp(sub: PushSubscriptionKeys, message: AppMessage, ttl: number): Promise<Heard> {
     if (!this.apple) return { status: 0, detail: "no key", gone: false };
     const quiet = message.title === undefined;
     const sending = {
@@ -346,8 +390,8 @@ export class PushSender {
       payload: await sealForApp(sub, message, quiet),
       quiet,
       // The newest word on what waits is enough
-      name: quiet ? "tidy" : message.tag,
-      ttl: TTL_SECONDS,
+      name: quiet ? "tidy" : (message.tag ?? SUMMARY),
+      ttl,
     };
     const deviceToken = sub.endpoint.slice(APP.length);
     const send = (sandbox: boolean) => this.apple!.send(this.appleServers[sandbox ? 1 : 0], deviceToken, sending);

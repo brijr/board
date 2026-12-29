@@ -28,7 +28,7 @@ const board = (more: Partial<BoardState> = {}): BoardState => ({
   nodes: [computer("studio", { state: "on", until: far }, { activeThreadCount: 3 }), computer("office", { state: "off" })],
   hooks: [hook("ops-agent")],
   alwaysYes: [],
-  settings: { agentsWake: true, whenBusy: "wait" },
+  settings: { agentsWake: true, whenBusy: "wait", quietHours: { on: false, from: "00:00", to: "07:00", zone: null } },
   ...more,
 });
 
@@ -70,7 +70,7 @@ describe("what is where", () => {
 
     has("first", "Notifications", "Appearance", "System", "Light", "Dark", "Keyboard shortcuts", "Connect an agent");
     has("first", "When an agent is busy", "Agents can wake each other", "Approvals", "Computers", "Advanced");
-    has("notifications", "Allow notifications", "Show the question", "Send a test");
+    has("notifications", "Allow notifications", "Show the question", "Send a test", "Quiet hours");
     has("busy", "Wait until it finishes", "Tell it right away");
     has("approvals", "merges in storefront", "Turn off");
     has("computers", "studio", "office", "Stop allowing", "Add a computer", "board join https://board.example.ts.net");
@@ -136,6 +136,34 @@ describe("notifications", () => {
   test("say how the test went next to it", () => {
     expect(read(["notifications"], { testHint: { text: "No answer.", failed: true } })).toContain("No answer.");
     expect(read(["notifications"], { showsQuestion: false })).toContain("They only say which project and topic it is about.");
+  });
+});
+
+describe("quiet hours", () => {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const quiet = (more: object, props: Partial<SettingsPageProps> = {}) => {
+    const settings = { ...board().settings!, quietHours: { on: true, from: "22:30", to: "06:15", zone: here, ...more } };
+    return shown(draw(["notifications"], { state: board({ settings }), ...props }));
+  };
+
+  test("show their times only while they are on, also on a device without notifications", () => {
+    const off = quiet({ on: false }, { alertsEnabled: false, pushOn: false });
+    expect(words(off)).toContain("Let questions wait until the morning.");
+    expect(off).not.toContain('type="time"');
+    const on = quiet({}, { alertsEnabled: false, pushOn: false });
+    expect([...on.matchAll(/<input[^>]*type="time"[^>]*>/g)].map(([tag]) => /value="([^"]*)"/.exec(tag)![1])).toEqual(["22:30", "06:15"]);
+    expect(words(on)).not.toContain("Time zone");
+  });
+
+  test("say so when they go by the clock of another place", () => {
+    const far = here === "Pacific/Kiritimati" ? "America/New_York" : "Pacific/Kiritimati";
+    expect(words(quiet({ zone: far })).join(" ")).toContain(`They go by the time in ${far.split("/")[1]!.replace("_", " ")}. Use `);
+    // Two names for the same time are no difference
+    expect(words(quiet({ zone: here }))).not.toContain("Time zone");
+  });
+
+  test("aren't offered by a board that doesn't have them", () => {
+    expect(read(["notifications"], { state: board({ settings: { agentsWake: true, whenBusy: "wait" } }) })).not.toContain("Quiet hours");
   });
 });
 

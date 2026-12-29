@@ -14,6 +14,7 @@ import { AlwaysYes } from "./AlwaysYes";
 import { Computers, isAllowed, ranOut } from "./Computers";
 import { OtherNetworks } from "./OtherNetworks";
 import { PageTitle } from "./PageTitle";
+import { QuietHours } from "./QuietHours";
 import { SettingChoice, SettingGroup, SettingLink, SettingRow, SettingSwitch, settingNote } from "./SettingRow";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
@@ -134,7 +135,14 @@ export function SettingsPage(props: SettingsPageProps) {
   const computers = { nodes: state.nodes, whenBusy: settings.whenBusy };
 
   const pages: Record<SettingsPageId, React.ReactNode> = {
-    notifications: <Notifications {...props} />,
+    notifications: (
+      <>
+        <Notifications {...props} />
+        {settings.quietHours && (
+          <QuietHours hours={settings.quietHours} onChange={(quietHours) => void change({ quietHours })} />
+        )}
+      </>
+    ),
     busy: <WhenBusy {...computers} onChange={(whenBusy) => void change({ whenBusy })} onOpen={onOpen} />,
     approvals: <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={refresh} />,
     computers: (

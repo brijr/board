@@ -2124,6 +2124,10 @@ export class BoardDb {
     return ended.some((n) => n > 0);
   }
 
+  wasAlerted(alertKey: string): boolean {
+    return this.db.query(`SELECT 1 FROM notified_alerts WHERE alert_key = ?1`).get(alertKey) !== null;
+  }
+
   markAlertNotified(alertKey: string): boolean {
     const now = new Date().toISOString();
     const res = this.db

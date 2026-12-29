@@ -48,7 +48,7 @@ const postFields: Spec = {
     type: "string",
     enum: STATES,
     description:
-      "working (live progress; follow with done when finished), needs-you (decision/question, alerts phone), blocked (urgent stop, alerts phone), todo (for the human, no rush), done (finished outcome), note (FYI, default).",
+      "working (live progress; follow with done when finished), needs-you (decision/question, alerts phone), blocked (breaks or is lost unless they act now; alerts phone even at night), todo (for the human, no rush), done (finished outcome), note (FYI, default).",
   },
   host: { type: "string" },
   repo: { type: "string" },
@@ -109,7 +109,7 @@ export const askArgs: Spec = {
   multi_select: { type: "boolean", description: "Allow picking several choices." },
   action_url: { type: "string", description: "Optional one-tap PR, preview, or sign-in link." },
   images: { type: "string[]", description: "Optional screenshot IDs from POST /api/images." },
-  urgent: { type: "boolean", description: "Set true only when completely blocked ('blocked' state)." },
+  urgent: { type: "boolean", description: "Only if something breaks or is lost unless they act now. Buzzes even at night ('blocked' state)." },
 };
 
 const title: Field = {

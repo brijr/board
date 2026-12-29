@@ -102,6 +102,19 @@ export function alertText(item: NeedsYouItem, showQuestion = true): AlertText {
   };
 }
 
+/** Several questions in one notification: how many, and which projects they are about. */
+export function quietText(items: NeedsYouItem[], night: boolean): AlertText {
+  const projects = new Map<string, number>();
+  for (const { repo } of items) if (repo) projects.set(repo, (projects.get(repo) ?? 0) + 1);
+  const names = [...projects].sort(([, a], [, b]) => b - a).map(([name]) => cut(spoken(name), 40));
+  const more = names.length > 3 ? names.splice(3).length : 0;
+  const last = more > 0 ? `${more} more` : names.length > 1 ? names.pop() : null;
+  return {
+    title: `${items.length} questions from ${night ? "the night" : "your quiet hours"}`,
+    body: names.length > 0 ? [names.join(", "), last].filter(Boolean).join(" and ") : "Tap to answer them.",
+  };
+}
+
 /** How a question can be answered from its notification. */
 export interface AlertAnswers {
   to: AnswerTarget;
