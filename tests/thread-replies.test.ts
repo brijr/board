@@ -145,7 +145,7 @@ test("a hook made without a list, and one with the old events, hear what they al
   await b.until(() => hook.of("thread_reply").length === 1);
   expect(hook.bad).toEqual([]);
   expect((await b.optIn("builder", hook.url, ["reply"])).json.events).toEqual(["reply"]);
-  expect((await b.optIn("builder", hook.url, ["replies" as HookEvent])).json.error).toContain("Allowed: reply, handoff, todo_done, thread_reply, wait_over.");
+  expect((await b.optIn("builder", hook.url, ["replies" as HookEvent])).json.error).toContain("Allowed: reply, handoff, todo_done, thread_reply, wait_over, handoff_unclaimed.");
 });
 
 // ---- The note that closes something
@@ -681,7 +681,7 @@ test("only a table is added to the database", () => {
 test("agents are told about it where they learn how Board works", async () => {
   const b = start();
   const llms = (await b.http("GET", "/llms.txt")).text;
-  expect(llms).toContain(`"events":["reply","handoff","todo_done","thread_reply","wait_over"]`);
+  expect(llms).toContain(`"events":["reply","handoff","todo_done","thread_reply","wait_over","handoff_unclaimed"]`);
   expect(llms).toContain("[Board thread post:ID]");
   const init = await b.http("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   expect(init.json.result.instructions).toContain("[Board thread post:ID]");

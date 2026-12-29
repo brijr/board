@@ -180,6 +180,12 @@ const HANDOFF_DAYS = 14;
 const NOTICE_DAYS = 14;
 const UNTOLD = `(woken_at IS NULL AND runs_json = '[]' AND (over = 1 OR next_at IS NOT NULL))`;
 
+/** Looking after a handoff that nobody has picked up. */
+export interface HandoffWatch {
+  dueAt: number | null;
+  why: string | null;
+}
+
 const toNotice = (r: Record<string, unknown>): Notice => ({
   kind: r.kind as Notice["kind"],
   agent: String(r.agent),
@@ -389,6 +395,15 @@ export class BoardDb {
         runs_json TEXT NOT NULL DEFAULT '[]',
         woken_at TEXT,
         over INTEGER NOT NULL DEFAULT 0
+      );
+      -- What agents left for each other since Board looks after that. Handoffs from before, and those left
+      -- while an earlier version ran, are not in here, so their senders never hear about them
+      CREATE TABLE IF NOT EXISTS handoff_watch (
+        post_id TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+        -- When to tell the sender that nobody picked it up. Null once it was, or doesn't need to be
+        due_at INTEGER,
+        -- Why its agent couldn't be woken
+        why TEXT
       );
 
       CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -1144,6 +1159,32 @@ export class BoardDb {
       id, createdAt, agent, host, repo, branch, topic, to, state, deferred, threadId, rexBlock,
       message: post.message.slice(0, 1000), scope: scope ?? null, replaceKey: row.replace_key, keyId: row.key_id,
     };
+  }
+
+  /** Looks after a handoff until it is picked up, or its sender was told that it isn't. */
+  watchHandoff(postId: string, watch: HandoffWatch): void {
+    this.db.query(`INSERT OR REPLACE INTO handoff_watch (post_id, due_at, why) VALUES (?1, ?2, ?3)`).run(postId, watch.dueAt, watch.why);
+  }
+
+  handoffWatch(postId: string): HandoffWatch | null {
+    return this.db.query(`SELECT due_at AS dueAt, why FROM handoff_watch WHERE post_id = ?1`).get(postId) as HandoffWatch | null;
+  }
+
+  /** The handoffs whose senders are to be told by then. */
+  handoffsDue(by: number): string[] {
+    const rows = this.db.query(`SELECT post_id AS id FROM handoff_watch WHERE due_at <= ?1 ORDER BY due_at, rowid`).all(by) as { id: string }[];
+    return rows.map((r) => r.id);
+  }
+
+  /** The open handoff that one with the same key is about to take the place of. */
+  repeatedHandoff(from: string, to: string, replaceKey: string): string | null {
+    const row = this.db
+      .query(
+        `SELECT id FROM posts WHERE lower(agent) = lower(?1) AND lower(to_target) = lower(?2) AND replace_key = ?3
+           AND ${IS_HANDOFF} AND resolved_at IS NULL AND taken_at IS NULL ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(from, to, replaceKey) as { id: string } | null;
+    return row?.id ?? null;
   }
 
   /** All of it happens, or nothing does. */
@@ -2752,7 +2793,7 @@ const hookName = (agent: string) => keptName(agent.replace(/^[@\s]+/, "")).trimE
 /** What a hook hears about when nobody says. */
 const DEFAULT_HOOK_EVENTS: readonly HookEvent[] = ["reply", "handoff", "todo_done"];
 /** What it only hears about once its list has it. */
-const OPT_IN_HOOK_EVENTS: readonly HookEvent[] = ["thread_reply", "wait_over"];
+const OPT_IN_HOOK_EVENTS: readonly HookEvent[] = ["thread_reply", "wait_over", "handoff_unclaimed"];
 export const VALID_HOOK_EVENTS: readonly HookEvent[] = [...DEFAULT_HOOK_EVENTS, ...OPT_IN_HOOK_EVENTS];
 
 export function normalizeHookEvents(raw?: readonly string[] | null): HookEvent[] {

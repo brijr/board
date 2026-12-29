@@ -391,7 +391,7 @@ export type NeedsYouItem =
       seen?: SeenCard;
     };
 
-export type HookEvent = "reply" | "handoff" | "todo_done" | "thread_reply" | "wait_over";
+export type HookEvent = "reply" | "handoff" | "todo_done" | "thread_reply" | "wait_over" | "handoff_unclaimed";
 
 export interface AgentHookSummary {
   agent: string;

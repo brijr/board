@@ -1,6 +1,7 @@
 import { ALWAYS_AUTHOR, alwaysKind, isAlwaysYes, mustAsk, type AlwaysKind } from "../shared/always";
 import type { AccessKind } from "../shared/access";
 import type { PostKind } from "../shared/kinds";
+import { isHumansName } from "../shared/reserved-names";
 import { searchWords } from "../shared/search";
 import { DONE, isOwnTask, isQuestion, isTap, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
@@ -72,6 +73,7 @@ import {
   type ReplyWake,
   type WakeReply,
 } from "./thread-replies";
+import { AT_WORK_MOST_MS, AT_WORK_MS, isUnclaimed, UNCLAIMED_AFTER_MS, unclaimedItem, unclaimedText } from "./unclaimed";
 import { closingAsk, refersToBoard, splitQuestion } from "./waiting";
 import {
   alreadyOverText,
@@ -219,6 +221,7 @@ export interface PostContext {
 
 /** Two agents that woke each other too often are looked at again after this many times the board's grace: 10 minutes. */
 const LIMITED = 150;
+const HOUR_MS = 3_600_000;
 
 /** Where something for an agent goes. One with a webhook has no thread, and gets one thing at a time as if it had. */
 const placeOf = (route: WakeRoute, agent: string) =>
@@ -314,6 +317,7 @@ export class BoardHub {
   tick(): void {
     const changed = this.db.tick();
     this.endWaits();
+    this.checkHandoffs();
     if (changed || this.hasGracedStop) this.broadcastStateAndAlerts();
   }
 
@@ -992,9 +996,17 @@ export class BoardHub {
         input.replaceKey &&
         (input.state === "done" || this.db.hasWaitingHandoff(input.agent ?? "", to, input.replaceKey.trim()))
     );
+    const earlier = to && input.replaceKey ? this.db.repeatedHandoff(input.agent ?? "", to, input.replaceKey.trim()) : null;
+    // Read now, since it goes with the earlier one
+    const watched = earlier ? this.db.handoffWatch(earlier) : null;
     const post = this.db.createPost(input, fallbackHost, ctx.keyId);
     this.emit({ type: "post", data: post });
     const route = this.wakeRecipient(post, ctx, repeats);
+    if (route && post.handoff && !(ctx.byHuman && !ctx.scope) && !isHumansName(post.agent) && !SHARED_NAME.test(post.agent)) {
+      // The same thing again is told once too, by the first of them
+      const watch = earlier ? watched : { dueAt: Date.now() + UNCLAIMED_AFTER_MS, why: route.kind === "none" ? route.why : null };
+      if (watch) this.db.watchHandoff(post.id, watch);
+    }
     // What it finished may be what the agent it is for was waiting for
     const told = route && route.kind !== "none" ? post : null;
     const wake = [route && wakeNote(post, route), waitedNote(this.endWaits(ctx.scope, told))].filter(Boolean).join(" ") || null;
@@ -1353,7 +1365,7 @@ export class BoardHub {
         // One on a turn is at it for as long as its machine says so
         .map((t) => Date.parse(ACTIVE_RUN_STATUSES.has(t.runStatus) || t.pendingRequests.length > 0 ? syncedAt : t.updatedAt))
     );
-    return Date.now() - Math.max(Date.parse(at), ...seen) > QUIET_HOURS * 3_600_000;
+    return Date.now() - Math.max(Date.parse(at), ...seen) > QUIET_HOURS * HOUR_MS;
   }
 
   /**
@@ -1388,8 +1400,67 @@ export class BoardHub {
     }
   }
 
+  /** Tells agents once when nobody picked up what they left for another. */
+  private checkHandoffs(): void {
+    const now = Date.now();
+    let told = false;
+    this.db.atomic(() => {
+      // An agent that is on a turn now has a while after that, so this looks ahead
+      for (const id of this.db.handoffsDue(now + AT_WORK_MS)) {
+        const post = this.db.getPost(id)!;
+        const { dueAt, why } = this.db.handoffWatch(id)!;
+        const isOpen = isUnclaimed(post);
+        if (isOpen && this.isWorking(post.to!) && now - Date.parse(post.createdAt) < AT_WORK_MOST_MS) {
+          this.db.watchHandoff(id, { dueAt: now + AT_WORK_MS, why });
+          continue;
+        }
+        if (isOpen && dueAt! > now) continue;
+        this.db.watchHandoff(id, { dueAt: null, why });
+        if (!isOpen || !this.agentsWake()) continue;
+        const sender = { agent: post.agent, scope: post.scope ?? null };
+        const { route } = this.findWaiter({ ...sender, post }, "handoff_unclaimed");
+        this.queueNotice("handoff_unclaimed", sender, this.unclaimed(post), route);
+        told = true;
+      }
+    });
+    if (told) this.pump();
+  }
+
+  /** Whether an agent is on a turn in one of its T3 threads, or says so on the board. */
+  private isWorking(agent: string): boolean {
+    const busy = this.busyThreads(true);
+    const since = new Date(Date.now() - SESSION_DAYS * 24 * HOUR_MS).toISOString();
+    return (
+      this.db.listAgentSessions(agent, since).some((s) => busy.has(s.threadId)) ||
+      this.db.listActivePresence(this.quietAfterMinutes).some((p) => p.state === "working" && same(p.agent, agent))
+    );
+  }
+
+  private unclaimed(post: Post): NoticeItem {
+    const d = this.db.getDelivery(post.id);
+    const why = this.db.handoffWatch(post.id)?.why ?? null;
+    return unclaimedItem(post, { why, underWay: d !== null && !d.gaveUpAt, atWork: this.isWorking(post.to!) });
+  }
+
+  /** What is still true of what an agent is to be told. Somebody may have picked up a handoff since. */
+  private stillSo({ kind, items }: Notice): NoticeItem[] {
+    if (kind !== "handoff_unclaimed") return items;
+    const posts = items.map((i) => this.db.getPost(i.postId));
+    return posts.flatMap((p) => (p && isUnclaimed(p) ? [this.unclaimed(p)] : []));
+  }
+
+  /** What an agent was to be told and hasn't been, by kind. */
+  noticesFor(agent: string, scope?: ScopeContext): Record<Notice["kind"], NoticeItem[]> {
+    const notices = this.db.listNotices(agent, scope?.policy.name ?? null);
+    const of = (kind: Notice["kind"]) => notices.filter((n) => n.kind === kind).flatMap((n) => this.stillSo(n));
+    return { wait_over: of("wait_over"), handoff_unclaimed: of("handoff_unclaimed") };
+  }
+
   /** Where an agent is told what Board has for it, by the same rules as what others leave for it. */
-  private findWaiter({ agent, scope, post }: Pick<Wait, "agent" | "scope" | "post">, event: HookEvent): { route: WakeRoute } {
+  private findWaiter(
+    { agent, scope, post }: Pick<Wait, "agent" | "scope"> & { post: Pick<Post, "agent" | "scope" | "host" | "repo" | "state"> },
+    event: Notice["kind"]
+  ): { route: WakeRoute } {
     const none = (why: string) => ({ route: { kind: "none" as const, why } });
     if (!this.agentsWake()) return none(TURNED_OFF);
     const ctx = scope ? this.scopes.get(scope) : undefined;
@@ -1416,13 +1487,22 @@ export class BoardHub {
   private async sendNotice(d: Delivery): Promise<void> {
     const row = this.db.getDelivery(d.postId);
     if (!row?.notice || !this.isWaitingWake(row)) return;
-    const { kind, agent, scope, items } = row.notice;
+    const { kind, agent, scope } = row.notice;
+    const items = this.stillSo(row.notice);
+    if (items.length < row.notice.items.length) {
+      for (const { postId } of row.notice.items) if (!items.some((i) => i.postId === postId)) this.db.dropNotices(agent, scope, postId);
+      if (items.length === 0) return;
+      row.notice = { ...row.notice, items };
+    }
     // Two agents that keep each other busy have to slow down. This is still told, only later
     const often = ({ from }: NoticeItem) => from !== null && this.wakesLately(from, agent, d.postId) >= WAKES_PER_HOUR;
     if (items.every(often)) return this.db.saveDelivery({ ...row, nextAt: Date.now() + this.deliveryGraceMs * LIMITED });
-    const text = waitOverText(row.notice);
-    if (d.host) await this.sendToT3(row, text, [], null, scope ? this.scopes.get(scope) : undefined);
-    else await this.sendToHook(row, agent, { event: kind, text, ended: items.map(({ postId, outcome }) => ({ postId, outcome })) });
+    const ctx = scope ? this.scopes.get(scope) : undefined;
+    const isWait = kind === "wait_over";
+    const text = isWait ? waitOverText(row.notice) : unclaimedText(agent, items, ctx?.boardUrl ?? this.boardUrl);
+    const what = isWait ? { ended: items.map(({ postId, outcome }) => ({ postId, outcome })) } : { unclaimed: items.map(({ postId }) => ({ postId })) };
+    if (d.host) await this.sendToT3(row, text, [], null, ctx);
+    else await this.sendToHook(row, agent, { event: kind, text, ...what });
     if (this.stopped) return;
     this.pump();
     this.broadcastStateAndAlerts();

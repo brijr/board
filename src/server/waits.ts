@@ -22,7 +22,7 @@ export interface Wait {
 }
 
 /** How something ended, for programs. */
-export type Outcome = "finished" | "answered" | "dismissed" | "closed" | "expired" | "replaced" | "deleted" | "quiet";
+export type Outcome = "finished" | "answered" | "dismissed" | "closed" | "expired" | "replaced" | "deleted" | "quiet" | "unclaimed";
 
 /** One thing Board tells an agent, without the words around it. */
 export interface NoticeItem {
@@ -37,9 +37,10 @@ export interface NoticeItem {
   said: { who: string; byHuman: boolean; text: string; postId?: string } | null;
 }
 
-/** One message to an agent about what it asked to be told, with all that came together. */
+/** One message from Board to an agent, with all of its kind that came together. */
 export interface Notice {
-  kind: "wait_over";
+  /** What it waited for is over, or nobody picked up what it left for another agent. */
+  kind: "wait_over" | "handoff_unclaimed";
   agent: string;
   scope: string | null;
   createdAt: string;
@@ -47,7 +48,7 @@ export interface Notice {
 }
 
 export const same = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
-const short = (text: string) => (oneLine(text).length > 200 ? `${oneLine(text).slice(0, 200)}…` : oneLine(text));
+export const short = (text: string) => (oneLine(text).length > 200 ? `${oneLine(text).slice(0, 200)}…` : oneLine(text));
 
 type Kind = "work" | "handoff" | "question" | "task";
 

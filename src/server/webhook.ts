@@ -48,6 +48,8 @@ export interface WebhookPayload {
   }>;
   /** Everything the agent was waiting for that this is about. Only with `wait_over`. */
   ended?: Array<{ postId: string; outcome: Outcome }>;
+  /** The handoffs that nobody picked up. Only with `handoff_unclaimed`. */
+  unclaimed?: Array<{ postId: string }>;
 }
 
 export interface WebhookSendResult {
