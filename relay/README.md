@@ -14,15 +14,15 @@ A Board with an Apple key of its own never uses it. Neither does one with `"rela
 
 Whoever knows what Apple calls a phone can get a pass for it. That is the phone, and a Board that says it has an Apple key of its own, because such a Board sends without this service.
 
-A pass works for 180 days, and the app gets another one after 30. Turning notifications off, or moving the app to another Board, ends it at once, or as soon as the phone has a connection. The app then also tells Apple that it takes no more, and forgets the key for the words. Once notifications are on again Apple calls the phone something else, so a Board that knew the old address can't get a pass with it anymore.
+A pass works for 180 days, and the app gets another one after 30. Turning notifications off, or moving the app to another Board, ends it at once, or as soon as the phone has a connection. The app then also tells Apple that it takes no more, and forgets the key for the words. Once notifications are on again Apple may call the phone something else, and then a Board that knew the old address can't get a pass with it anymore. Apple doesn't promise that. If the address stays the same, such a Board can still make the phone show the fixed words, as often as the limits below allow, and nothing else.
 
 ## What it sees and keeps
 
 - **What a question or an answer says:** never. It is scrambled on the computer that Board runs on, and only the phone has the key.
 - **What it sees while it passes something on:** what Apple calls the phone, how long the scrambled text is, whether it is a quiet one, whether it is the summary after quiet hours, which Apple keeps longer for a phone that is off, a name without meaning that lets a later notification replace an earlier one, and the network address that asks.
 - **What it keeps:** for each phone, under a fingerprint that only the service's own key leads to, how many more notifications it may get and when the last one went out. That is deleted at most 8 hours after the last one. If a pass was taken back, the time that pass was made is kept too, until the pass would have run out, which is at most 180 days.
-- **What it doesn't keep:** phones, passes, texts, network addresses. It counts requests per network address, and per phone under that fingerprint, for a minute and in memory. It writes no logs, and Cloudflare's own are turned off in `wrangler.jsonc`.
-- **Cloudflare:** can restore what was deleted for 30 days, and keeps its own traffic figures.
+- **What it doesn't keep:** phones, passes, texts, network addresses. It counts requests per network address, and per phone under that fingerprint, for a minute and in memory. It writes no logs, and those that Cloudflare writes for a Worker are turned off in `wrangler.jsonc`.
+- **Cloudflare:** can restore what was deleted for 30 days. As for every domain on it, it also shows its owner a sample of the requests for up to 31 days, and the ones a rule turned away, with the network address of each. What is in them it doesn't show.
 
 Whoever runs the service could change it to see which phone gets something, when, and from which network address. They could not read any of it.
 
@@ -46,11 +46,13 @@ On Cloudflare's $5 plan, without what that includes, in December 2026: about 3 c
 
 | | In a day |
 | --- | --- |
-| One phone's pass, used as often as it can be | 20 cents. A pass needs a real phone with the app |
-| Asking for passes for made-up phones | 20 cents. Nothing is kept for those |
+| One phone's pass, used as often as it can be | 20 cents at each of Cloudflare's places. A pass needs a real phone with the app |
+| Asking for passes for made-up phones | 20 cents at each of Cloudflare's places. Nothing is kept for those |
 | Requests that are turned down | $0.32 a million, which nothing in here can stop |
 
-$20 is about 60 million requests that are turned down, or 700 every second for a whole day. Only a rule that Cloudflare applies before the service runs can stop those, and what it blocks is free. With one for more than 500 requests in 10 seconds, a single address can't cost more than $1.50 a day.
+Each place counts for itself, and somebody has to have computers near many of them to use more than one.
+
+$20 is about 60 million requests that come too fast, or 700 every second for a whole day. Only a rule that Cloudflare applies before the service runs can stop those, and what it blocks is free. With one for more than 500 requests in 10 seconds, a single address can't cost more than $1.50 a day.
 
 ## What it answers
 

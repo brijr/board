@@ -15,7 +15,7 @@ Every visitor has a board of their own, in memory, which nobody else can reach. 
 - **It opens no links to look at them.** The titles and pictures behind the agents' links are made up in `posts.ts`, and a link that a visitor types stays a plain link. The projects' logos are drawn in `scripts/build-demo.ts`.
 - **It only opens as a page of its own**, in no other site's frame.
 - **Settings that have no use there** say what they are for on a board of your own.
-- It writes no logs of its own, and Cloudflare's are turned off in `wrangler.jsonc`.
+- It writes no logs of its own, and those that Cloudflare writes for a Worker are turned off in `wrangler.jsonc`. As for every domain on it, Cloudflare still shows its owner a sample of the requests for up to 31 days, and the ones a rule turned away, with the network address of each.
 - **To know when it is full**, one place (`door.ts`) counts what the boards cost, in all and from each network. It keeps no addresses, only fingerprints made with something new every day, and deletes both when the day is over. Cloudflare can restore what was deleted for 30 days.
 
 ## Limits
