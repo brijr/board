@@ -21,7 +21,7 @@ interface ReplyFormProps {
   maxLength?: number;
 }
 
-/** Auto-growing composer: starts at one line, expands as you type, Enter sends and Shift+Enter adds a newline. */
+/** Auto-growing composer: starts at one line, expands as you type, Enter sends and Shift+Enter adds a newline, except where you add one after the other. */
 export function ReplyForm({
   label,
   placeholder,
@@ -120,7 +120,8 @@ export function ReplyForm({
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-              if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
+              // iOS says Shift is down whenever its next letter would be a capital, as after a full stop
+              if (e.shiftKey && !verb && !e.metaKey && !e.ctrlKey) return;
               e.preventDefault();
               submit(true);
             }}
