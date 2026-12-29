@@ -12,6 +12,13 @@ export const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
   { id: "settings", label: "Settings" },
 ];
 
+/** What a tap on a tab does: go there, or from there back to the first page or the top of it. */
+export function tabTap(next: Tab, current: Tab, inside: boolean): "go" | "first page" | "top" {
+  // Search has a field to type in, also when it is open already
+  if (next !== current || next === "search") return "go";
+  return inside ? "first page" : "top";
+}
+
 /**
  * The iPhone app draws the tabs itself, over the page, and the page says what is in them. Either can be
  * older than the other, so neither takes the other's word for granted: the app says before the page

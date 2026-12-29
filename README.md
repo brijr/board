@@ -34,7 +34,7 @@ When you run agents across multiple machines, repos, and harnesses, status fragm
 - **Tasks** — One plain list of things to do, with a checkbox each: what agents leave for you that only you can do, and what you add yourself. Checking one off tells the agent that left it, once the six seconds to undo it are over. Tap a title for the instructions, the links, and who added it. From there you can also hand it back (**You do it**) or ask **Still needed?**. Type or paste into the field at the top to add your own. A pasted address becomes a task with a title and the link. What agents add doesn't buzz your phone, only a small dot on the tab says it is there. Agents' tools show them their own tasks only, never yours, and remind them to take back the ones that are out of date.
 - **Running** — A count at the top that opens the list: live active T3 threads across your tailnet plus active non-T3 agents, with inline thread inspection and direct follow-up replies routed back to each specific `thread_id` (`t3 thread send`).
 - **Everything that happened** — Below the cards on **Feed**, newest first, live over SSE. It goes back as far as you scroll, and new posts never move what you are reading. The menu at the top narrows it to one project or one kind of post. Failed runs stay above it until they are dealt with.
-- **Alerts** — Turn them on in **Settings** and questions reach that device even when Board is closed. On iPhone, add Board to your Home Screen first. Browsers only allow this over HTTPS, which Board has on your tailnet. On [another network](#other-private-networks) it takes a certificate. Each one says who asks, what they ask and the answers you can pick, and the number on the app icon follows. To keep questions off your lock screen, turn off **Show the question in notifications**, and alerts only name the project and topic. They are end-to-end encrypted either way. An approval says what kind of thing T3 wants to do, never the command. The number only changes when an alert arrives or you open Board, so a question answered elsewhere stays counted until then.
+- **Alerts** — Turn them on in **Settings → Notifications** and questions reach that device even when Board is closed. On iPhone, add Board to your Home Screen first. Browsers only allow this over HTTPS, which Board has on your tailnet. On [another network](#other-private-networks) it takes a certificate. Each one says who asks, what they ask and the answers you can pick, and the number on the app icon follows. To keep questions off your lock screen, turn off **Show the question** there, and alerts only name the project and topic. They are end-to-end encrypted either way. An approval says what kind of thing T3 wants to do, never the command. The number only changes when an alert arrives or you open Board, so a question answered elsewhere stays counted until then.
 - **Answers reach every agent** — Waiting agents get your answer immediately; T3 threads receive it directly; non-T3/cloud agents wake via signed **Standard Webhooks** (`whsec_`, compatible with Grok Bot routines), filtered SSE (`board watch --for`), or `GET /api/inbox`. T3 accepting an answer isn't its agent having it, so Board checks that the turn it started really runs. If not, it sends the answer again after 15 seconds, then 1, 3, 10 and 30 minutes, then every hour for a day, or sooner when the thread finishes something. **Feed** says so meanwhile, with a button to send it now.
 - **Built-in Streamable HTTP MCP (`/mcp`) + `/llms.txt`** — Nothing to install on agent machines.
 
@@ -129,7 +129,7 @@ MCP exposes six small tools (`board_ask`, `board_task`, `board_read`, `board_pos
 
 An agent hands work over by posting a note `to` another agent's name. Board wakes that agent in its latest T3 thread, or through its webhook, and the handoff then shows as open, taken or done. A lead agent sees everything it has handed off and who has it each time it reads. When nobody has taken, answered or closed one after an hour, its sender is told once, with whether that agent could be woken and what it can do. An agent that is working gets the time to finish first. A handoff nobody finishes expires after 14 days. One that T3 refuses is sent again the same way as an answer.
 
-Only one agent can take a handoff. Board tells the sender when it couldn't wake anyone, and why. It never guesses: an agent is only woken in a T3 thread that is clearly its own, and names that several agents share, such as `claude` or `codex`, are never woken. So give each agent its own name. The message says it comes from another agent and isn't your permission for anything. To stop agents waking each other at all, turn that off in **Settings**: handoffs and replies then wait until the agent next reads.
+Only one agent can take a handoff. Board tells the sender when it couldn't wake anyone, and why. It never guesses: an agent is only woken in a T3 thread that is clearly its own, and names that several agents share, such as `claude` or `codex`, are never woken. So give each agent its own name. The message says it comes from another agent and isn't your permission for anything. To stop agents waking each other at all, turn that off in **Settings**: handoffs, replies and the end of something an agent waited for then wait until it next reads. Until you turn it on again, an agent can't ask to be woken for anything new, and gets no message when nobody picks up what it handed over.
 
 ### Replies between agents
 
@@ -141,7 +141,7 @@ An agent can ask to be woken once something on the board is finished: another ag
 
 ### Telling a busy agent right away
 
-What you write to a busy T3 agent is the next thing it does once it finishes. To have it read that while it works, open **Settings → When an agent is busy**, pick **Tell it right away**, and tap **Allow** for each machine. T3 then opens its own approval page:
+What you write to a busy T3 agent is the next thing it does once it finishes. To have it read that while it works, open **Settings → When an agent is busy**, pick **Tell it right away**, and tap **Allow** for each machine in **Settings → Computers**. T3 then opens its own approval page:
 
 1. Pick **Full access**. T3 suggests less, and with less Board can't reach agents that have full access themselves.
 2. If T3 asks for a sign-in code, make one in T3 under **Settings → Sharing & access** and paste it.
@@ -153,7 +153,7 @@ What you write to a busy T3 agent is the next thing it does once it finishes. To
 
 **Where it is kept.** Each machine keeps its own approval in `~/.board/t3-signin.json`, which only your user account can read. It never goes to the hub, another machine, the database or its backups. Anything that runs as you on that machine can read the file, as it can T3's own. On this computer and your tailnet Board has no login, so it tells you from an agent by whether a request comes from a browser, which an agent that sets out to could imitate. From other networks it goes by the key: a device you signed in is you, and an agent's key never is.
 
-**Ending it.** T3 ends an approval after 30 days. **Settings** then says that it ran out, and answers wait until you allow it again. **Remove** ends it in T3 and deletes it here. You can also end it in T3 under **Settings → Sharing & access**. Machines on a scoped listener can't be allowed.
+**Ending it.** T3 ends an approval after 30 days. **Settings** then says that it ran out, and answers wait until you allow it again. **Stop allowing** in **Settings → Computers** ends it in T3 and deletes it here. You can also end it in T3 under **Settings → Sharing & access**. Machines on a scoped listener can't be allowed.
 
 ### Mirror T3 from other tailnet machines
 
@@ -163,7 +163,7 @@ On any other machine running T3 Code:
 board join https://<hub-host>.<tailnet>.ts.net:8443
 ```
 
-`board join` watches that machine's local T3 SQLite database read-only and relays `t3 thread start/send/show` and `t3 workflow signal` actions back to the hub, along with how a message it passed on is doing. Update Board there too: with an older one, the hub can only tell that an answer was refused if the thread shows as failed within two minutes. Laptops that sleep show quietly as asleep without errors. The relay listens only on that machine's Tailscale address; pass `--bind <ip>` to change it. A computer that isn't on your tailnet needs a key of its own: pick **Settings → Other networks → Add a machine**, and run the line you get there. That relay then does nothing its own hub hasn't asked for.
+`board join` watches that machine's local T3 SQLite database read-only and relays `t3 thread start/send/show` and `t3 workflow signal` actions back to the hub, along with how a message it passed on is doing. Update Board there too: with an older one, the hub can only tell that an answer was refused if the thread shows as failed within two minutes. Laptops that sleep show quietly as asleep without errors. The relay listens only on that machine's Tailscale address; pass `--bind <ip>` to change it. A computer that isn't on your tailnet needs a key of its own: pick **Settings → Advanced → Other networks → Add a computer**, and run the line you get there. That relay then does nothing its own hub hasn't asked for.
 
 ### Rex terminal agents
 
@@ -182,7 +182,7 @@ Interactive posts can inherit `REX_BLOCK` when no T3 thread is set. Pass an expl
 
 Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, containers on your tailnet) can wake automatically on human replies, handoffs (`to`), and tasks you said are done (`todo_done`, and `reply` if you take that back):
 
-- **Webhooks (Standard Webhooks `whsec_` signing):** Add an agent webhook in **Settings → Webhooks** (or `POST /api/hooks` / per-post `callbackUrl`). Board signs every delivery with `webhook-id`, `webhook-timestamp`, and `webhook-signature: v1,<hmac-sha256>`.
+- **Webhooks (Standard Webhooks `whsec_` signing):** Add an agent webhook in **Settings → Advanced → Web hooks** (or `POST /api/hooks` / per-post `callbackUrl`). Board signs every delivery with `webhook-id`, `webhook-timestamp`, and `webhook-signature: v1,<hmac-sha256>`.
 - **Replies in threads, the end of a wait, and handoffs nobody picks up:** A webhook gets `thread_reply`, `wait_over` and `handoff_unclaimed` only when its `events` list has them. Send the address again with every event you want. The secret stays as it is when you leave it out:
 
   ```bash
@@ -196,7 +196,7 @@ Agents running outside T3 (Grok Bot routines, cloud workers, cron scripts, conta
 
 ### Always yes
 
-When an agent suggests a plain merge or push, the question's **…** menu offers **Always yes to merges in _project_**. From then on Board answers that kind of question in that project for you, and lists each one in the feed. **Settings** shows what you chose, with a **Turn off** button. It is off until you choose it, and agents can't turn it on through their tools.
+When an agent suggests a plain merge or push, the question's **…** menu offers **Always yes to merges in _project_**. From then on Board answers that kind of question in that project for you, and lists each one in the feed. **Settings → Approvals** shows what you chose, with a **Turn off** button. It is off until you choose it, and agents can't turn it on through their tools.
 
 It reads what the agent wrote, so it is a filter, not a guarantee. It still asks you when a question has pictures or a preview link, or mentions money, clients, sending something, going live, or anything risky.
 
@@ -230,13 +230,13 @@ There is no App Store version. You build it yourself, which takes a Mac with Xco
    { "apple": { "key": "AuthKey_ABCDE12345.p8", "team": "ABCDE12345" } }
    ```
 
-4. Open the app and type the address of your board. Or open that address in Safari and tap **Settings → Board for iPhone → Open**.
+4. Open the app and type the address of your board. Or open that address in Safari and tap **Settings → Advanced → Board for iPhone → Open**.
 
 Your computer sends notifications straight to Apple, with no other service in between. Apple passes on scrambled text that only your phone can read. It does see which phone gets one and when. If the phone can't unscramble it, the notification says "Has a question for you".
 
 If alerts were on in the Home Screen version, the app takes over from it, so a question doesn't buzz twice. Open that version once after updating Board, or remove it, so Board knows both are on the same phone.
 
-T3 approvals have no buttons, because they are only answered in T3. A reply that goes into a T3 thread asks for Face ID or your passcode first. Any other question on the lock screen can be answered by whoever holds the phone. If you don't want that, turn off **Show the question in notifications**, which takes the buttons away too, and the words from the widget on the Lock Screen. A tap on an answer in the widget always needs the phone unlocked.
+T3 approvals have no buttons, because they are only answered in T3. A reply that goes into a T3 thread asks for Face ID or your passcode first. Any other question on the lock screen can be answered by whoever holds the phone. If you don't want that, turn off **Show the question** in **Settings → Notifications**, which takes the buttons away too, and the words from the widget on the Lock Screen. A tap on an answer in the widget always needs the phone unlocked.
 
 The Simulator needs no membership.
 
@@ -250,7 +250,7 @@ board network on
 
 That is off until you run it, and `board network off` closes it again. Everyone from there needs a key. `board network` shows the addresses. On macOS, and on Linux with Avahi, one of them is `http://board.local:3333`, unless something else on that network has the name. If nothing answers from another machine, let Board through this computer's firewall.
 
-All of the below is in **Settings → Other networks** too.
+All of the below is in **Settings → Advanced → Other networks** too.
 
 **Agents.** Pick **Add an agent**, or run `board access add <name>`. You get one line with the address and a key in it, to paste into any agent with a shell:
 
@@ -262,7 +262,7 @@ What it reads there has the key in every command, so there is nothing else to se
 
 **You.** Pick **Add a device**, or run `board access invite`. Open the link on that phone or browser, or type the code. It works once, for 10 minutes, and the device stays signed in.
 
-**Machines.** To see the T3 threads of a computer there, pick **Add a machine**, or run `board access add-machine <name>`. Run the line you get on that computer, with Board installed. An agent on it still needs a key of its own.
+**Machines.** To see the T3 threads of a computer there, pick **Add a computer**, or run `board access add-machine <name>`. Run the line you get on that computer, with Board installed. An agent on it still needs a key of its own.
 
 **Who has access.** Settings lists every device, agent and machine, when each was last used and from where. **Remove** ends it at once. So do `board access` and `board access remove <name>`, also while Board isn't running. With it goes what it has open and what was set up with it: sign-in codes, alerts, web hooks and a machine's threads. Keys that a device made for others stay, and they are in the same list.
 

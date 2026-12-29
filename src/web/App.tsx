@@ -6,7 +6,7 @@ import { haptic } from "./haptics";
 import { isUndelivered, lastSaid } from "./fold";
 import { laterFrom, type Card } from "./cards";
 import { useOlderPosts, withOlder } from "./feed";
-import { type BoardCopy, copyBoard, keepsHistory, useSwipeBack } from "./back";
+import { type BoardCopy, copyBoard, keepsHistory, slidePages, useSwipeBack } from "./back";
 import { alertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
 import { MAX_SEARCH, searchWords } from "../shared/search";
@@ -16,7 +16,7 @@ import { errorText } from "./api";
 import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
 import { addNotice, say, seeLost } from "./notices";
-import { type Tab, TABS } from "./tabs";
+import { type Tab, tabTap, TABS } from "./tabs";
 import { isTaskAction, lastFromAgents, newTasks, taskList } from "./taskList";
 import { readTheme } from "./theme";
 import { ago, formatCount, isActiveT3Status, isFailedT3Status, readStored, writeStored } from "./utils";
@@ -34,7 +34,7 @@ import { BoardMotion, pageBottom, showStackStart } from "./components/BoardMotio
 import { NowSection, agentMotionId, threadMotionId } from "./components/NowSection";
 import { avatarClass, avatarColumn, postGrid } from "./components/Post";
 import { BEHIND_PAGE, WaitingContext, closePost } from "./components/PostPage";
-import { SettingsPage } from "./components/SettingsPage";
+import { SettingsPage, type TestHint } from "./components/SettingsPage";
 import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { StreamSection } from "./components/StreamSection";
 import { Tasks } from "./components/Tasks";
@@ -110,7 +110,9 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [showRunning, setShowRunning] = useState(false);
-  const { page, openPage, closePage } = useBoardPage();
+  const { page, path, open: openPage, openInside, up, close: closePage, scrollUnder } = useBoardPage();
+  /** Whether a page inside Settings shows. */
+  const inside = path.length > 0;
   /** The task whose details show. */
   const [openTask, setOpenTask] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -137,7 +139,11 @@ export function App() {
     setSearchOpen(false);
   }, []);
   const [alertsHint, setAlertsHint] = useState("");
-  useEffect(() => setAlertsHint(""), [page]);
+  const [testHint, setTestHint] = useState<TestHint | null>(null);
+  useEffect(() => {
+    setAlertsHint("");
+    setTestHint(null);
+  }, [page, path]);
   const [, setTick] = useState(0);
   const reconnectRef = useRef<(() => void) | null>(null);
   const olderRef = useRef<((changed: string) => void) | null>(null);
@@ -425,10 +431,12 @@ export function App() {
     onTasks: () => tabRef.current("tasks"),
     onUndo: () => undo(),
     onHelp: () => setShortcutsOpen(true),
+    onLeave: inside ? up : undefined,
   });
 
   async function toggleAlerts() {
     setAlertsHint("");
+    setTestHint(null);
     if (alertsEnabled) {
       setAlertsEnabled(false);
       try {
@@ -453,7 +461,7 @@ export function App() {
       return;
     }
     if (typeof Notification === "undefined") {
-      setAlertsHint("Alerts need HTTPS.");
+      setAlertsHint("Notifications need Board to be opened with https.");
       return;
     }
     if (Notification.permission === "denied") {
@@ -476,7 +484,7 @@ export function App() {
       await enablePush();
       setPushOn(true);
     } catch {
-      setAlertsHint("On while Board is open. This browser couldn't set up alerts for when it's closed.");
+      setAlertsHint("On while Board is open. This browser couldn't set them up for when it's closed.");
     }
   }
 
@@ -496,12 +504,12 @@ export function App() {
   }
 
   async function sendTestAlert() {
-    setAlertsHint("Sending…");
+    setTestHint({ text: "Sending…" });
     try {
       await testPush();
-      setAlertsHint("Sent. It should arrive in a few seconds.");
+      setTestHint({ text: "Sent. It should arrive in a few seconds." });
     } catch (err) {
-      setAlertsHint(err instanceof Error ? err.message : String(err));
+      setTestHint({ text: errorText(err), failed: true });
     }
   }
 
@@ -953,8 +961,9 @@ export function App() {
     toTop(false);
   };
   const selectTab = (next: Tab) => {
-    // Where you already are, it takes you back to the top
-    if (next === tab && next !== "search") return toTop(true);
+    const does = tabTap(next, tab, inside);
+    if (does === "first page") return slidePages("out", () => openPage("settings"));
+    if (does === "top") return toTop(true);
     if (next !== "home") keepBoard();
     if (next === "settings" || next === "tasks") {
       clearSearch();
@@ -995,10 +1004,15 @@ export function App() {
     onAnswer: (postId: string) => openItem(`post:${postId}`),
   };
 
-  useSwipeBack(tab !== "home" && !keepsHistory(), boardCopy, () => {
-    clearSearch();
-    closePage();
-  });
+  useSwipeBack(
+    tab !== "home" && !keepsHistory(),
+    () => (inside ? copyBoard({ level: path.length - 1, scroll: scrollUnder() }) : boardCopy.current),
+    () => {
+      if (inside) return up();
+      clearSearch();
+      closePage();
+    }
+  );
 
   const searchField = (searchOpen || hasSearch) && (
     <div className="mb-3 flex items-center gap-2 rounded-xl border border-foreground/12 bg-card px-3 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.03)] transition-[border-color,box-shadow] focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/[0.06] dark:border-white/12 dark:shadow-none dark:focus-within:border-white/30 dark:focus-within:ring-white/[0.07]">
@@ -1182,7 +1196,7 @@ export function App() {
                 aria-label="Settings"
                 aria-current={page === "settings" ? "page" : undefined}
                 className={cn("-mr-2 text-muted-foreground max-sm:hidden", page === "settings" && "bg-muted text-foreground")}
-                onClick={() => (page === "settings" ? closePage() : selectTab("settings"))}
+                onClick={() => (page === "settings" && !inside ? closePage() : selectTab("settings"))}
               >
                 <Settings aria-hidden="true" />
               </Button>
@@ -1267,6 +1281,9 @@ export function App() {
             <SettingsPage
               state={state}
               version={BUILD}
+              path={path}
+              onOpen={(id) => slidePages("in", () => openInside(id))}
+              onUp={() => slidePages("out", up)}
               onBack={closePage}
               onRefresh={fetchState}
               onShortcuts={() => setShortcutsOpen(true)}
@@ -1276,6 +1293,7 @@ export function App() {
               pushOn={pushOn}
               showsQuestion={questionInAlerts}
               onToggleQuestion={(on) => void toggleQuestion(on)}
+              testHint={testHint}
               onTestAlert={() => void sendTestAlert()}
             />
           ) : page === "tasks" ? (

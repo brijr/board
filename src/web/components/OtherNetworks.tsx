@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { cn } from "cn";
 import { type AccessEntry, type AccessState, type Invite, inviteLink } from "../../shared/access";
 import { easiest, joinLine, keyLines, plainest } from "../../shared/key-lines";
 import { addAgent, addMachine, askToSignIn, invite, removeAccess } from "../access";
@@ -7,7 +8,7 @@ import { haptic } from "../haptics";
 import { say } from "../notices";
 import { ago } from "../utils";
 import { CodeSnippet } from "./CodeSnippet";
-import { SettingFold, SettingGroup, SettingRow } from "./SettingRow";
+import { SettingFold, SettingGroup, settingLine, settingNote, SettingRow } from "./SettingRow";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { Input } from "./ui/input";
@@ -18,8 +19,6 @@ interface OtherNetworksProps {
   onRefresh: () => Promise<void>;
 }
 
-const quiet = "text-[13px] leading-[18px] text-pretty text-muted-foreground";
-
 /** The board on networks where being there isn't enough: who has a key, and giving somebody one. */
 export function OtherNetworks({ access, onRefresh }: OtherNetworksProps) {
   const { you, entries } = access;
@@ -28,53 +27,48 @@ export function OtherNetworks({ access, onRefresh }: OtherNetworksProps) {
 
   if (addresses.length === 0 && entries.length === 0) {
     return (
-      <SettingGroup title="Other networks">
-        <SettingFold title="Open it to another network" hint="Closed. Only this computer and your tailnet reach it.">
-          <div className="flex flex-col gap-3">
-            <CodeSnippet title="Run this on the computer Board runs on" code="board network on" />
-            <p className={quiet}>
-              This is for your home or office network, another VPN, or containers. Everyone from there needs a key,
-              which you give out here. This computer and your tailnet stay as they are.
-            </p>
-          </div>
-        </SettingFold>
-      </SettingGroup>
+      <div className="mt-5 flex flex-col gap-4">
+        <p className={settingNote}>
+          Closed. Only this computer and your tailnet reach Board. You can open it to your home or office network, another
+          VPN, or containers. Everyone from there needs a key, which you give out here. This computer and your tailnet stay
+          as they are.
+        </p>
+        <CodeSnippet title="Run this on the computer Board runs on" code="board network on" />
+      </div>
     );
   }
 
   return (
-    <SettingGroup title="Other networks">
+    <>
       {addresses.length > 0 && (
-        <>
+        <SettingGroup>
           <AddAgent addresses={addresses} onAdded={onRefresh} />
           <AddDevice addresses={addresses} entries={entries} onRefresh={onRefresh} />
           <AddMachine addresses={addresses} onAdded={onRefresh} />
-        </>
+        </SettingGroup>
       )}
-      <SettingRow
-        title="Who has access"
-        hint={
-          entries.length === 0
+      <SettingGroup title="Who has access">
+        <p className={cn(settingNote, "mt-0.5")}>
+          {entries.length === 0
             ? "Nobody yet. This computer and your tailnet need no key."
             : addresses.length === 0
               ? "These keys do nothing while the board is closed to other networks."
-              : "This computer and your tailnet need no key, so they aren't listed."
-        }
-      >
+              : "This computer and your tailnet need no key, so they aren't listed."}
+        </p>
         {entries.length > 0 && (
-          <ul className="mt-1.5">
+          <ul className="mt-1">
             {entries.map((entry) => (
               <Entry key={entry.id} entry={entry} isYou={entry.id === you} onRefresh={onRefresh} />
             ))}
           </ul>
         )}
-      </SettingRow>
-      {addresses.length > 0 && <Limits addresses={addresses} />}
-    </SettingGroup>
+      </SettingGroup>
+      {addresses.length > 0 && <Addresses addresses={addresses} />}
+    </>
   );
 }
 
-const kinds = { person: "Device", agent: "Agent", machine: "Machine" };
+const kinds = { person: "Device", agent: "Agent", machine: "Computer" };
 
 function Entry({ entry, isYou, onRefresh }: { entry: AccessEntry; isYou: boolean; onRefresh: () => Promise<void> }) {
   const [removing, setRemoving] = useState(false);
@@ -96,10 +90,10 @@ function Entry({ entry, isYou, onRefresh }: { entry: AccessEntry; isYou: boolean
   }
 
   return (
-    <li className="flex min-h-14 items-center justify-between gap-4 border-(length:--border-hairline) border-x-0 border-b-0 py-2.5 first:border-t-0">
+    <li className={cn(settingLine, "flex min-h-14 items-center justify-between gap-4 py-2.5")}>
       <div className="min-w-0">
-        <p className="truncate text-[15px] leading-5 text-foreground">{name}</p>
-        <p className={`mt-0.5 ${quiet}`}>
+        <p className="truncate text-[15px] leading-5 font-medium text-foreground">{name}</p>
+        <p className={cn(settingNote, "mt-0.5")}>
           {isYou ? "This device" : kinds[kind]}, {used}
         </p>
       </div>
@@ -161,7 +155,7 @@ function AddByName(props: {
       title={props.title}
       hint={props.hint}
       control={
-        <Button variant={open ? "outline" : "default"} size="sm" onClick={toggle} aria-expanded={open}>
+        <Button variant="outline" size="sm" onClick={toggle} aria-expanded={open}>
           {made ? "Done" : open ? "Cancel" : "Add"}
         </Button>
       }
@@ -208,7 +202,7 @@ function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => 
         return (
           <>
             <CodeSnippet title={`The line for ${name}`} code={lines.any} />
-            <p className={quiet}>
+            <p className={settingNote}>
               Copy it now, because the key isn't shown again. With it an agent can do what agents on your tailnet can:
               read the board, post, ask, and start work in T3. It can't answer as you or change settings.
             </p>
@@ -246,9 +240,9 @@ function AddAgent({ addresses, onAdded }: { addresses: string[]; onAdded: () => 
 function AddMachine({ addresses, onAdded }: { addresses: string[]; onAdded: () => Promise<void> }) {
   return (
     <AddByName
-      title="Add a machine"
-      hint="Shows its T3 threads here too. For a computer that isn't on your tailnet."
-      label="A name for the machine"
+      title="Add a computer"
+      hint="Shows its T3 threads here too. For one that isn't on your tailnet."
+      label="A name for the computer"
       placeholder="A name for it, like laptop"
       add={addMachine}
       onAdded={onAdded}
@@ -256,8 +250,8 @@ function AddMachine({ addresses, onAdded }: { addresses: string[]; onAdded: () =
       {({ name, key }) => (
         <>
           <CodeSnippet title={`Run this on ${name}, with Board installed there`} code={joinLine(plainest(addresses), key)} />
-          <p className={quiet}>
-            Copy it now, because the key isn't shown again. It only lets the machine show its threads and take what you
+          <p className={settingNote}>
+            Copy it now, because the key isn't shown again. It only lets the computer show its threads and take what you
             send to them. An agent there needs a key of its own to use the board.
           </p>
         </>
@@ -305,18 +299,18 @@ function AddDevice({ addresses, entries, onRefresh }: { addresses: string[]; ent
       title="Add a device"
       hint="Signs in a phone or browser, which then stays signed in."
       control={
-        <Button variant={made ? "outline" : "default"} size="sm" onClick={() => void make()} aria-expanded={Boolean(made)}>
+        <Button variant="outline" size="sm" onClick={() => void make()} aria-expanded={Boolean(made)}>
           {made ? "Done" : "Add"}
         </Button>
       }
     >
       {made && (
         <div role="status" className="mt-3 rounded-lg bg-muted/60 px-3.5 py-3">
-          <p className={quiet}>
+          <p className={settingNote}>
             On that device, open <span className="font-medium wrap-anywhere text-foreground">{url}</span> and type
           </p>
           <p className="mt-1.5 font-mono text-2xl font-medium tracking-wider text-foreground">{made.code}</p>
-          <p className={`mt-1.5 ${quiet}`}>
+          <p className={cn(settingNote, "mt-1.5")}>
             Works once, until {new Date(made.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
             {plain !== url && ` If that name doesn't open there, use ${plain}.`}
           </p>
@@ -329,22 +323,25 @@ function AddDevice({ addresses, entries, onRefresh }: { addresses: string[]; ent
   );
 }
 
-function Limits({ addresses }: { addresses: string[] }) {
+function Addresses({ addresses }: { addresses: string[] }) {
   const secure = addresses.every((url) => url.startsWith("https:"));
   return (
-    <SettingFold title="Addresses" hint={secure ? "With your own certificate." : "Not encrypted. Fine on a network you trust."}>
-      <ul className="font-mono text-xs leading-relaxed text-foreground">
+    <SettingGroup title="Addresses">
+      <ul className="mt-1.5 text-[15px] leading-6 text-foreground">
         {addresses.map((url) => (
           <li key={url} className="wrap-anywhere">
             {url}
           </li>
         ))}
       </ul>
-      {!secure && (
-        <div className="mt-3 flex flex-col gap-3">
-          <p className={quiet}>
-            These use plain HTTP, so somebody who can listen in on that network could read along, keys and all. Alerts
-            while Board is closed and the saved board for when you are offline also need HTTPS.
+      {secure ? (
+        <p className={cn(settingNote, "mt-1.5")}>With your own certificate.</p>
+      ) : (
+        <div className="mt-1.5 flex flex-col gap-4">
+          <p className={settingNote}>
+            Not encrypted. Fine on a network you trust. These use plain HTTP, so somebody who can listen in on that network
+            could read along, keys and all. Notifications while Board is closed and the saved board for when you are offline
+            also need HTTPS.
           </p>
           <CodeSnippet
             title="With a certificate of your own"
@@ -352,6 +349,6 @@ function Limits({ addresses }: { addresses: string[] }) {
           />
         </div>
       )}
-    </SettingFold>
+    </SettingGroup>
   );
 }

@@ -225,7 +225,7 @@ export async function saveAgentHook(input: {
   secret?: string | null;
   events?: HookEvent[];
 }): Promise<AgentHookSummary> {
-  const res = await post("/api/hooks", input, "Could not save webhook");
+  const res = await post("/api/hooks", input, "Could not save the web hook");
   return (await res.json()) as AgentHookSummary;
 }
 
@@ -234,13 +234,13 @@ export async function deleteAgentHook(agent: string): Promise<void> {
     method: "DELETE",
     keepalive: true,
   });
-  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not remove webhook"));
+  if (!res.ok) throw new Error(await parseErrorResponse(res, "Could not remove the web hook"));
 }
 
 export async function testAgentHook(
   agent: string
 ): Promise<{ ok: boolean; status: number | null; error?: string }> {
-  const res = await post(`/api/hooks/${encodeURIComponent(agent)}/test`, {}, "Could not test webhook", true);
+  const res = await post(`/api/hooks/${encodeURIComponent(agent)}/test`, {}, "Could not test the web hook", true);
   const json = (await res.json()) as { ok: boolean; status: number | null; error?: string };
   if (!res.ok || !json.ok) throw new Error(json.error || `Webhook returned HTTP ${json.status ?? "error"}`);
   return json;

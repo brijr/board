@@ -8,10 +8,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { errorText, newSendKey, Unreachable, type AnswerTarget } from "./api";
-import { keepsHistory } from "./back";
+import { endSlide } from "./back";
 import { ANSWER_DRAFTS, createOutbox, didWhat, draftStore, isStale, OUTBOX_KEY, putBack, type Outgoing } from "./drafts";
 import { haptic, isSwitchClick } from "./haptics";
 import { addNotice, dropNotice, say } from "./notices";
+import { createPages } from "./pages";
 import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
 import { createKeyGuard, createTapGuard } from "./strays";
 import { isTaskAction } from "./taskList";
@@ -502,6 +503,8 @@ interface HotkeyOptions {
   onTasks: () => void;
   onUndo: () => void;
   onHelp: () => void;
+  /** Leaves the page that shows, when it was opened from another one. */
+  onLeave?: () => void;
 }
 
 const NAV_ITEM = "[data-nav-item]";
@@ -541,10 +544,10 @@ export function useBoardHotkeys(options: HotkeyOptions) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      const { enabled, onCompose, onSearch, onTasks, onUndo, onHelp } = opts.current;
+      const { enabled, onCompose, onSearch, onTasks, onUndo, onHelp, onLeave } = opts.current;
       const target = e.target as HTMLElement | null;
       const typing =
-        target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "");
+        target?.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "") && !target!.matches("[type=radio]"));
       if (typing) guard.typed(target!, e.key);
       if (!enabled || e.defaultPrevented || e.isComposing) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -561,6 +564,12 @@ export function useBoardHotkeys(options: HotkeyOptions) {
       }
 
       if (guard.isStray()) return;
+
+      if (e.key === "Escape" && onLeave) {
+        e.preventDefault();
+        onLeave();
+        return;
+      }
 
       const item = currentItem();
 
@@ -855,65 +864,23 @@ export function useDrafts(storageKey: string) {
   return [useSyncExternalStore(store.subscribe, store.read), store.set] as const;
 }
 
-/** What can take the board's place. */
-export type BoardPage = "tasks" | "settings";
-
-// Any other page is one there used to be, and the board shows instead
-const pageInHistory = (): BoardPage | null =>
-  (["tasks", "settings"] as const).find((page) => page === history.state?.page) ?? null;
-
-/** Tasks and settings as pages of their own, so the browser's back leaves them. The board is put back where it was scrolled to. */
+/** Tasks and settings as pages of their own, so the browser's back leaves them. What was under one is put back where it was scrolled to. */
 export function useBoardPage() {
-  const [page, setPage] = useState(pageInHistory);
-  // Kept with the page, so it survives a reload
-  const boardScroll = useRef<number>(history.state?.from ?? 0);
-  const leaving = useRef(false);
+  const [pages] = useState(() => createPages(window));
+  const place = useSyncExternalStore(pages.subscribe, pages.read);
 
+  // A post that was open over it isn't any more after a reload
   useEffect(() => {
-    // A post opened from the page has an entry of its own, and going back from it lands here
-    const onPop = () => {
-      leaving.current = false;
-      const next = pageInHistory();
-      if (!next) history.scrollRestoration = "auto";
-      setPage(next);
-    };
-    window.addEventListener("popstate", onPop);
-    // A post that was open over it isn't any more after a reload
     if (history.state?.post) history.go(-Number(history.state.post));
-    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  const shown = useRef(page);
+  const shown = useRef(place);
   useLayoutEffect(() => {
-    if (shown.current === page) return;
-    shown.current = page;
-    window.scrollTo({ top: page ? 0 : boardScroll.current, behavior: "instant" });
-  }, [page]);
+    if (shown.current === place) return;
+    endSlide();
+    window.scrollTo({ top: pages.scrollFrom(shown.current), behavior: "instant" });
+    shown.current = place;
+  }, [pages, place]);
 
-  const openPage = useCallback((next: BoardPage): void => {
-    // The way back from the last page would take this one with it
-    if (leaving.current) return window.addEventListener("popstate", () => openPage(next), { once: true });
-    const from = pageInHistory();
-    if (!from) boardScroll.current = window.scrollY;
-    const entry = { page: next, from: boardScroll.current };
-    // Without an entry of its own it still survives a reload
-    if (!keepsHistory()) history.replaceState({ ...entry, inPlace: true }, "");
-    // From one page to another, and back is still the board
-    else if (from) history.replaceState(entry, "");
-    else {
-      // Or the browser scrolls the board after us on the way back
-      history.scrollRestoration = "manual";
-      history.pushState(entry, "");
-    }
-    setPage(next);
-  }, []);
-  const closePage = useCallback(() => {
-    setPage(null);
-    // Going back takes a moment, and doing it twice would leave Board
-    if (!pageInHistory() || leaving.current) return;
-    if (history.state.inPlace) return history.replaceState(null, "");
-    leaving.current = true;
-    history.back();
-  }, []);
-  return { page, openPage, closePage };
+  return { ...pages, ...place };
 }

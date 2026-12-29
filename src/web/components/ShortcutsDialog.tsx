@@ -14,7 +14,7 @@ const SHORTCUTS: Array<[keys: string[], label: string]> = [
   [["c"], "New thread or note"],
   [["t"], "Tasks"],
   [["/"], "Search"],
-  [["Esc"], "Leave a reply or search field"],
+  [["Esc"], "Leave a reply, the search field or a settings page"],
   [["?"], "Show shortcuts"],
 ];
 

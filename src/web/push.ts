@@ -92,6 +92,6 @@ export async function disablePush(): Promise<void> {
 export async function testPush(): Promise<void> {
   if (inApp()) return askApp("alerts-test");
   const sub = await subscription();
-  if (!sub) throw new Error("This device isn't subscribed. Turn alerts off and on again.");
+  if (!sub) throw new Error("This device isn't subscribed. Turn notifications off and on again.");
   await send("POST", "/api/push/test", { endpoint: sub.endpoint });
 }

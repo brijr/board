@@ -1,35 +1,49 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { setupPrompt } from "../../shared/prompt";
-import type { BoardSettings, BoardState, T3NodeSummary } from "../../shared/types";
+import type { BoardSettings, BoardState } from "../../shared/types";
 import { useAccess } from "../access";
-import { changeSettings, errorText, removeSignIn } from "../api";
+import { changeSettings, errorText } from "../api";
 import { haptic } from "../haptics";
 import { say } from "../notices";
 import { inApp, tellApp } from "../native";
+import { SETTINGS_PAGES, type SettingsPageId } from "../pages";
 import { readTheme, setTheme, type Theme } from "../theme";
-import { ago } from "../utils";
+import { Advanced, ByHand } from "./Advanced";
 import { AlwaysYes } from "./AlwaysYes";
-import { CodeSnippet } from "./CodeSnippet";
+import { Computers, isAllowed, ranOut } from "./Computers";
 import { OtherNetworks } from "./OtherNetworks";
 import { PageTitle } from "./PageTitle";
-import { SettingChoice, SettingFold, SettingGroup, SettingRow, SettingSwitch } from "./SettingRow";
+import { SettingChoice, SettingGroup, SettingLink, SettingRow, SettingSwitch, settingNote } from "./SettingRow";
 import { Button } from "./ui/button";
 import { CopyButton } from "./ui/copy-button";
 import { Kbd } from "./ui/kbd";
 import { Webhooks } from "./Webhooks";
 
-interface SettingsPageProps {
+export interface TestHint {
+  text: string;
+  failed?: boolean;
+}
+
+export interface SettingsPageProps {
   state: BoardState;
   version: string;
+  /** The pages open over the first one, the one that shows last. */
+  path: readonly SettingsPageId[];
+  onOpen: (id: SettingsPageId) => void;
+  /** Back to what the page that shows was opened from. */
+  onUp: () => void;
   onBack: () => void;
   onRefresh: () => Promise<unknown>;
   onShortcuts: () => void;
   alertsEnabled: boolean;
+  /** Why they aren't all they could be. */
   alertsHint: string;
   onToggleAlerts: () => void;
   /** Alerts reach this device while Board is closed. */
   pushOn: boolean;
+  /** How the last test went. */
+  testHint: TestHint | null;
   onTestAlert: () => void;
   showsQuestion: boolean;
   onToggleQuestion: (on: boolean) => void;
@@ -73,20 +87,6 @@ function ThemePicker() {
   );
 }
 
-function Machine({ node }: { node: T3NodeSummary }) {
-  const running = node.activeThreadCount;
-  return (
-    <li className="flex min-h-11 items-center justify-between gap-3 border-(length:--border-hairline) border-x-0 border-b-0 text-[15px] first:border-t-0">
-      <span className={cn("min-w-0 truncate font-medium", node.online ? "text-foreground" : "text-muted-foreground")}>
-        {node.host}
-      </span>
-      <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
-        {node.online ? (running > 0 ? `${running} running` : "Online") : `Asleep, seen ${ago(node.syncedAt)}`}
-      </span>
-    </li>
-  );
-}
-
 /** Whether this is an iPhone that could have the app, on a board that can reach it. */
 function useOffersApp(): boolean {
   const [offers, setOffers] = useState(false);
@@ -100,89 +100,26 @@ function useOffersApp(): boolean {
   return offers;
 }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: "long", day: "numeric" });
-
-/** Whether Board may reach busy agents on a machine, and a way to change that. */
-function Allowed({ node, onRefresh }: { node: T3NodeSummary; onRefresh: () => Promise<unknown> }) {
-  const [removing, setRemoving] = useState(false);
-  const { state = "none", until } = node.signIn ?? {};
-  const live = state === "on" || state === "partly";
-  const ranOut = until && Date.parse(until) <= Date.now();
-  const text = {
-    none: "Answers wait there.",
-    off: "Answers wait until you allow it.",
-    on: until ? `Allowed until ${day(until)}.` : "Allowed.",
-    partly: "Not Full access, so some answers still wait.",
-    ended: `${ranOut ? `Ran out on ${day(until)}` : "Turned off in T3"}, so answers wait again.`,
-  }[state];
-
-  async function remove() {
-    haptic("light");
-    setRemoving(true);
-    try {
-      await removeSignIn(node.host);
-      await onRefresh();
-    } catch (err) {
-      say(`Still allowed. ${errorText(err)}`, true);
-    } finally {
-      setRemoving(false);
-    }
-  }
-
-  return (
-    <li className="flex min-h-14 items-center justify-between gap-4 border-(length:--border-hairline) border-x-0 border-b-0 py-2.5">
-      <div className="min-w-0">
-        <p className="truncate text-[15px] leading-5 font-medium text-foreground">{node.host}</p>
-        <p role="status" className="mt-0.5 text-[13px] leading-[18px] text-pretty text-muted-foreground">
-          {text}
-        </p>
-      </div>
-      <div className="flex shrink-0 gap-2">
-        {live && (
-          <Button variant="outline" size="sm" disabled={removing} onClick={() => void remove()} aria-label={`Remove ${node.host}`}>
-            Remove
-          </Button>
-        )}
-        {state !== "none" && state !== "on" && (
-          <Button
-            variant={state === "partly" ? "outline" : "default"}
-            size="sm"
-            aria-label={`Allow ${node.host}`}
-            render={<a href={`/api/t3/signin?host=${encodeURIComponent(node.host)}`} target="_blank" rel="noreferrer" />}
-          >
-            {state === "off" ? "Allow" : "Allow again"}
-          </Button>
-        )}
-      </div>
-    </li>
-  );
-}
-
-export function SettingsPage({
-  state,
-  version,
-  onBack,
-  onRefresh,
-  onShortcuts,
-  alertsEnabled,
-  alertsHint,
-  onToggleAlerts,
-  pushOn,
-  onTestAlert,
-  showsQuestion,
-  onToggleQuestion,
-}: SettingsPageProps) {
+/**
+ * Settings, and the pages inside it. Those under the one that shows stay as they are, out of sight, so going
+ * back finds everything in its place.
+ */
+export function SettingsPage(props: SettingsPageProps) {
+  const { state, version, path, onOpen, onUp, onBack, onRefresh } = props;
   const boardUrl = (
     state.boardUrl.startsWith("http://127.0.0.1") ? window.location.origin : state.boardUrl
   ).replace(/\/$/, "");
   const prompt = setupPrompt(boardUrl);
   const hooks = state.hooks ?? [];
-  const machines = state.nodes.toSorted((a, b) => Number(b.online) - Number(a.online) || a.host.localeCompare(b.host));
+  const refresh = () => void onRefresh();
+  const offersApp = useOffersApp();
+  const { access, refresh: refreshAccess } = useAccess();
+  // From another network the lines without a key don't work
+  const needsKey = Boolean(access?.you);
 
   // Moves at once, and back if Board didn't take it
   const [picked, setPicked] = useState<Partial<BoardSettings>>({});
   async function change(pick: Partial<BoardSettings>) {
-    haptic("light");
     setPicked(pick);
     try {
       await changeSettings(pick);
@@ -193,63 +130,117 @@ export function SettingsPage({
       setPicked({});
     }
   }
-  const offersApp = useOffersApp();
-  const { access, refresh: refreshAccess } = useAccess();
-  // From another network the lines without a key don't work
-  const needsKey = Boolean(access?.you);
-  const { agentsWake, whenBusy }: Partial<BoardSettings> = { ...state.settings, ...picked };
-  const canAllow = machines.some((n) => n.signIn);
-  const anyAllowed = machines.some((n) => n.signIn?.state === "on" || n.signIn?.state === "partly");
-  // Also with the other choice, so what you allowed can always be taken back
-  const showsAllowed = whenBusy === "now" || machines.some((n) => n.signIn && n.signIn.state !== "off");
+  const settings: Partial<BoardSettings> = { ...state.settings, ...picked };
+  const computers = { nodes: state.nodes, whenBusy: settings.whenBusy };
+
+  const pages: Record<SettingsPageId, React.ReactNode> = {
+    notifications: <Notifications {...props} />,
+    busy: <WhenBusy {...computers} onChange={(whenBusy) => void change({ whenBusy })} onOpen={onOpen} />,
+    approvals: <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={refresh} />,
+    computers: (
+      <Computers {...computers} joinUrl={needsKey ? null : boardUrl} onRefresh={onRefresh} onOpen={onOpen} />
+    ),
+    advanced: (
+      <Advanced hooks={hooks} access={access} byHand={!needsKey} offersApp={offersApp} version={version} onOpen={onOpen} />
+    ),
+    hooks: <Webhooks hooks={hooks} onRefresh={refresh} />,
+    manual: <ByHand prompt={prompt} boardUrl={boardUrl} />,
+    networks: access && <OtherNetworks access={access} onRefresh={refreshAccess} />,
+  };
+
+  const root = useRef<HTMLDivElement>(null);
+  useFocusOnPage(root, path);
 
   return (
-    <div className="board-view-in pb-4">
-      <PageTitle onBack={onBack}>Settings</PageTitle>
+    <div ref={root}>
+      {[null, ...path].map((id, level) => {
+        const under = path[level - 2];
+        return (
+          <Level key={`${level} ${id}`} covered={level < path.length}>
+            {id ? (
+              <PageTitle tabIndex={-1} className="outline-none" onBack={onUp} from={under ? SETTINGS_PAGES[under] : "Settings"}>
+                {SETTINGS_PAGES[id]}
+              </PageTitle>
+            ) : (
+              <PageTitle onBack={onBack}>Settings</PageTitle>
+            )}
+            {id ? (
+              pages[id]
+            ) : (
+              <FirstPage {...props} settings={settings} prompt={needsKey ? null : prompt} onChange={(pick) => void change(pick)} />
+            )}
+          </Level>
+        );
+      })}
+    </div>
+  );
+}
 
+/** One page of the pile. It comes in from the side only the first time it shows, not when it is gone back to. */
+function Level({ covered, children }: { covered: boolean; children: React.ReactNode }) {
+  const [isNew, setIsNew] = useState(!covered);
+  useEffect(() => {
+    if (covered) setIsNew(false);
+  }, [covered]);
+  return (
+    <div data-level="" hidden={covered} className={cn("pb-4", isNew && "board-view-in")}>
+      {children}
+    </div>
+  );
+}
+
+/** Goes to the name of a page that opens, and back to the row that opened it, for the keyboard and a screen reader. */
+function useFocusOnPage(root: React.RefObject<HTMLElement | null>, path: readonly SettingsPageId[]) {
+  const last = useRef(path);
+  const byKey = useRef(false);
+  useEffect(() => {
+    const onKey = () => (byKey.current = true);
+    const onTap = () => (byKey.current = false);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onTap, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onTap, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const from = last.current;
+    last.current = path;
+    if (from === path) return;
+    const shown = root.current?.querySelector("[data-level]:not([hidden])");
+    const opened = from[path.length];
+    const row = opened && shown?.querySelector<HTMLElement>(`[data-opens="${opened}"]`);
+    const options = { preventScroll: true, focusVisible: byKey.current };
+    (row || shown?.querySelector<HTMLElement>("h1[tabindex]"))?.focus(options);
+  }, [root, path]);
+}
+
+interface FirstPageProps extends SettingsPageProps {
+  settings: Partial<BoardSettings>;
+  /** The line for an agent, or null where one needs a key. */
+  prompt: string | null;
+  onChange: (pick: Partial<BoardSettings>) => void;
+}
+
+function FirstPage({ state, settings, prompt, onChange, onOpen, onShortcuts, alertsEnabled }: FirstPageProps) {
+  const { agentsWake, whenBusy } = settings;
+  const { nodes } = state;
+  const online = nodes.filter((n) => n.online).length;
+  const always = state.alwaysYes?.length ?? 0;
+  // Only while it makes a difference
+  const over = whenBusy === "now" ? nodes.filter(ranOut) : [];
+  const waitsForYou = whenBusy === "now" && over.length === 0 && !nodes.some(isAllowed);
+
+  return (
+    <>
       <SettingGroup title="This device">
-        <SettingSwitch
-          title="Alerts"
-          hint={
-            alertsHint ||
-            (pushOn
-              ? "Questions reach you here, even when Board is closed."
-              : alertsEnabled
-                ? "On while Board is open."
-                : "Get a notification when an agent needs you.")
-          }
-          checked={alertsEnabled}
-          onChange={() => {
-            haptic("light");
-            onToggleAlerts();
-          }}
-        >
-          {pushOn && (
-            <Button variant="outline" size="sm" className="mt-2.5" onClick={onTestAlert}>
-              Send a test
-            </Button>
-          )}
-        </SettingSwitch>
-        {alertsEnabled && (
-          <SettingSwitch
-            title="Show the question in notifications"
-            hint={
-              showsQuestion
-                ? "Anyone who sees your lock screen can read it."
-                : "They only say which project and topic it is about."
-            }
-            checked={showsQuestion}
-            onChange={(on) => {
-              haptic("light");
-              onToggleQuestion(on);
-            }}
-          />
-        )}
-        <SettingRow title="Appearance" control={<ThemePicker />} />
+        <SettingLink to="notifications" value={alertsEnabled ? "On" : "Off"} onOpen={onOpen} />
+        <SettingRow title="Appearance" className="py-2" control={<ThemePicker />} />
         {inApp() && (
           <SettingRow
             title="Address"
             hint={window.location.host}
+            className="py-2"
             control={
               <Button variant="outline" size="sm" onClick={() => tellApp("change-board")}>
                 Change
@@ -257,25 +248,9 @@ export function SettingsPage({
             }
           />
         )}
-        {offersApp && (
-          <SettingRow
-            title="Board for iPhone"
-            hint="If you have built the app, this opens it on this board."
-            control={
-              // The app's links keep its first name, which copies already on a phone know
-              <Button
-                variant="outline"
-                size="sm"
-                render={<a href={`bodo://connect?url=${encodeURIComponent(window.location.origin)}`} />}
-              >
-                Open
-              </Button>
-            }
-          />
-        )}
         <SettingRow
           title="Keyboard shortcuts"
-          className="pointer-coarse:hidden"
+          className="py-2 pointer-coarse:hidden"
           control={
             <Button variant="outline" size="sm" onClick={onShortcuts}>
               Show
@@ -286,15 +261,26 @@ export function SettingsPage({
       </SettingGroup>
 
       <SettingGroup title="Agents">
-        {!needsKey && (
+        {prompt ? (
           <SettingRow
             title="Connect an agent"
-            hint="Copies one line to paste into any agent, or into your global CLAUDE.md or AGENTS.md."
+            hint="Copies one line to paste into any agent."
             control={
               <CopyButton value={prompt} variant="default" size="sm" aria-label="Copy the setup line">
                 Copy
               </CopyButton>
             }
+          />
+        ) : (
+          <SettingLink to="networks" title="Connect an agent" onOpen={onOpen} />
+        )}
+        {whenBusy && nodes.some((n) => n.signIn) && (
+          <SettingLink
+            to="busy"
+            value={whenBusy === "now" ? "Tell it right away" : "Wait"}
+            hint={waitsForYou && "Starts once you allow a computer."}
+            needsYou
+            onOpen={onOpen}
           />
         )}
         {agentsWake !== undefined && (
@@ -302,86 +288,126 @@ export function SettingsPage({
             title="Agents can wake each other"
             hint={
               agentsWake
-                ? "When one hands work to another, or replies to it, that agent starts on it."
-                : "Work handed over and replies wait until that agent next reads the board. What you send still wakes it."
+                ? "Work, a reply or something it waits for starts it."
+                : "Work and replies wait until that agent next reads the board. Only what you send still wakes it."
             }
             checked={agentsWake}
-            onChange={(on) => void change({ agentsWake: on })}
+            onChange={(on) => onChange({ agentsWake: on })}
           />
         )}
-        {whenBusy && canAllow && (
-          <SettingChoice
-            title="When an agent is busy"
-            hint={
-              whenBusy === "wait"
-                ? "What you write is the next thing it does."
-                : anyAllowed
-                  ? "It reads what you write while it works. One that can't gets it when it finishes."
-                  : "This starts once you allow a machine below."
-            }
-            options={[
-              { id: "wait", label: "Wait until it finishes" },
-              { id: "now", label: "Tell it right away" },
-            ]}
-            value={whenBusy}
-            onChange={(id) => void change({ whenBusy: id })}
-          >
-            {showsAllowed && (
-              <>
-                <ul className="mt-3">
-                  {machines.map((n) => (
-                    <Allowed key={n.host} node={n} onRefresh={onRefresh} />
-                  ))}
-                </ul>
-                <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">
-                  This lets Board do anything in T3 that you can, and Board only uses it for what you write. T3 asks you
-                  how much to allow. Pick Full access.
-                </p>
-              </>
-            )}
-          </SettingChoice>
-        )}
-        <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={() => void onRefresh()} />
-        <SettingFold
-          title="Webhooks"
+        <SettingLink to="approvals" value={always > 0 ? `${always} always yes` : "Always ask"} onOpen={onOpen} />
+      </SettingGroup>
+
+      <SettingGroup>
+        <SettingLink
+          to="computers"
+          value={nodes.length === 0 ? "None yet" : online > 0 ? `${online} online` : "All asleep"}
+          hint={over.length > 0 && `Allow ${over.length === 1 ? over[0]!.host : `${over.length} of them`} again.`}
+          needsYou
+          onOpen={onOpen}
+        />
+        <SettingLink to="advanced" onOpen={onOpen} />
+      </SettingGroup>
+    </>
+  );
+}
+
+function Notifications({
+  alertsEnabled,
+  alertsHint,
+  onToggleAlerts,
+  pushOn,
+  testHint,
+  onTestAlert,
+  showsQuestion,
+  onToggleQuestion,
+}: SettingsPageProps) {
+  return (
+    <SettingGroup>
+      <SettingSwitch
+        title="Allow notifications"
+        hint={
+          alertsHint ||
+          (pushOn
+            ? "Questions reach you here, even when Board is closed."
+            : alertsEnabled
+              ? "They only come while Board is open."
+              : "Get one when an agent needs you.")
+        }
+        needsYou={alertsHint !== ""}
+        checked={alertsEnabled}
+        onChange={onToggleAlerts}
+      />
+      {alertsEnabled && (
+        <SettingSwitch
+          title="Show the question"
           hint={
-            hooks.length > 0
-              ? `Wakes ${hooks.map((h) => h.agent).join(", ")}`
-              : "Wake agents that run outside T3, such as Grok Bot."
+            showsQuestion
+              ? "Anyone who sees your lock screen can read it."
+              : "They only say which project and topic it is about."
           }
-        >
-          <Webhooks hooks={hooks} onRefresh={() => void onRefresh()} />
-        </SettingFold>
-        {!needsKey && (
-          <SettingFold title="MCP and commands" hint="For setting up an agent by hand.">
-            <div className="flex flex-col gap-3.5">
-              <CodeSnippet title="The line for any agent" code={prompt} />
-              <CodeSnippet title="MCP URL" code={`${boardUrl}/mcp`} />
-              <CodeSnippet title="Claude Code" code={`claude mcp add --transport http board ${boardUrl}/mcp`} />
-              <CodeSnippet title="Wake a terminal agent" code={`board watch --for ops-agent --exec 'your-handler'`} />
-            </div>
-          </SettingFold>
-        )}
+          checked={showsQuestion}
+          onChange={onToggleQuestion}
+        />
+      )}
+      {pushOn && (
+        <SettingRow
+          title="Send a test"
+          hint={<span role="status">{testHint?.text ?? "See what one looks like on this device."}</span>}
+          needsYou={testHint?.failed}
+          control={
+            <Button variant="outline" size="sm" aria-label="Send a test" onClick={onTestAlert}>
+              Send
+            </Button>
+          }
+        />
+      )}
+    </SettingGroup>
+  );
+}
+
+interface WhenBusyProps extends Pick<BoardState, "nodes"> {
+  whenBusy: BoardSettings["whenBusy"] | undefined;
+  onChange: (whenBusy: BoardSettings["whenBusy"]) => void;
+  onOpen: (id: SettingsPageId) => void;
+}
+
+function WhenBusy({ nodes, whenBusy, onChange, onOpen }: WhenBusyProps) {
+  if (!whenBusy) return null;
+  const allowed = nodes.filter(isAllowed).length;
+  return (
+    <>
+      <SettingGroup>
+        <SettingChoice
+          title={SETTINGS_PAGES.busy}
+          options={[
+            { id: "wait", label: "Wait until it finishes", hint: "What you write is the next thing it does." },
+            {
+              id: "now",
+              label: "Tell it right away",
+              hint: "It reads what you write while it works. One that can't gets it when it finishes.",
+            },
+          ]}
+          value={whenBusy}
+          onChange={onChange}
+        />
       </SettingGroup>
-
-      <SettingGroup title="Machines">
-        {machines.length > 0 && (
-          <ul>
-            {machines.map((n) => (
-              <Machine key={n.host} node={n} />
-            ))}
-          </ul>
-        )}
-        {!needsKey && (
-          <SettingFold title="Add a machine" hint="For a computer on your tailnet. Shows its T3 threads here, and lets you answer them.">
-            <CodeSnippet title="Run this on that machine" code={`board join ${boardUrl}`} />
-          </SettingFold>
-        )}
-      </SettingGroup>
-
-      {access && <OtherNetworks access={access} onRefresh={refreshAccess} />}
-
-      <p className="mt-6 text-[13px] text-muted-foreground">Version {version}</p>
-    </div>
+      {/* Also with the other choice, so what you allowed can always be taken back */}
+      {(whenBusy === "now" || nodes.some((n) => n.signIn && n.signIn.state !== "off")) && (
+        <SettingGroup title="Where that works">
+          <SettingLink
+            to="computers"
+            value={allowed > 0 ? `${allowed} allowed` : "None allowed"}
+            hint={
+              allowed > 0
+                ? "Only on computers you allow. Elsewhere it waits."
+                : "Only on computers you allow. Until you do, it waits everywhere."
+            }
+            needsYou={whenBusy === "now" && allowed === 0}
+            onOpen={onOpen}
+          />
+        </SettingGroup>
+      )}
+    </>
   );
 }

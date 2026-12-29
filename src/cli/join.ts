@@ -52,7 +52,7 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
   if (said.key && !machine) {
     console.log(`Saved. \`board post\`, \`board watch\` and the others here now use ${hubUrl}.`);
     console.log("This is an agent's key, which can't show this machine's T3 threads there. For that your human makes another:");
-    console.log("Add a machine in Settings under Other networks, or `board access add-machine <name>` on the board's computer.");
+    console.log("Add a computer in Settings, under Advanced, Other networks, or `board access add-machine <name>` on the board's computer.");
     return;
   }
 

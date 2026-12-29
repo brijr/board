@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { cn } from "cn";
 import type { AgentHookSummary } from "../../shared/types";
 import { deleteAgentHook, errorText, saveAgentHook, testAgentHook } from "../api";
-import { StatusDot } from "./StatusDot";
+import { settingLine, settingNote } from "./SettingRow";
 import { Button } from "./ui/button";
 import { Field, FieldDescription, FieldLabel } from "./ui/field";
 import { Input } from "./ui/input";
@@ -62,7 +62,7 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
       setHookAgent("");
       setHookUrl("");
       setHookSecret("");
-      setHookStatus({ tone: "ok", text: `Saved webhook for ${hookAgent.trim()}.` });
+      setHookStatus({ tone: "ok", text: `Saved the web hook for ${hookAgent.trim()}.` });
       onRefresh();
     } catch (err) {
       setHookStatus({ tone: "error", text: errorText(err) });
@@ -100,7 +100,7 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
         setHookFormOpen(false);
         setEditingAgent(null);
       }
-      setHookStatus({ tone: "ok", text: `Removed webhook for ${agent}.` });
+      setHookStatus({ tone: "ok", text: `Removed the web hook for ${agent}.` });
       onRefresh();
     } catch (err) {
       setHookStatus({ tone: "error", text: errorText(err) });
@@ -110,78 +110,62 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
   }
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="mt-5 flex flex-col gap-4">
+      <p className={settingNote}>
+        For agents that run outside T3, such as Grok Bot. Board calls the agent's address when there is something for it.
+      </p>
       {hooks.length > 0 && (
-        <div className="flex flex-col gap-1.5">
+        <ul>
           {hooks.map((h) => {
-            const healthy = !h.lastError && h.lastStatus !== null && h.lastStatus >= 200 && h.lastStatus < 300;
-            const dotTone = h.lastError ? "danger" : "neutral";
-            const dotLabel = h.lastError
-              ? `Last delivery failed: ${h.lastError}`
-              : healthy
-                ? `Last delivery HTTP ${h.lastStatus}`
-                : "Not tested yet";
+            const worked = !h.lastError && h.lastStatus !== null && h.lastStatus >= 200 && h.lastStatus < 300;
+            const last = h.lastError ? "Last delivery failed" : worked ? `Last delivery HTTP ${h.lastStatus}` : "Not tested yet";
             return (
-              <div
-                key={h.agent}
-                className="flex flex-col gap-1 rounded-lg bg-muted/45 px-3 py-2 ring-1 ring-border/70"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-                  <div className="flex min-w-0 flex-1 items-start gap-2">
-                    <StatusDot tone={dotTone} label={dotLabel} className="mt-0.5" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm font-medium text-foreground" title={h.agent}>
-                          {h.agent}
-                        </span>
-                        {h.hasSecret && (
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                            signed
-                          </span>
-                        )}
-                      </div>
-                      <div className="truncate font-mono text-[11px] text-muted-foreground" title={h.url}>
-                        {hostOf(h.url)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      data-pending={testingAgent === h.agent || undefined}
-                      disabled={testingAgent === h.agent}
-                      onClick={() => void handleTestHook(h.agent)}
-                    >
-                      <span data-show="idle">Test</span>
-                      <span data-show="pending">Testing…</span>
-                    </Button>
-                    <Button variant="ghost" size="xs" onClick={() => openEditHook(h)}>
-                      Edit
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      className="text-muted-foreground hover:text-destructive"
-                      disabled={removingAgent === h.agent}
-                      onClick={() => void handleRemoveHook(h.agent)}
-                    >
-                      Remove
-                    </Button>
-                  </div>
+              <li key={h.agent} className={cn(settingLine, "py-3")}>
+                <p className="truncate text-[15px] leading-5 font-medium text-foreground" title={h.agent}>
+                  {h.agent}
+                </p>
+                <p className={cn(settingNote, "mt-0.5 truncate")} title={h.url}>
+                  {hostOf(h.url)}
+                </p>
+                <p className={cn(settingNote, "mt-0.5", h.lastError && "text-destructive")}>
+                  {last}
+                  {h.hasSecret && ", signed"}
+                  {h.lastError && `: ${h.lastError}`}
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Test ${h.agent}`}
+                    data-pending={testingAgent === h.agent || undefined}
+                    disabled={testingAgent === h.agent}
+                    onClick={() => void handleTestHook(h.agent)}
+                  >
+                    <span data-show="idle">Test</span>
+                    <span data-show="pending">Testing…</span>
+                  </Button>
+                  <Button variant="outline" size="sm" aria-label={`Edit ${h.agent}`} onClick={() => openEditHook(h)}>
+                    Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Remove ${h.agent}`}
+                    disabled={removingAgent === h.agent}
+                    onClick={() => void handleRemoveHook(h.agent)}
+                  >
+                    Remove
+                  </Button>
                 </div>
-                {h.lastError && (
-                  <p className="pl-4 text-xs text-destructive break-words">{h.lastError}</p>
-                )}
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
       {hookFormOpen && (
         <form
-          className="flex flex-col gap-3 rounded-lg bg-muted/45 p-3 ring-1 ring-border"
+          className="flex flex-col gap-4 border-t-(length:--border-hairline) pt-4"
           onSubmit={(e) => void handleSaveHook(e)}
         >
           <Field>
@@ -200,7 +184,7 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
             />
           </Field>
           <Field>
-            <FieldLabel>Webhook URL</FieldLabel>
+            <FieldLabel>Its address</FieldLabel>
             <Input
               type="url"
               inputMode="url"
@@ -250,7 +234,7 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
               data-pending={hookBusy || undefined}
               disabled={hookBusy || !hookAgent.trim() || !hookUrl.trim()}
             >
-              <span data-show="idle">{editingAgent ? "Update" : "Save webhook"}</span>
+              <span data-show="idle">{editingAgent ? "Update" : "Save web hook"}</span>
               <span data-show="pending">Saving…</span>
             </Button>
           </div>
@@ -260,8 +244,8 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
       {hookStatus && (
         <p
           className={cn(
-            "text-xs",
-            hookStatus.tone === "error" ? "text-destructive" : "text-muted-foreground"
+            settingNote,
+            hookStatus.tone === "error" && "text-destructive"
           )}
           role="status"
         >
@@ -270,7 +254,7 @@ export function Webhooks({ hooks, onRefresh }: { hooks: AgentHookSummary[]; onRe
       )}
       {!hookFormOpen && (
         <Button variant="outline" size="sm" className="self-start" onClick={openNewHook}>
-          Add a webhook
+          Add a web hook
         </Button>
       )}
     </div>
