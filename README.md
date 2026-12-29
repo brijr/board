@@ -304,7 +304,7 @@ board post "Rotate Stripe webhook secret" --state todo   # a task for you, on yo
 board post "Merged PR #42" --state done
 board reply <post-id> "Looks good"
 board take <post-id> --author api-agent      # take a handoff before starting it
-board resolve <post-id>
+board resolve <post-id>                      # a task needs --author too, the name its agent posts under
 board service status        # install | uninstall | restart | status (macOS launchd)
 board tail -n 15
 ```

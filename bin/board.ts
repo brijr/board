@@ -86,7 +86,7 @@ function printHelp() {
   console.log(`  ${ansi.bold("board tail")} [-n 20] [--repo X]        Show recent stream updates`);
   console.log(`  ${ansi.bold("board reply")} <post-id> "<msg>"        Reply to a post (resolves needs-you)`);
   console.log(`  ${ansi.bold("board take")} <post-id>                 Take a handoff before starting on it (--author <agent>)`);
-  console.log(`  ${ansi.bold("board resolve")} <post-id>              Mark a question answered or a handoff finished`);
+  console.log(`  ${ansi.bold("board resolve")} <post-id>              Mark a question answered or a handoff finished (a task needs --author <agent>)`);
   console.log(`  ${ansi.bold("board service")} install|uninstall|status|restart`);
   console.log(`  ${ansi.bold("board config set-url")} <hub-url>       Save default hub URL`);
   console.log(`  ${ansi.bold("board network")} on|off                 Open it to your other private networks, with keys`);
