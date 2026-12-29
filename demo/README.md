@@ -48,7 +48,7 @@ Each board counts what it costs and stops at a tenth of a cent (`MOST_PER_BOARD`
 
 A board is awake for as long as an answer takes, so none may take longer than five seconds, and Board only hears what its page and the app ask for (`visit.ts`). Only the live updates go on for longer. They cost nothing while nothing happens, since what stays open for them isn't the board.
 
-**What nothing in here can stop is requests that are turned down.** Cloudflare charges for them as for any other. $20 is about 57 million of those that come too fast, or 660 every second for a whole day, and 30 to 40 million of those that have to ask whether the demo is full. Only a rule that Cloudflare applies before the demo runs can, and those it blocks are free. With one for more than 500 requests in 10 seconds, a single address can't cost more than about $1.50 a day, and what its boards may.
+**What nothing in here can stop is requests that are turned down.** Cloudflare charges for them as for any other. $20 is about 57 million of those that come too fast, or 660 every second for a whole day, and 30 to 40 million of those that have to ask whether the demo is full. Only a rule that Cloudflare applies before the demo runs can, and those it blocks are free. Such a rule takes a few seconds to act and isn't exact, so it ends a flood and doesn't say what a day can cost at most.
 
 ## Trying it on your computer
 

@@ -52,7 +52,7 @@ On Cloudflare's $5 plan, without what that includes, in December 2026: about 3 c
 
 Each place counts for itself, and somebody has to have computers near many of them to use more than one.
 
-$20 is about 60 million requests that come too fast, or 700 every second for a whole day. Only a rule that Cloudflare applies before the service runs can stop those, and what it blocks is free. With one for more than 500 requests in 10 seconds, a single address can't cost more than $1.50 a day.
+$20 is about 60 million requests that come too fast, or 700 every second for a whole day. Only a rule that Cloudflare applies before the service runs can stop those, and what it blocks is free. Such a rule takes a few seconds to act and isn't exact, so it ends a flood and doesn't say what a day can cost at most.
 
 ## What it answers
 
