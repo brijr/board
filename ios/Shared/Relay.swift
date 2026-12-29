@@ -72,8 +72,9 @@ struct Relay: Sendable {
         case 429: throw Failure(errorDescription: "Too many phones ask \(host) right now. Try again in a minute.", passes: true)
         case 500...: throw Self.away(host)
         default:
-            struct Said: Decodable { var reason: String? }
-            let reason = (try? JSONDecoder().decode(Said.self, from: data))?.reason ?? "\(http.statusCode)"
+            struct Said: Decodable { var reason: String }
+            // It has a reason. Without one, something else stands in its place
+            guard let reason = (try? JSONDecoder().decode(Said.self, from: data))?.reason else { throw Self.away(host) }
             throw Failure(errorDescription: "\(host) can’t send to this copy of the app (\(reason)).")
         }
     }

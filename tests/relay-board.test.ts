@@ -255,8 +255,9 @@ test("a phone that is gone is forgotten, and a refusal says who said no", async 
   expect(b.phones()).toEqual([]);
 });
 
-test("somebody else at that address can't make a board forget its phones", async () => {
-  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("Gone", { status: 410 }) });
+test("somebody else at that address can't make a board forget its phones, or what it owes them", async () => {
+  let status = 410;
+  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("Gone", { status }) });
   stops.push(() => other.stop(true));
   const said = spyOn(console, "error").mockImplementation(() => {});
   stops.push(() => said.mockRestore());
@@ -265,6 +266,11 @@ test("somebody else at that address can't make a board forget its phones", async
   await b.register(endpoint);
   expect((await b.call("POST", "/api/push/test", { endpoint })).status).toBe(409);
   expect(b.phones()).toEqual([endpoint]);
+  // As Cloudflare says when the service is closed for a while
+  status = 403;
+  await b.ask("Is it on again?");
+  await until(() => b.db.listPushLogs(9).length >= 3);
+  expect(JSON.parse(b.db.getSetting("push-owed")!)).toHaveLength(1);
 });
 
 test("a phone with a new pass, or a key of its board's own, is there once", async () => {

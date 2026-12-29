@@ -39,8 +39,8 @@ export class Relay {
     });
     const said = (await res.json().catch(() => null)) as { reason?: unknown; from?: unknown } | null;
     const reason = typeof said?.reason === "string" && /^\w{1,60}$/.test(said.reason) ? said.reason : null;
-    // Any website can say 410. Only the service has a reason for it
-    const status = res.status === 410 && !reason ? 502 : res.status;
+    // The service has a reason for turning something down. Without one, something else stands in its place
+    const status = res.status >= 400 && !reason ? 502 : res.status;
     return { status, reason, from: said?.from === "apple" ? "apple" : "relay" };
   }
 }

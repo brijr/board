@@ -108,9 +108,12 @@ struct RelayTests {
         // Turned on again meanwhile
         service { $0.isThere = true }
         _ = try await passes.pass(for: "aa", topic: "app", now: now)
-        service { $0.answer = (503, [:]) }
-        await passes.returnAll()
-        #expect(passes.leaving.count == 1)
+        // As Cloudflare says when the service is closed for a while
+        for status in [503, 403] {
+            service { $0.answer = (status, [:]) }
+            await passes.returnAll()
+            #expect(passes.leaving.count == 1)
+        }
         service { $0.answer = nil }
         await passes.returnAll()
         #expect(passes.leaving.isEmpty)
