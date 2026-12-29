@@ -1,8 +1,10 @@
 import { ArrowUpRight } from "lucide-react";
 import { isAlwaysYes } from "../../shared/always";
+import { hasPreview } from "../../shared/previews";
 import type { Post, Reply } from "../../shared/types";
 import { linkLabel, timeAgo } from "../utils";
 import { Gallery } from "./Gallery";
+import { PostLink } from "./LinkPreview";
 import { ClampedMarkdown, Markdown } from "./Markdown";
 import { galleryBleed, postText } from "./Post";
 import { RexTarget } from "./RexTarget";
@@ -39,7 +41,8 @@ export const postParts = (p: Post, whole: boolean, note?: string | null) => [
       className={postText}
     />
     <Gallery images={p.images} bleed={galleryBleed} className="mt-2" />
-    {p.actionUrl && (
+    <PostLink post={p} className="mt-2" />
+    {p.actionUrl && !hasPreview(p) && (
       <Button variant="outline" size="sm" className="mt-2" render={<a href={p.actionUrl} target="_blank" rel="noreferrer" />}>
         {linkLabel(p.actionUrl)}
         <ArrowUpRight data-icon="inline-end" className="size-3.5" />

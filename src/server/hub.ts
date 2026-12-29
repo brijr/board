@@ -3,6 +3,7 @@ import type { AccessKind } from "../shared/access";
 import { quietText } from "../shared/alert";
 import type { PostKind } from "../shared/kinds";
 import { isHumansName } from "../shared/reserved-names";
+import { hasPreview, type LinkPreview } from "../shared/previews";
 import { searchWords } from "../shared/search";
 import { DONE, isOwnTask, isQuestion, isTap, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
@@ -57,6 +58,7 @@ import {
 import { linkTitles } from "./links";
 import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
+import { LinkPreviews, type PreviewOptions } from "./previews";
 import type { ScopeContext } from "./scope";
 import { SignIns } from "./signins";
 import { executeLocalT3Action, t3Action } from "../t3/actions";
@@ -140,6 +142,8 @@ export interface BoardHubOptions {
   deliveryGaps?: number[];
   /** Coalesce per-thread tool approval alerts within this cooldown window (ms). */
   approvalCooldownMs?: number;
+  /** Finds out what is behind the links in updates. Without it the board asks nobody. */
+  previews?: PreviewOptions;
   /** How many minutes after a stop the human has to write back in T3 themselves before it alerts. */
   humanActiveWindowMinutes?: number;
 }
@@ -223,6 +227,8 @@ const AGENTS_WAKE = "agents-wake";
 const TURNED_OFF = "the human turned off agents waking each other";
 /** The setting that says what a busy agent does with what the human writes. */
 const WHEN_BUSY = "when-busy";
+/** On unless the human turned it off. */
+const LINK_PREVIEWS = "link-previews";
 
 /** An answer for T3, and the request or message it is about. */
 interface T3Send {
@@ -303,6 +309,7 @@ export class BoardHub {
   private notifyMacos: boolean;
   readonly push: PushSender | null;
   private quiet: QuietHeld;
+  readonly previews: LinkPreviews | null;
 
   constructor(db: BoardDb, opts: BoardHubOptions) {
     this.db = db;
@@ -320,6 +327,9 @@ export class BoardHub {
     this.deliveryGaps = opts.deliveryGaps ?? GAPS;
     this.approvalCooldownMs = opts.approvalCooldownMs ?? DEFAULT_APPROVAL_COOLDOWN_MS;
     this.humanActiveWindowMinutes = opts.humanActiveWindowMinutes ?? DEFAULT_HUMAN_ACTIVE_WINDOW_MINUTES;
+    this.previews = opts.previews
+      ? new LinkPreviews(db, () => this.linkPreviews(), () => this.broadcastStateAndAlerts(), () => this.boardUrl, opts.previews)
+      : null;
     // Questions expire and graced interactive stops mature with nobody posting
     this.ticker = setInterval(() => this.tick(), 20_000);
     this.ticker.unref?.();
@@ -713,6 +723,14 @@ export class BoardHub {
     };
   }
 
+  /**
+   * The same with what the board found out for its own page about the links in it. Only for that page,
+   * since a title can come from a repo that nobody but the human can see.
+   */
+  forPage(state: BoardState): BoardState {
+    return { ...state, previews: this.previewsFor(state.stream) };
+  }
+
   /** Adds which agent runs a post's thread, or whether its Rex pane is connected. */
   private destinations(nodes: StoredT3Node[]) {
     const providers = new Map(nodes.flatMap((n) => n.payload.threads.map((t) => [t.id, t.provider] as const)));
@@ -1036,6 +1054,8 @@ export class BoardHub {
     const wake = [route && wakeNote(post, route), waitedNote(this.endWaits(ctx.scope, told))].filter(Boolean).join(" ") || null;
     const settled = this.answerAlways(post);
     if (settled) return { post: settled, wake };
+    // Somebody with a key, or on a board of their own, can't have this computer ask anybody
+    if (!ctx.scope && !ctx.keyId) this.previews?.arrived(post);
     this.broadcastStateAndAlerts();
     return { post, wake };
   }
@@ -1079,8 +1099,23 @@ export class BoardHub {
     return waits && !this.db.wasAlerted(`post:${post.id}`) ? this.quiet.left() : null;
   }
 
+  /** Whether to find out what is behind the links in updates. */
+  linkPreviews(): boolean {
+    return this.db.getSetting(LINK_PREVIEWS) !== "off";
+  }
+
+  setLinkPreviews(on: boolean): void {
+    this.db.setSetting(LINK_PREVIEWS, on ? "on" : "off");
+    this.broadcastStateAndAlerts();
+  }
+
   settings(): BoardSettings {
-    return { agentsWake: this.agentsWake(), whenBusy: this.whenBusy(), quietHours: this.quiet.hours() };
+    return { agentsWake: this.agentsWake(), whenBusy: this.whenBusy(), quietHours: this.quiet.hours(), linkPreviews: this.linkPreviews() };
+  }
+
+  /** What is known about the links in these updates. See `forPage`. */
+  previewsFor(posts: Post[]): Record<string, LinkPreview> {
+    return this.linkPreviews() ? this.db.linkPreviews(posts.filter(hasPreview).map((p) => p.actionUrl!)) : {};
   }
 
   /** Tells the agent a post is for about it. Returns how, or why it can't, when whoever left it should know. */
@@ -2303,6 +2338,7 @@ export class BoardHub {
     this.rex.stop();
     this.push?.stop();
     this.quiet.stop();
+    this.previews?.stop();
     clearInterval(this.ticker);
     for (const timer of this.deliveries.values()) clearTimeout(timer);
     this.deliveries.clear();

@@ -363,7 +363,8 @@ test("only the human sets them, and an agent that asks meanwhile is told to go o
   expect((await ask())?.some((h) => quiet.test(h)) ?? false).toBe(false);
 
   const set = await send("/api/settings", { quietHours: { ...quietHours, more: "nothing" } }, { origin: base });
-  expect(set.json).toEqual({ agentsWake: true, whenBusy: "wait", quietHours });
+  expect(set.json).toMatchObject({ agentsWake: true, whenBusy: "wait", quietHours });
+  expect(Object.keys(set.json.quietHours).sort()).toEqual(Object.keys(quietHours).sort());
   expect((await ask())![0]).toMatch(quiet);
   expect((await ask({ state: "blocked" }))!.join(" ")).not.toContain("quiet hours");
   expect((await ask({ state: "done", message: "Shipped." }))?.join(" ") ?? "").not.toContain("quiet hours");

@@ -11,6 +11,7 @@ import { handleMcpRequest, renderLlmsTxt } from "./mcp";
 import { NetworkListeners, type NetworkSetup } from "./network";
 import { OwnNames } from "./own-names";
 import { callerIp, PeerLookup } from "./peers";
+import type { PreviewOptions } from "./previews";
 import { PushSender, type PushOptions } from "./push";
 import {
   createScopeContext,
@@ -38,6 +39,8 @@ export interface StartServerOptions {
   approvalCooldownMs?: number;
   /** Minutes the human has after a stop to write back in T3 themselves before it alerts (default 3, and 15 in a conversation). */
   humanActiveWindowMinutes?: number;
+  /** Find out what is behind the links in updates. Left out, the board asks nobody. */
+  previews?: PreviewOptions;
   /** Run automatic daily SQLite backups and retention pruning (default true for file DBs). */
   maintenance?: boolean;
   /** Optional isolated secondary listeners sharing this DB/hub (e.g. board-work). */
@@ -162,6 +165,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     deliveryGaps: opts.deliveryGaps,
     approvalCooldownMs: opts.approvalCooldownMs,
     humanActiveWindowMinutes: opts.humanActiveWindowMinutes,
+    previews: opts.previews,
   });
   const peers = opts.peers ?? new PeerLookup();
   const names = opts.names ?? new OwnNames(peers);

@@ -4,6 +4,7 @@ import type { AccessState } from "../../shared/access";
 import type { AgentHookSummary } from "../../shared/types";
 import type { SettingsPageId } from "../pages";
 import { CodeSnippet } from "./CodeSnippet";
+import { LinkPreviewsSetting } from "./LinkPreviewsSetting";
 import { SettingGroup, SettingLink, SettingRow, settingNote } from "./SettingRow";
 import { Button } from "./ui/button";
 
@@ -13,6 +14,9 @@ interface AdvancedProps {
   access: AccessState | null;
   /** Whether an agent can be set up from here without a key. */
   byHand: boolean;
+  /** Undefined with a board that can't do it yet. */
+  linkPreviews: boolean | undefined;
+  onLinkPreviews: (on: boolean) => void;
   /** This is an iPhone that could have the app. */
   offersApp: boolean;
   version: string;
@@ -20,7 +24,7 @@ interface AdvancedProps {
 }
 
 /** What most people never need, and nobody needs often. */
-export function Advanced({ hooks, access, byHand, offersApp, version, onOpen }: AdvancedProps) {
+export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, offersApp, version, onOpen }: AdvancedProps) {
   const failed = hooks.filter((h) => h.lastError).length;
   return (
     <SettingGroup>
@@ -33,6 +37,7 @@ export function Advanced({ hooks, access, byHand, offersApp, version, onOpen }: 
       />
       {byHand && <SettingLink to="manual" onOpen={onOpen} />}
       {access && <SettingLink to="networks" value={access.addresses.length > 0 ? "Open" : "Closed"} onOpen={onOpen} />}
+      <LinkPreviewsSetting on={linkPreviews} onChange={onLinkPreviews} />
       {offersApp && (
         <SettingRow
           title="Board for iPhone"

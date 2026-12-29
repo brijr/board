@@ -28,7 +28,7 @@ const board = (more: Partial<BoardState> = {}): BoardState => ({
   nodes: [computer("studio", { state: "on", until: far }, { activeThreadCount: 3 }), computer("office", { state: "off" })],
   hooks: [hook("ops-agent")],
   alwaysYes: [],
-  settings: { agentsWake: true, whenBusy: "wait", quietHours: { on: false, from: "00:00", to: "07:00", zone: null } },
+  settings: { agentsWake: true, whenBusy: "wait", quietHours: { on: false, from: "00:00", to: "07:00", zone: null }, linkPreviews: true },
   ...more,
 });
 
@@ -74,7 +74,7 @@ describe("what is where", () => {
     has("busy", "Wait until it finishes", "Tell it right away");
     has("approvals", "merges in storefront", "Turn off");
     has("computers", "studio", "office", "Stop allowing", "Add a computer", "board join https://board.example.ts.net");
-    has("advanced", "Web hooks", "Set up an agent by hand", "Version", "1.2.3");
+    has("advanced", "Web hooks", "Set up an agent by hand", "Link previews", "Version", "1.2.3");
     has("hooks", "ops-agent", "Test", "Edit", "Remove", "Add a web hook");
     has("manual", "MCP URL", "https://board.example.ts.net/mcp", "Claude Code", "Wake a terminal agent");
     // Which of them there are depends on what the board says about access, and nothing leads to an empty page
@@ -116,6 +116,7 @@ describe("what is where", () => {
     expect(pages.first).toEqual(expect.arrayContaining(["Always ask", "1 online"]));
     expect(pages.computers!.join()).not.toContain("Allow");
     expect(pages.advanced).toContain("None");
+    expect(pages.advanced).not.toContain("Link previews");
     // One that knows the setting, and no computer that could be allowed
     expect(read([], { state: board({ nodes: [computer("studio")] }) })).not.toContain("When an agent is busy");
   });
@@ -223,10 +224,17 @@ describe("computers", () => {
   });
 });
 
+test("link previews are under Advanced, and say what Board does", () => {
+  const says = (linkPreviews: boolean) =>
+    read(["advanced"], { state: board({ settings: { agentsWake: true, whenBusy: "wait", linkPreviews } }) }).join(" ");
+  expect(says(true)).toContain("Board opens a public page once, when an agent posts it");
+  expect(says(false)).toContain("Board opens nothing.");
+});
+
 describe("other networks", () => {
   const away = (more: Partial<AccessState> = {}): AccessState => ({ addresses: ["https://192.0.2.10:4848"], you: null, entries: [], ...more });
   const advanced = (access: AccessState | null, more: { hooks?: AgentHookSummary[]; offersApp?: boolean } = {}) =>
-    renderToString(createElement(Advanced, { hooks: [], access, byHand: !access?.you, offersApp: false, version: "1.2.3", onOpen: nothing, ...more }));
+    renderToString(createElement(Advanced, { hooks: [], access, byHand: !access?.you, linkPreviews: true, onLinkPreviews: nothing, offersApp: false, version: "1.2.3", onOpen: nothing, ...more }));
 
   test("are under Advanced, open or closed, unless the board doesn't say", () => {
     expect(opens(advanced(away()))).toEqual(["hooks", "manual", "networks"]);

@@ -16,30 +16,33 @@ interface PostActionsProps {
   /** You began to write here and haven't sent it. */
   draft: boolean;
   onComment: (e: React.MouseEvent<HTMLElement>) => void;
+  /** Where the post leads, when it has no room of its own for that. */
+  link?: React.ReactNode;
   className?: string;
 }
 
 /** What you can do with a post without opening it, in one low row. */
-export function PostActions({ actor, comments, draft, onComment, className }: PostActionsProps) {
+export function PostActions({ actor, comments, draft, onComment, link, className }: PostActionsProps) {
   const label = [
     `Comment on ${actor}’s post`,
     comments > 0 && `${formatCount(comments)} ${comments === 1 ? "comment" : "comments"}`,
     draft && "has a draft",
   ];
   return (
-    <div data-post-actions="" className={cn("flex h-5 items-center justify-between gap-4", className)}>
+    <div data-post-actions="" className={cn("flex h-5 items-center gap-3", className)}>
       <button
         type="button"
         data-own=""
         data-open-reply=""
         aria-label={label.filter(Boolean).join(", ")}
         onClick={onComment}
-        className={cn(postAction, "-ml-px after:-left-3 after:min-w-13 after:-right-4")}
+        className={cn(postAction, "-ml-px min-w-8 shrink-0 after:-left-3 after:-right-1.5")}
       >
         <MessageCircle aria-hidden="true" className={actionIcon} strokeWidth={1.75} />
         {comments > 0 && <span className="tabular-nums">{formatCount(comments)}</span>}
         {draft && <span className="font-medium text-foreground">Draft</span>}
       </button>
+      {link}
     </div>
   );
 }

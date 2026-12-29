@@ -6,12 +6,14 @@ import type { Post } from "../../shared/types";
 import { commentsOn, lastBetweenYou } from "../comments";
 import { foldIntoDone, groupRepeats, isAutoAnswered, lastSaid } from "../fold";
 import { useIsPhone } from "../hooks";
+import { usePreviews } from "../previews";
 import { useReplies } from "../replies";
 import { handoffLabel, timeAgo, unreachableNote } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Meta } from "./Icons";
 import { plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
+import { LinkCard, LinkLine } from "./LinkPreview";
 import { ReplyForm } from "./ReplyForm";
 import { galleryBleed, type RowStatus } from "./Post";
 import { PostActions } from "./PostActions";
@@ -52,6 +54,7 @@ function postState(p: Post): RowStatus {
 export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: StreamSectionProps) {
   const animateLayout = useAnimateLayout();
   const phone = useIsPhone();
+  const linkIn = usePreviews();
   const lastOpen = useRef<Post | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   /** The page was opened to write on it, not to read. */
@@ -103,6 +106,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
       else animateLayout(change);
     };
     const all = [p, ...(partsBy.get(p.id) ?? [])];
+    const link = linkIn(p);
     // Only once it is open, since the feed can be long and dates are slow to write
     const meta = (open || asPage) && (
       <Meta
@@ -150,14 +154,21 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
           time={timeAgo(p.createdAt)}
           note={handoffLabel(p)}
           text={plainText(p.message)}
-          extra={p.images.length > 0 && <Gallery images={p.images} compact bleed={galleryBleed} className="mt-2" />}
+          extra={
+            p.images.length > 0 ? (
+              <Gallery images={p.images} compact bleed={galleryBleed} className="mt-2" />
+            ) : (
+              link?.pictured && <LinkCard link={link} post={p} className="mt-2" />
+            )
+          }
           actions={
             <PostActions
               actor={p.agent}
               comments={all.reduce((n, s) => n + commentsOn(s).length, 0)}
               draft={Boolean(drafts[p.id]?.trim())}
               onComment={(e) => comment(e, p)}
-              className={p.images.length > 0 ? "mt-2" : "mt-1"}
+              link={link && !link.pictured && <LinkLine link={link} post={p} />}
+              className={p.images.length > 0 || link?.pictured ? "mt-2" : "mt-1"}
             />
           }
           under={lastBetweenYou(all)}

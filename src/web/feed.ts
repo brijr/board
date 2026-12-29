@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
+import type { LinkPreview } from "../shared/previews";
 import { STREAM_LIMIT, type Post } from "../shared/types";
 import { parseErrorResponse } from "./utils";
 
@@ -22,6 +23,7 @@ interface Page {
   posts: Post[];
   /** Where the next one starts, or null when this was the last. */
   next: string | null;
+  previews?: Record<string, LinkPreview>;
 }
 
 /** "more" has another page to load, and "end" has none. */
@@ -88,6 +90,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const filter = useMemo<FeedFilter>(() => ({ words, repo, kind }), [key]);
   const [older, setOlder] = useState<(Page & { filter: FeedFilter }) | null>(null);
+  const [previews, setPreviews] = useState<Record<string, LinkPreview>>({});
   const [request, setRequest] = useState<{ stop: AbortController; failed?: boolean } | null>(null);
 
   // While you type, the search is still changing
@@ -121,6 +124,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
       (page) => {
         if (stop.signal.aborted) return;
         setOlder((o) => ({ filter, posts: [...(o && goesOn(o.filter) ? o.posts : []), ...page.posts], next: page.next }));
+        setPreviews((known) => ({ ...known, ...page.previews }));
         setRequest(null);
       },
       () => !stop.signal.aborted && setRequest({ stop, failed: true })
@@ -139,6 +143,7 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
       while (cursor) {
         const page: Page = await fetchPage(filter, cursor, MAX_PAGE);
         posts.push(...page.posts);
+        setPreviews((known) => ({ ...known, ...page.previews }));
         cursor = page.next;
         if ((posts.at(-1)?.createdAt ?? "") <= (latest.current.known?.posts.at(-1)?.createdAt ?? "")) break;
       }
@@ -165,6 +170,8 @@ export function useOlderPosts(query: string, repo: string | null, kind: PostKind
     status,
     load,
     refresh,
+    /** What is behind the links in them. */
+    previews,
     /** Changes with what is being looked for. */
     key,
     posts: useMemo(() => [...(known?.posts ?? []), ...board.current.dropped], [known, stream]),

@@ -66,3 +66,42 @@ export function isPrivate(ip: string): boolean {
   }
   return ((v6(ip)?.[0] ?? 0) & 0xfe00) === 0xfc00 || isLinkLocal(ip);
 }
+
+/** Ranges that are in no home and yet lead nowhere on the internet, or on to somewhere else. */
+const RESERVED_V4: [from: number[], bits: number][] = [
+  [[192, 0, 0, 0], 24],
+  [[192, 0, 2, 0], 24],
+  [[192, 88, 99, 0], 24],
+  [[198, 18, 0, 0], 15],
+  [[198, 51, 100, 0], 24],
+  [[203, 0, 113, 0], 24],
+  [[224, 0, 0, 0], 3],
+];
+const asNumber = (parts: number[]) => parts.reduce((n, part) => n * 256 + part, 0);
+
+/** Whether two addresses of the same kind start with the same so many bits. */
+export function isWithin(ip: string, other: string, bits: number): boolean {
+  const inBits = (a: string) => (v6(a)?.map((b) => b.toString(2).padStart(16, "0")) ?? v4(a)?.map((n) => n.toString(2).padStart(8, "0")))?.join("");
+  const [one, two] = [inBits(ip), inBits(other)];
+  return one !== undefined && one.length === two?.length && one.slice(0, bits) === two.slice(0, bits);
+}
+
+/** Certain to be somewhere on the internet. The other checks let through what they don't recognise, and this one doesn't. */
+export function isPublic(ip: string): boolean {
+  if (isLoopback(ip) || isUnspecified(ip) || isPrivate(ip)) return false;
+  const four = v4(ip);
+  if (four) return !RESERVED_V4.some(([from, bits]) => Math.floor(asNumber(four) / 2 ** (32 - bits)) === asNumber(from) / 2 ** (32 - bits));
+  const [first = 0, second = 0] = v6(ip) ?? [];
+  // All there is today starts with 2 or 3. In there, some pass on to IPv4 and some are only for examples
+  return (first & 0xe000) === 0x2000 && !(first === 0x2001 && (second < 0x200 || second === 0xdb8)) && first !== 0x2002 && first !== 0x3fff;
+}
+
+/** Endings that names have only at home, at work or in examples. */
+const NOT_ON_THE_INTERNET = /\.(?:local|localhost|localdomain|lan|home|internal|intranet|corp|private|arpa|test|example|invalid|onion|ts\.net)$/;
+
+/** Whether a name in an address can be one on the internet, by the look of it. */
+export function isPublicHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (host.includes(":") || v4(host)) return isPublic(reaches(host));
+  return host.includes(".") && !NOT_ON_THE_INTERNET.test(host);
+}

@@ -149,7 +149,16 @@ export function SettingsPage(props: SettingsPageProps) {
       <Computers {...computers} joinUrl={needsKey ? null : boardUrl} onRefresh={onRefresh} onOpen={onOpen} />
     ),
     advanced: (
-      <Advanced hooks={hooks} access={access} byHand={!needsKey} offersApp={offersApp} version={version} onOpen={onOpen} />
+      <Advanced
+        hooks={hooks}
+        access={access}
+        byHand={!needsKey}
+        linkPreviews={settings.linkPreviews}
+        onLinkPreviews={(linkPreviews) => void change({ linkPreviews })}
+        offersApp={offersApp}
+        version={version}
+        onOpen={onOpen}
+      />
     ),
     hooks: <Webhooks hooks={hooks} onRefresh={refresh} />,
     manual: <ByHand prompt={prompt} boardUrl={boardUrl} />,

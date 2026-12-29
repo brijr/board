@@ -22,6 +22,7 @@ import type {
 import { boardHomeDir, ownFile } from "../shared/home";
 import { webUrl } from "../shared/links";
 import { keptName } from "../shared/reserved-names";
+import type { LinkPreview } from "../shared/previews";
 import { DONE, isOwnTask, isTask } from "../shared/tasks";
 import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
@@ -64,6 +65,14 @@ export interface TaskChange {
   title?: string;
   instructions?: string;
   links?: PostLink[];
+}
+
+/** What came of asking about a link. */
+export interface PreviewFound {
+  title: string | null;
+  state?: LinkPreview["state"];
+  own?: boolean;
+  image?: { bytes: Uint8Array; info: ImageInfo } | null;
 }
 
 export interface StoredT3Node {
@@ -406,6 +415,20 @@ export class BoardDb {
         why TEXT
       );
 
+      -- What was found out about the links in updates, a row for each address, also when that was nothing.
+      -- It is there before a page is opened, so none is opened twice. Earlier versions leave this alone
+      CREATE TABLE IF NOT EXISTS link_previews (
+        url TEXT PRIMARY KEY,
+        -- The first post with it, the only one that shows the picture
+        post_id TEXT NOT NULL,
+        -- When it was last in a post
+        posted_at TEXT NOT NULL,
+        found_at TEXT,
+        title TEXT,
+        state TEXT,
+        image_id TEXT
+      );
+
       CREATE TABLE IF NOT EXISTS push_subscriptions (
         endpoint TEXT PRIMARY KEY,
         p256dh TEXT NOT NULL,
@@ -501,6 +524,8 @@ export class BoardDb {
       `ALTER TABLE posts ADD COLUMN key_id TEXT;`,
       `ALTER TABLE posts ADD COLUMN links_json TEXT;`,
       `ALTER TABLE replies ADD COLUMN dismissed INTEGER;`,
+      // 1 for a repo the human can write to. NULL for any other, and when that isn't known
+      `ALTER TABLE link_previews ADD COLUMN own INTEGER;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -2627,8 +2652,8 @@ export class BoardDb {
   }
 
   /**
-   * Deletes stored images that are no longer referenced by any unresolved or recent post, and
-   * weren't sent to a thread lately, while sparing freshly uploaded images within the orphan grace window.
+   * Deletes stored images that are no longer referenced by any unresolved or recent post or a recent
+   * link in one, and weren't sent to a thread lately, while sparing freshly uploaded images within the orphan grace window.
    */
   pruneOldImages(olderThanDays = 30, orphanGraceHours = 24, now = new Date()): number {
     const cutoff = new Date(now.getTime() - olderThanDays * 24 * 3_600_000).toISOString();
@@ -2647,6 +2672,8 @@ export class BoardDb {
         if (img?.id) keepIds.add(img.id);
       }
     }
+    const previews = this.db.query(`SELECT image_id FROM link_previews WHERE image_id IS NOT NULL AND found_at >= ?1`).all(cutoff);
+    for (const { image_id } of previews as { image_id: string }[]) keepIds.add(image_id);
 
     const pruned = this.db
       .query(
@@ -2659,6 +2686,82 @@ export class BoardDb {
       .all(orphanCutoff, JSON.stringify([...keepIds]), cutoff) as StoredImage[];
     for (const image of pruned) this.imageFiles?.remove(image);
     return pruned.length;
+  }
+
+  /** Notes a link that came in with a post. Whether it is the first time it is here. */
+  notePreview(url: string, postId: string): boolean {
+    const now = new Date().toISOString();
+    const isNew = this.db.query(`INSERT OR IGNORE INTO link_previews (url, post_id, posted_at) VALUES (?1, ?2, ?3)`).run(url, postId, now).changes > 0;
+    if (!isNew) {
+      // A monitor's last post is gone once its next one is here
+      this.db
+        .query(
+          `UPDATE link_previews SET posted_at = ?3,
+             post_id = CASE WHEN EXISTS (SELECT 1 FROM posts WHERE id = post_id) THEN post_id ELSE ?2 END
+           WHERE url = ?1`
+        )
+        .run(url, postId, now);
+    }
+    return isNew;
+  }
+
+  /** Whether that is news. */
+  savePreview(url: string, { title, state = null, own, image }: PreviewFound): boolean {
+    const imageId = image ? this.saveImage(image.bytes, image.info).id : null;
+    // The same picture under every page of a site says nothing about any of them
+    const isUsed = imageId && this.db.query(`SELECT 1 FROM link_previews WHERE image_id = ?1 AND url <> ?2`).get(imageId, url);
+    const { changes } = this.db
+      .query(
+        `UPDATE link_previews SET found_at = ?2, title = ?3, state = ?4, image_id = ?5, own = ?6
+         WHERE url = ?1 AND (found_at IS NULL OR title IS NOT ?3 OR state IS NOT ?4 OR own IS NOT ?6)`
+      )
+      .run(url, new Date().toISOString(), title, state, isUsed ? null : imageId, own ? 1 : null);
+    return changes > 0;
+  }
+
+  /** The human can't get at it any more, as far as GitHub says. What it was called stays. Whether that is news. */
+  disownPreview(url: string): boolean {
+    return this.db.query(`UPDATE link_previews SET own = NULL WHERE url = ?1 AND own IS NOT NULL`).run(url).changes > 0;
+  }
+
+  /** Links to something that was open when last seen, or that nothing is known about yet though they came in lately. */
+  openPreviews(postedSince: string, askedSince: string): string[] {
+    return (
+      this.db
+        .query(
+          `SELECT url FROM link_previews
+           WHERE (state IN ('open', 'draft') AND posted_at >= ?1) OR (found_at IS NULL AND posted_at >= ?2)
+           ORDER BY posted_at DESC LIMIT 300`
+        )
+        .all(postedSince, askedSince) as { url: string }[]
+    ).map(({ url }) => url);
+  }
+
+  /** What is known about these links, by address. */
+  linkPreviews(urls: string[]): Record<string, LinkPreview> {
+    if (urls.length === 0) return {};
+    const rows = this.db
+      .query(
+        `SELECT p.url, p.post_id, p.title, p.state, p.own, i.id AS image, i.width, i.height
+         FROM link_previews p LEFT JOIN images i ON i.id = p.image_id
+         WHERE p.found_at IS NOT NULL AND p.url IN (SELECT value FROM json_each(?1))`
+      )
+      .all(JSON.stringify([...new Set(urls)])) as {
+      url: string;
+      post_id: string;
+      title: string | null;
+      state: LinkPreview["state"];
+      own: number | null;
+      image: string | null;
+      width: number;
+      height: number;
+    }[];
+    return Object.fromEntries(
+      rows.map(({ url, post_id, title, state, own, image, width, height }) => [
+        url,
+        { postId: post_id, title, state, own: own === 1, image: image ? { id: image, width, height } : null },
+      ])
+    );
   }
 
   /** Internal server-only lookup for a post's optional per-post webhook callback. */

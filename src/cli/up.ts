@@ -242,6 +242,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     notifyMacos: flags.notify,
     scopedListeners: configuredScopes,
     push: { apple: loadAppleKey() },
+    previews: {},
   });
 
   for (const name of names) running.names.add(name);

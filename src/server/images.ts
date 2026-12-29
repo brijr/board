@@ -62,3 +62,24 @@ export function sniffImage(b: Uint8Array): ImageInfo | null {
 function sized(mime: ImageInfo["mime"], width: number, height: number): ImageInfo | null {
   return width > 0 && height > 0 && width <= 30000 && height <= 30000 ? { mime, width, height } : null;
 }
+
+/** One that comes in more layers than this was made to keep a computer busy. Real ones have about ten. */
+const MAX_PASSES = 20;
+
+/** Whether a JPEG has the whole picture gone over far more often than any program that saves one does. */
+export function hasTooManyPasses(b: Uint8Array): boolean {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return false;
+  let passes = 0;
+  for (let at = 2; at + 3 < b.length; ) {
+    // Between two parts comes the picture itself. What starts with these has nothing that says how long it is
+    if (b[at] !== 0xff || b[at + 1]! <= 1 || b[at + 1] === 0xff || (b[at + 1]! >= 0xd0 && b[at + 1]! <= 0xd7)) {
+      at = b.indexOf(0xff, at + 1);
+      if (at < 0) break;
+      continue;
+    }
+    if (b[at + 1] === 0xd9) break;
+    if (b[at + 1] === 0xda && ++passes > MAX_PASSES) return true;
+    at += 2 + ((b[at + 2]! << 8) | b[at + 3]!);
+  }
+  return false;
+}

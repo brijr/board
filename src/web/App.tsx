@@ -9,6 +9,7 @@ import { useOlderPosts, withOlder } from "./feed";
 import { type BoardCopy, copyBoard, keepsHistory, slidePages, useSwipeBack } from "./back";
 import { alertText, type AlertText } from "../shared/alert";
 import { kindOf, type PostKind } from "../shared/kinds";
+import type { LinkPreview } from "../shared/previews";
 import { MAX_SEARCH, searchWords } from "../shared/search";
 import { isTask, lastWord, STILL_NEEDED } from "../shared/tasks";
 import { askToSignIn, checkSignedIn } from "./access";
@@ -16,6 +17,7 @@ import { errorText } from "./api";
 import type { Outgoing } from "./drafts";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
 import { addNotice, say, seeLost } from "./notices";
+import { PreviewsContext } from "./previews";
 import { type Tab, tabTap, TABS } from "./tabs";
 import { isTaskAction, lastFromAgents, newTasks, taskList } from "./taskList";
 import { readTheme } from "./theme";
@@ -664,6 +666,12 @@ export function App() {
   // The state saved from last time is cut short, so it can't say where older posts start
   const live = state !== initialCachedState;
   const older = useOlderPosts(searchQuery, activeRepo, kind, live ? (state?.stream ?? null) : null, !scrolled && !page);
+  // A post can drop off the end of the board while you are reading there, and its link with it
+  const linksSeen = useRef<Record<string, LinkPreview>>({});
+  const previews = useMemo(() => {
+    const found = state?.settings?.linkPreviews === false ? {} : (linksSeen.current = { ...linksSeen.current, ...older.previews, ...state?.previews });
+    return { boardUrl: state?.boardUrl, found };
+  }, [state?.previews, state?.settings?.linkPreviews, state?.boardUrl, older.previews]);
   olderRef.current = (changed) => {
     if (older.posts.some((p) => p.id === changed)) void older.refresh();
   };
@@ -1285,6 +1293,7 @@ export function App() {
         )
       ) : (
         <ProjectIconsContext.Provider value={projectIcons}>
+        <PreviewsContext.Provider value={previews}>
         <WaitingContext.Provider value={needsYouCount}>
         <BoardMotion known={known} scope={`${activeRepo} ${kind} ${page}`} onMissed={showMissed}>
           {page === "settings" && state ? (
@@ -1448,6 +1457,7 @@ export function App() {
           )}
         </BoardMotion>
         </WaitingContext.Provider>
+        </PreviewsContext.Provider>
         </ProjectIconsContext.Provider>
       )}
       </main>

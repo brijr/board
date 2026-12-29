@@ -147,7 +147,8 @@ export async function handleApiRequest(
   const effectiveMcpUrl = `${effectiveBoardUrl}/mcp`;
   const isAgent = who?.kind === "agent";
   const mayRead = (post: Post) => (!scope || scope.policy.allowsPost(post)) && !(isAgent && isOwnTask(post));
-  const stateFor = (state: BoardState) => (isAgent ? withoutOwn(state) : state);
+  const onPage = !scope && writtenInBrowser(req);
+  const stateFor = (state: BoardState) => (isAgent ? withoutOwn(state) : onPage ? hub.forPage(state) : state);
 
   if (pathname === "/api/health" && req.method === "GET") {
     return json({
@@ -229,7 +230,7 @@ export async function handleApiRequest(
     const kind = POST_KINDS.find((k) => k === q("kind"));
     if (q("kind") && !kind) return badRequest(`\`kind\` must be one of: ${POST_KINDS.join(", ")}.`);
     const page = hub.posts({ q: query, repo: q("repo"), kind, limit: Number(q("limit")) || undefined, cursor }, scope);
-    return json({ ...page, posts: page.posts.filter(mayRead) });
+    return json({ ...page, posts: page.posts.filter(mayRead), ...(onPage && { previews: hub.previewsFor(page.posts) }) });
   }
 
   // The same plain-text summary MCP agents get from board_read
@@ -414,8 +415,11 @@ export async function handleApiRequest(
       return json({ error: "Only the human can change this, from the board itself." }, 403);
     }
     const body = await readJson<Record<string, unknown>>(req);
-    const { agentsWake, whenBusy, quietHours } = body ?? {};
-    if (whenBusy === undefined && quietHours === undefined && typeof agentsWake !== "boolean") {
+    const { agentsWake, whenBusy, quietHours, linkPreviews } = body ?? {};
+    if (linkPreviews !== undefined && typeof linkPreviews !== "boolean") {
+      return badRequest("Body: `linkPreviews` must be true or false.");
+    }
+    if (whenBusy === undefined && quietHours === undefined && linkPreviews === undefined && typeof agentsWake !== "boolean") {
       return badRequest("Body: `agentsWake` must be true or false.");
     }
     if (quietHours !== undefined) {
@@ -428,6 +432,7 @@ export async function handleApiRequest(
       hub.setWhenBusy(whenBusy);
     }
     if (typeof agentsWake === "boolean") hub.setAgentsWake(agentsWake);
+    if (linkPreviews !== undefined) hub.setLinkPreviews(linkPreviews);
     return json(hub.settings());
   }
 

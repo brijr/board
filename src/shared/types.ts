@@ -1,4 +1,5 @@
 import type { AlwaysKind, AlwaysRule } from "./always";
+import type { LinkPreview } from "./previews";
 
 /** How many of the latest posts the board carries. Older ones are fetched when they are needed. */
 export const STREAM_LIMIT = 60;
@@ -445,6 +446,8 @@ export interface BoardState {
   alwaysYes?: AlwaysRule[];
   /** What the human decided for the whole board. Primary board only. */
   settings?: BoardSettings;
+  /** What is behind the links in `stream`, by address. Not for agents. */
+  previews?: Record<string, LinkPreview>;
 }
 
 export interface BoardSettings {
@@ -454,6 +457,8 @@ export interface BoardSettings {
   whenBusy: "wait" | "now";
   /** Missing from a board that doesn't have them yet. */
   quietHours?: QuietHours;
+  /** Whether the board finds out what is behind the links in updates. Missing from a board that can't yet. */
+  linkPreviews?: boolean;
 }
 
 /** When nothing buzzes but what is urgent, every day between two times. */
