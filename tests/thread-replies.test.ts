@@ -636,6 +636,111 @@ test("a scoped board stays closed both ways", async () => {
   expect((await b.http("POST", `${b.work}/api/posts/${secret}/replies`, { author: "mate", message: "Let me in" })).status).toBe(404);
 });
 
+// ---- Tasks
+
+test("what you tap on a task is for the agent that left it, and what you write there is for everyone in it", async () => {
+  const b = start();
+  const hook = receiver();
+  await b.optIn("watcher", hook.url, ALL, { secret: hook.secret });
+  for (const name of ["lead", "builder"]) b.agent(name);
+  const id = (await b.http("POST", "/api/tasks", { agent: "lead", host: "studio", repo: "shop", title: "Sign the lease", threadId: "t-lead" })).json.id;
+  await b.reply(id, "builder", "It is on page 3");
+  await b.until(() => b.to("lead").length === 1);
+  await b.reply(id, "watcher", "And on page 9");
+  await b.until(() => b.to("lead").length === 2 && b.to("builder").length === 1);
+  b.sent.length = hook.got.length = 0;
+
+  let key = 0;
+  const tap = (message: string, resolve: boolean) =>
+    b.http("POST", `/api/posts/${id}/replies`, { message, resolve, author: "you", source: "human" }, { origin: b.base });
+  const reopen = () => b.http("POST", `/api/tasks/${id}/reopen`, { key: `k${String(++key).padStart(20, "0")}` }, { origin: b.base });
+  const taps: [string, () => Promise<{ status: number }>][] = [
+    ["Still needed?", () => tap("Still needed?", false)],
+    ["Done", () => tap("Done", true)],
+    ["Not done yet", reopen],
+    ["You do it", () => tap("You do it", true)],
+  ];
+  for (const [words, go] of taps) {
+    expect((await go()).status).toBeLessThan(300);
+    expect(b.waiting()).toEqual([]);
+    await b.until(() => b.to("lead").some((m) => m.includes(words)));
+  }
+  await Bun.sleep(QUIET);
+  expect(b.to("lead")).toHaveLength(4);
+  expect(b.to("builder")).toEqual([]);
+  expect(hook.got).toEqual([]);
+
+  await reopen();
+  expect((await tap("Which page was it?", false)).status).toBe(201);
+  await b.until(() => b.to("builder").length === 1 && hook.got.length === 1);
+  expect(b.to("builder")[0]).toContain("The human answered lead's post, not you.");
+  expect(b.to("builder")[0]).not.toMatch(/Done|You do it|Still needed/);
+});
+
+test("an agent that takes back or finishes its own task wakes nobody", async () => {
+  const b = start();
+  for (const name of ["lead", "builder"]) b.agent(name);
+  const add = async (title: string) => {
+    const id = (await b.http("POST", "/api/tasks", { agent: "lead", host: "studio", repo: "shop", title, threadId: "t-lead" })).json.id as string;
+    await b.reply(id, "builder", "I need this too");
+    await b.until(() => b.to("lead").some((m) => m.includes(title)));
+    return id;
+  };
+  const ids = [await add("First"), await add("Second"), await add("Third"), await add("Fourth")];
+  b.sent.length = 0;
+  await b.http("POST", `/api/tasks/${ids[0]}/withdraw`, { agent: "lead" });
+  await b.http("POST", `/api/tasks/${ids[1]}/done`, { agent: "lead" });
+  await b.mcp("board_task", { action: "withdraw", task_id: ids[2], agent: "lead" });
+  await b.reply(ids[3]!, "lead", "Found it myself", { resolve: true });
+  expect(ids.map((id) => b.post(id).resolvedBy)).toEqual(ids.map(() => "lead"));
+  await Bun.sleep(QUIET);
+  expect(b.sent).toEqual([]);
+  expect(b.waiting()).toEqual([]);
+});
+
+test("the human's own tasks wake nobody, whatever happens to them", async () => {
+  const b = start();
+  const hook = receiver();
+  await b.optIn("watcher", hook.url, ALL, { secret: hook.secret });
+  for (const name of ["lead", "builder"]) b.agent(name);
+  const human = { origin: b.base };
+  const key = "own0000000000000000000";
+  const id = (await b.http("POST", "/api/tasks", { title: "Water the plants", key }, human)).json.id;
+  for (const name of ["lead", "watcher"]) {
+    expect(await b.reply(id, name, "Let me help")).toContain("not found");
+    // From before nobody could
+    b.db.createReply({ postId: id, author: name, message: "Wrote here before", source: "http" });
+  }
+  const send = (method: string, path: string, body = {}) => b.http(method, `/api/tasks/${id}${path}`, { key: `x${key}${path.slice(1)}`, ...body }, human);
+  await b.http("POST", `/api/posts/${id}/replies`, { message: "Done", resolve: true, author: "you", source: "human" }, human);
+  await send("POST", "/reopen");
+  await b.http("POST", `/api/posts/${id}/replies`, { message: "Only the big ones", author: "you", source: "human" }, human);
+  await send("PATCH", "", { title: "Water the big plants" });
+  expect(b.post(id)).toMatchObject({ message: "Water the big plants", resolvedAt: null });
+  await b.http("DELETE", `/api/tasks/${id}`, { key: `del${key}` }, human);
+  expect(b.post(id)).toBeNull();
+  await Bun.sleep(QUIET);
+  expect(b.sent).toEqual([]);
+  expect(b.waiting()).toEqual([]);
+  expect(hook.got).toEqual([]);
+});
+
+test("an agent that looked at its tasks isn't woken for what was written on them", async () => {
+  const b = start({ deliveryGraceMs: 60 });
+  for (const name of ["lead", "builder"]) b.agent(name);
+  const id = (await b.http("POST", "/api/tasks", { agent: "lead", host: "studio", repo: "shop", title: "Sign the lease", threadId: "t-lead" })).json.id;
+  const reads: [string, () => Promise<unknown>][] = [
+    ["board_task", () => b.mcp("board_task", { action: "list", agent: "lead" })],
+    ["/api/tasks", () => b.http("GET", "/api/tasks?agent=lead")],
+  ];
+  for (const [how, read] of reads) {
+    await b.reply(id, "builder", `before ${how}`);
+    expect(b.waiting()).toHaveLength(1);
+    await read();
+    expect([how, b.waiting().length]).toEqual([how, 0]);
+  }
+});
+
 // ---- Same rules as handoffs
 
 test("who can't be woken, and why, in one line for whoever replied", async () => {

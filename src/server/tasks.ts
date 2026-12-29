@@ -89,8 +89,8 @@ export function ownTask(hub: BoardHub, by: TaskAgent, id: string): { post: Post 
 }
 
 /** Its agent did it after all, or no longer needs it. One the human closed first stays as they left it. */
-export function closeTask(hub: BoardHub, post: Post, how: "done" | "withdraw", agent: string, source: PostSource): Post {
+export function closeTask(hub: BoardHub, post: Post, how: "done" | "withdraw", { agent, scope }: TaskAgent, source: PostSource): Post {
   if (post.resolvedAt) return post;
   if (how === "withdraw") return hub.resolvePost(post.id, agent) ?? post;
-  return hub.createReply({ postId: post.id, message: DONE, author: agent, source, resolve: true })?.post ?? post;
+  return hub.createReply({ postId: post.id, message: DONE, author: agent, source, resolve: true }, false, undefined, scope)?.post ?? post;
 }

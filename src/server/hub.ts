@@ -2,7 +2,7 @@ import { ALWAYS_AUTHOR, alwaysKind, isAlwaysYes, mustAsk, type AlwaysKind } from
 import type { AccessKind } from "../shared/access";
 import type { PostKind } from "../shared/kinds";
 import { searchWords } from "../shared/search";
-import { DONE, isOwnTask, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
+import { DONE, isOwnTask, isTap, lastWord, NOT_DONE, STILL_NEEDED, YOU_DO_IT } from "../shared/tasks";
 import { STREAM_LIMIT } from "../shared/types";
 import type {
   AgentEvent,
@@ -1084,6 +1084,7 @@ export class BoardHub {
     reply: Reply,
     ctx: { byHuman: boolean; resolve: boolean; scope?: ScopeContext }
   ): string | null {
+    if (isOwnTask(post) || isTap(post, reply)) return null;
     const { byHuman } = ctx;
     const closing = !byHuman && isClosingNote(was, reply.author, ctx.resolve);
     const others = participants(post, this.db.takenBy(post.id)).filter(

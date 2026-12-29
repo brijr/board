@@ -19,6 +19,11 @@ export const YOU_DO_IT = "You do it";
 export const STILL_NEEDED = "Still needed?";
 /** They took back that it was done, and it is on their list again. */
 export const NOT_DONE = "Not done yet";
+const TAPS = new Set([DONE, YOU_DO_IT, STILL_NEEDED, NOT_DONE]);
+
+/** Whether the human said this with a tap on the task. That is for whoever left it, and nobody else in its thread. */
+export const isTap = (p: Pick<Post, "state" | "deferred">, { source, message }: Pick<Reply, "source" | "message">): boolean =>
+  isTask(p) && (source === "human" || source === "cli") && TAPS.has(message);
 
 /** Whether a closed task was done, by the human or by the agent that left it. Otherwise it was taken back. */
 export function wasDone({ agent, resolvedAt, resolvedBy, replies }: Pick<Post, "agent" | "resolvedAt" | "resolvedBy" | "replies">): boolean {

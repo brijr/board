@@ -623,6 +623,7 @@ export async function handleApiRequest(
     const seen = fromBrowser(req) ? [] : pickedUpByTasks(hub, agent, tasks, scope);
     const items = tasks.map(taskItem);
     hub.pickedUp(seen);
+    if (!fromBrowser(req)) hub.sawReplies(agent, (r) => tasks.some((p) => p.id === r.postId));
     return json({ tasks: items });
   }
 
@@ -668,9 +669,10 @@ export async function handleApiRequest(
     if (!checked.ok) return badRequest(checked.error);
     const agent = agentName(checked.value.agent);
     if (!agent) return badRequest("Body: `agent` must be your agent name.");
-    const found = ownTask(hub, { agent, who, scope }, decodeURIComponent(closeMatch[1]!));
+    const by = { agent, who, scope };
+    const found = ownTask(hub, by, decodeURIComponent(closeMatch[1]!));
     if ("error" in found) return json({ error: found.error }, found.status);
-    return json(taskItem(closeTask(hub, found.post, doneMatch ? "done" : "withdraw", agent, "http")));
+    return json(taskItem(closeTask(hub, found.post, doneMatch ? "done" : "withdraw", by, "http")));
   }
 
   const reopenMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/reopen$/);

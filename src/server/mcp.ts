@@ -584,7 +584,7 @@ const TOOL_ARGS = {
 } as const;
 
 /** What each tool calls the agent that uses it. */
-const READER: Record<string, string> = { board_read: "for", board_ask: "agent", board_post: "agent", board_reply: "author" };
+const READER: Record<string, string> = { board_read: "for", board_ask: "agent", board_post: "agent", board_task: "agent", board_reply: "author" };
 
 async function callTool(
   hub: BoardHub,
@@ -751,7 +751,7 @@ async function callTool(
     if ("error" in found) return fail(`board_task: ${found.error}`);
     const { post } = found;
     if (post.resolvedAt) return ok(`"${post.message}" was already ${taskItem(post).status === "done" ? "done" : "closed"} ${ago(post.resolvedAt)}.`);
-    closeTask(hub, post, action === "done" ? "done" : "withdraw", by.agent, "mcp");
+    closeTask(hub, post, action === "done" ? "done" : "withdraw", by, "mcp");
     return ok(action === "done" ? `"${post.message}" is checked off on their list.` : `"${post.message}" is off their list.`);
   }
 
