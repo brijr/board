@@ -2,7 +2,8 @@
  * Web Push, so a question reaches a phone while Board is closed. Implements
  * RFC 8291 (encryption) and RFC 8292 (VAPID) on WebCrypto; only the phone can
  * read a message, not the push service that carries it. The iPhone app gets the
- * same, scrambled the same way, from Apple.
+ * same, scrambled the same way, from Apple: straight from here with a key of
+ * your own, or else through Board's own service.
  */
 import { alertAnswers, alertText, type AlertAnswers, type AlertText } from "../shared/alert";
 import { type AppleKey, applePayload, fits, signedToken, SUMMARY_TTL_SECONDS, TTL_SECONDS } from "../shared/apple";
@@ -11,6 +12,7 @@ import type { NeedsYouItem } from "../shared/types";
 import { ApplePush, PRODUCTION, refusesKey, SANDBOX } from "./apple";
 import type { BoardDb, PushSubscriptionKeys } from "./db";
 import type { Reach } from "./quiet";
+import { Relay } from "./relay";
 
 export interface PushOptions {
   /** Which push services to send to (default: the browsers' own). */
@@ -21,6 +23,10 @@ export interface PushOptions {
   apple?: AppleKey;
   /** Apple's servers, for phones with a released app and for those with one straight from Xcode. */
   appleServers?: [string, string];
+  /** The service that sends to the app from TestFlight, by its address. Left out, nothing goes there. */
+  relay?: string;
+  /** When to try that service again, after it was down or too slow. */
+  againMs?: number[];
   /** How long to wait for more answers before the app is told that questions have closed. */
   tidyMs?: number;
 }
@@ -55,6 +61,8 @@ interface Heard {
   detail: string;
   /** Nothing sent there will ever arrive. */
   gone: boolean;
+  /** Whose word that is, when it isn't the server this was sent to. */
+  from?: string;
 }
 
 interface Refusal {
@@ -69,9 +77,13 @@ const DEFAULT_CONTACT = "mailto:push@example.com";
 const SUMMARY = "quiet-hours";
 const VAPID_KEY = "vapid";
 const TIDY_MS = 5_000;
+const AGAIN_MS = [10_000, 60_000, 5 * 60_000];
 /** An iPhone app is known by what Apple calls its phone. */
 const APP = "apple:";
 const APP_ENDPOINT = /^apple:[0-9a-f]{64,200}$/;
+/** Or by the pass it got from the service, which doesn't tell a board what Apple calls it. */
+const PASS = "relay:";
+const PASS_ENDPOINT = /^relay:[\w-]{40,400}$/;
 const BUNDLE_ID = /^[A-Za-z0-9.-]{1,155}$/;
 
 const utf8 = new TextEncoder();
@@ -151,6 +163,10 @@ export class PushSender {
   private vapid: Promise<{ privateKey: CryptoKey; publicKey: string }> | null = null;
   private apple: ApplePush | null;
   private appleServers: [string, string];
+  private relay: Relay | null;
+  private againMs: number[];
+  /** What the service couldn't take, by phone and question. */
+  private waitingToGo = new Map<string, ReturnType<typeof setTimeout>>();
   private tidyMs: number;
   private tidying: ReturnType<typeof setTimeout> | undefined;
   private waiting: Waiting = { count: 0, open: [] };
@@ -164,6 +180,8 @@ export class PushSender {
     this.contact = opts.contact ?? setting("PUSH_CONTACT") ?? DEFAULT_CONTACT;
     this.apple = opts.apple ? new ApplePush(opts.apple) : null;
     this.appleServers = opts.appleServers ?? [PRODUCTION, SANDBOX];
+    this.relay = opts.relay ? new Relay(opts.relay) : null;
+    this.againMs = opts.againMs ?? AGAIN_MS;
     this.tidyMs = opts.tidyMs ?? TIDY_MS;
   }
 
@@ -188,9 +206,14 @@ export class PushSender {
     return (await this.keys()).publicKey;
   }
 
-  /** Whether the iPhone app can get anything from here. */
+  /** Whether there is a key here for an iPhone app that somebody built and signed themselves. */
   get reachesApp(): boolean {
     return this.apple !== null;
+  }
+
+  /** Where the app from TestFlight gets a pass for this board, or null when this board doesn't send that way. */
+  get relayAddress(): string | null {
+    return this.relay?.address ?? null;
   }
 
   /**
@@ -204,8 +227,10 @@ export class PushSender {
       showQuestion?: unknown;
       topic?: unknown;
     };
-    const app = typeof endpoint === "string" && APP_ENDPOINT.test(endpoint);
-    if (app && !this.apple) return "This board has no key from Apple yet. Its README says how to give it one.";
+    const passed = typeof endpoint === "string" && PASS_ENDPOINT.test(endpoint);
+    const app = passed || (typeof endpoint === "string" && APP_ENDPOINT.test(endpoint));
+    if (passed && !this.relay) return "This board doesn't send through board.systems. Its README says how to turn that on.";
+    if (app && !passed && !this.apple) return "This board has no key from Apple yet. Its README says how to give it one.";
     if (app && (typeof topic !== "string" || !BUNDLE_ID.test(topic))) return "`topic` must be the app's bundle ID.";
     if (!app && (typeof endpoint !== "string" || endpoint.length > 2048 || !this.allowed(endpoint))) {
       return "`endpoint` must be a browser push service.";
@@ -236,41 +261,53 @@ export class PushSender {
     return (await this.send(sub, { title: "Board", body: "Alerts work on this device." }, "test"))?.why ?? null;
   }
 
-  /** `waiting` is every question that waits, this one included. Says whether trying again could reach more. */
-  alert(item: NeedsYouItem, waiting: NeedsYouItem[], reach?: Reach): Promise<boolean> {
+  /**
+   * `waiting` is every question that waits, this one included. Says whether trying again could reach more. With `reach`
+   * that is up to the caller. Without, the service gets a few more tries, except while it `wantsQuiet` by then.
+   */
+  async alert(item: NeedsYouItem, waiting: NeedsYouItem[], reach?: Reach, wantsQuiet = () => false): Promise<boolean> {
     const { count, open } = waitingNow(waiting);
     const message = (sub: PushSubscriptionKeys) =>
       isApp(sub)
         ? { ...appQuestion(item, sub.showQuestion), count, open }
         : { ...alertText(item, sub.showQuestion), item: item.id, count };
-    return this.sendAll(message, item.id, reach);
+    const missed = await this.sendAll(message, item.id, reach);
+    const tag = tagOf(item.id);
+    for (const sub of reach ? [] : missed) {
+      if (!sub.endpoint.startsWith(PASS)) continue;
+      const now = (phone: PushSubscriptionKeys) =>
+        this.waiting.open.includes(tag) ? { ...appQuestion(item, phone.showQuestion), ...this.waiting } : null;
+      this.sendAgain(sub, tag, item.id, now, wantsQuiet);
+    }
+    return missed.length > 0;
   }
 
   /** Several questions in one. A tap opens the first of them. */
-  summary(text: AlertText, first: NeedsYouItem, waiting: NeedsYouItem[], reach: Reach): Promise<boolean> {
+  async summary(text: AlertText, first: NeedsYouItem, waiting: NeedsYouItem[], reach: Reach): Promise<boolean> {
     const { count, open } = waitingNow(waiting);
     // Without a tag, which is what the app goes by to show a question and to take it away again
     const words = { ...text, item: first.id, count };
-    return this.sendAll((sub) => (isApp(sub) ? { ...words, answers: null, open } : words), SUMMARY, reach);
+    const missed = await this.sendAll((sub) => (isApp(sub) ? { ...words, answers: null, open } : words), SUMMARY, reach);
+    return missed.length > 0;
   }
 
-  /** Reaches each device once. Says whether trying again could reach more. */
+  /** Reaches each device once. Returns those that it didn't, where trying again may well work. */
   private async sendAll(
     message: (sub: PushSubscriptionKeys) => PushMessage | AppMessage,
     alertKey: string,
     { told, heard }: Reach = { told: [], heard: () => {} }
-  ): Promise<boolean> {
+  ): Promise<PushSubscriptionKeys[]> {
     const deviceOf = (sub: PushSubscriptionKeys) => tagOf(sub.device ?? sub.endpoint);
-    const subs = this.db.listPushSubscriptions().filter((sub) => !told.includes(deviceOf(sub)));
+    const subs = this.subscriptions().filter((sub) => !told.includes(deviceOf(sub)));
     // This says it too
     if (told.length === 0) clearTimeout(this.tidying);
 
     const has = new Set<string>();
-    const missed = new Set<string>();
+    const missed = new Set<PushSubscriptionKeys>();
     const send = async (sub: PushSubscriptionKeys): Promise<boolean> => {
       const refused = await this.send(sub, message(sub), alertKey);
       const device = deviceOf(sub);
-      if (refused?.passes) missed.add(device);
+      if (refused?.passes) missed.add(sub);
       if (refused) return false;
       if (!has.has(device)) heard(device);
       has.add(device);
@@ -282,12 +319,12 @@ export class PushSender {
       if (!isApp(sub) && !(await inApp.get(deviceOf(sub)))) await send(sub);
     });
     await Promise.all([...inApp.values(), ...inBrowsers]);
-    return [...missed].some((device) => !has.has(device));
+    return [...missed].filter((sub) => !has.has(deviceOf(sub)));
   }
 
   /** Tells every device but `not` something that isn't a question from an agent, at once. Whoever calls it minds the quiet hours. */
   async tell(message: Pick<PushMessage, "title" | "body" | "item">, not?: string): Promise<void> {
-    const subs = this.db.listPushSubscriptions().filter((sub) => !not || sub.device !== not);
+    const subs = this.subscriptions().filter((sub) => !not || sub.device !== not);
     const inApp = subs.filter(isApp).map((sub) => ({ device: sub.device, went: this.send(sub, message).then((refused) => refused === null) }));
     const inBrowsers = subs.map(async (sub) => {
       if (isApp(sub)) return;
@@ -307,10 +344,15 @@ export class PushSender {
     this.waiting = waitingNow(items);
     const open = new Set(this.waiting.open);
     const same = !more && before.every((tag) => open.has(tag));
-    if (!this.apple || same || !this.db.listPushSubscriptions().some(isApp)) return;
+    const phones = () => this.subscriptions().filter(isApp);
+    if ((!this.apple && !this.relay) || same || phones().length === 0) return;
     clearTimeout(this.tidying);
     this.tidying = setTimeout(() => {
-      for (const sub of this.db.listPushSubscriptions().filter(isApp)) void this.send(sub, this.waiting);
+      for (const sub of phones()) {
+        void this.send(sub, this.waiting).then((refused) => {
+          if (refused?.passes && sub.endpoint.startsWith(PASS)) this.sendAgain(sub, TIDY, null, () => this.waiting);
+        });
+      }
     }, this.tidyMs);
     this.tidying.unref?.();
   }
@@ -318,6 +360,43 @@ export class PushSender {
   stop(): void {
     this.stopped = true;
     clearTimeout(this.tidying);
+    for (const timer of this.waitingToGo.values()) clearTimeout(timer);
+    this.waitingToGo.clear();
+  }
+
+  /** Everybody who can be reached: a phone that came in through the service can't be while that is turned off. */
+  private subscriptions(): PushSubscriptionKeys[] {
+    return this.db.listPushSubscriptions().filter((sub) => this.relay !== null || !sub.endpoint.startsWith(PASS));
+  }
+
+  /**
+   * Tries the service a few more times. `message` is made anew each time, and null once it is of no use. While
+   * somebody `wantsQuiet` it waits, and looks again as often as at the end.
+   */
+  private sendAgain(
+    sub: PushSubscriptionKeys,
+    name: string,
+    alertKey: string | null,
+    message: (sub: PushSubscriptionKeys) => AppMessage | null,
+    wantsQuiet = () => false,
+    tries = 0
+  ): void {
+    const wait = this.againMs[tries];
+    if (wait === undefined || this.stopped) return;
+    const key = `${sub.p256dh} ${name}`;
+    clearTimeout(this.waitingToGo.get(key));
+    const timer = setTimeout(async () => {
+      this.waitingToGo.delete(key);
+      // The phone may have a new pass by now, or be gone
+      const now = this.subscriptions().find((s) => isApp(s) && s.p256dh === sub.p256dh);
+      const fresh = now ? message(now) : null;
+      if (!now || !fresh) return;
+      if (wantsQuiet()) return this.sendAgain(now, name, alertKey, message, wantsQuiet, this.againMs.length - 1);
+      const refused = await this.send(now, fresh, alertKey);
+      if (refused?.passes) this.sendAgain(now, name, alertKey, message, wantsQuiet, tries + 1);
+    }, wait);
+    timer.unref?.();
+    this.waitingToGo.set(key, timer);
   }
 
   private allowed(endpoint: string): boolean {
@@ -328,14 +407,15 @@ export class PushSender {
     }
   }
 
-  /** Returns why it didn't go out, or null when it did. */
   private async send(
     sub: PushSubscriptionKeys,
     message: PushMessage | AppMessage,
     alertKey: string | null = null
   ): Promise<Refusal | null> {
     const app = isApp(sub);
-    const endpointHost = app ? new URL(PRODUCTION).hostname : URL.canParse(sub.endpoint) ? new URL(sub.endpoint).hostname : "invalid";
+    const relay = sub.endpoint.startsWith(PASS) ? this.relay : null;
+    const endpointHost =
+      relay?.host ?? (app ? new URL(PRODUCTION).hostname : URL.canParse(sub.endpoint) ? new URL(sub.endpoint).hostname : "invalid");
     const log = (status: number | null, error: string | null) => {
       // One that was still on its way when the board stopped can't be written down any more
       if (this.stopped) return;
@@ -347,7 +427,11 @@ export class PushSender {
     }
     const how = alertKey === SUMMARY ? { name: SUMMARY, ttl: SUMMARY_TTL_SECONDS } : { ttl: TTL_SECONDS };
     try {
-      const { status, detail, gone } = await (app ? this.toApp(sub, message, how) : this.toBrowser(sub, message as PushMessage, how.ttl));
+      const { status, detail, gone, from } = await (relay
+        ? this.throughRelay(relay, sub, message, how)
+        : app
+          ? this.toApp(sub, message, how)
+          : this.toBrowser(sub, message as PushMessage, how.ttl));
       if (status >= 200 && status < 300) {
         log(status, null);
         return null;
@@ -358,13 +442,13 @@ export class PushSender {
         return { why: "This device's subscription expired. Turn alerts off and on again.", passes: false };
       }
       console.error(`Push refused (${status} from ${endpointHost}): ${detail}`);
-      const why = app ? `Apple refused it (${detail || status}).` : `The push service refused it (${status}).`;
+      const why = app ? `${from ?? "Apple"} refused it (${detail || status}).` : `The push service refused it (${status}).`;
       return { why, passes: status === 429 || status >= 500 };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       log(null, errMsg);
       console.error(`Push failed: ${errMsg}`);
-      return { why: app ? "Could not reach Apple." : "Could not reach the push service.", passes: true };
+      return { why: `Could not reach ${relay?.host ?? (app ? "Apple" : "the push service")}.`, passes: true };
     }
   }
 
@@ -412,6 +496,20 @@ export class PushSender {
     }
     const gone = heard.status === 410 || ["BadDeviceToken", "DeviceTokenNotForTopic"].includes(heard.reason ?? "");
     return { status: heard.status, detail: heard.reason ?? "", gone };
+  }
+
+  private async throughRelay(
+    relay: Relay,
+    sub: PushSubscriptionKeys,
+    message: AppMessage,
+    { name, ttl }: { name?: string; ttl: number }
+  ): Promise<Heard> {
+    const quiet = message.title === undefined;
+    const sealed = await sealForApp(sub, message, quiet);
+    const heard = await relay.send(sub.endpoint.slice(PASS.length), sealed, { quiet, name: quiet ? TIDY : (message.tag ?? name), ttl });
+    // Apple doesn't know the phone any more, or it took the pass back
+    const gone = heard.status === 410;
+    return { status: heard.status, detail: heard.reason ?? "", gone, from: heard.from === "apple" ? "Apple" : relay.host };
   }
 }
 

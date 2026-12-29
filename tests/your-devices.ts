@@ -5,6 +5,7 @@ import path from "node:path";
 import { startBoardServer } from "../src/server";
 import { letIn } from "../src/server/devices";
 import { peersIn, PeerLookup } from "../src/server/peers";
+import type { PushOptions } from "../src/server/push";
 import { DEVICE_HEADER, type DevicesState } from "../src/shared/devices";
 import type { BoardState } from "../src/shared/types";
 
@@ -63,9 +64,9 @@ export function boards(cleanup: (fn: () => void) => void) {
     return dir;
   }
 
-  function start({ net = tailnet(), dir = null as string | null, helper = true, second = null as { repos: string[]; hosts: string[] } | null } = {}) {
+  function start({ net = tailnet(), dir = null as string | null, helper = true, second = null as { repos: string[]; hosts: string[] } | null, push = undefined as PushOptions | undefined } = {}) {
     const running = startBoardServer({
-      port: 0, dbPath: dir ? path.join(dir, "board.sqlite") : ":memory:", hubHost: "studio", maintenance: false, peers: net.peers,
+      port: 0, dbPath: dir ? path.join(dir, "board.sqlite") : ":memory:", hubHost: "studio", maintenance: false, peers: net.peers, push,
       scopedListeners: second ? [{ name: "team", port: 0, hostname: "127.0.0.1", ...second }] : [],
     });
     running.helper.used = helper;
@@ -78,7 +79,8 @@ export function boards(cleanup: (fn: () => void) => void) {
     const opens: Array<string | undefined> = [];
     /** The device that each of those leaves out. */
     const without: Array<string | undefined> = [];
-    running.hub.push!.tell = async ({ title, body, item }, not) => void (told.push(`${title} ${body}`), opens.push(item), without.push(not));
+    // With somewhere to send to, it does
+    if (!push) running.hub.push!.tell = async ({ title, body, item }, not) => void (told.push(`${title} ${body}`), opens.push(item), without.push(not));
     const call = (method: string, url: string, headers: Record<string, string> = {}, body?: unknown) =>
       fetch(`${base}${url}`, {
         method, redirect: "manual",

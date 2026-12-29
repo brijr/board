@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { AppleKey } from "../shared/apple";
 import type { NetworkOptions } from "../server/network";
+import { RELAY, relayAddress } from "../server/relay";
 import type { ScopedListenerConfig } from "../server/scope";
 import { boardHomeDir, setting } from "../shared/home";
 
@@ -13,6 +14,11 @@ export interface BoardClientConfig {
   scopes?: ScopedListenerConfig[];
   /** For notifications in the iPhone app: where Apple's .p8 key is, and the team it belongs to. */
   apple?: { key: string; team: string };
+  /**
+   * The service that sends to the iPhone app from TestFlight: false to never use it, or the address of
+   * another one. Left out, it is Board's own, unless `apple` is set.
+   */
+  relay?: boolean | string;
   /** The key that `url` asks for, when it isn't on this computer or the tailnet. */
   key?: string;
   /** What this machine joined `url` with. Good for its T3 threads only, so agents here can't use it. */
@@ -55,6 +61,15 @@ export function loadAppleKey({ apple } = loadConfig()): AppleKey | undefined {
   } catch (err) {
     console.error(`Can't use the Apple key at ${file}: ${err instanceof Error ? err.message : err}`);
   }
+}
+
+/** Left out by somebody with their own key, nothing goes there: not even when that key can't be used. */
+export function relayFrom({ relay, apple } = loadConfig()): string | undefined {
+  if (relay === true || (relay === undefined && !apple)) return RELAY;
+  if (!relay) return;
+  const address = relayAddress(String(relay));
+  if (!address) console.error(`Can't send notifications through "${relay}": it must be an address with https.`);
+  return address ?? undefined;
 }
 
 export function resolveHubUrl(flagUrl?: string): string {

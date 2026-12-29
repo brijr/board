@@ -2659,7 +2659,7 @@ export class BoardHub {
     for (const item of loud) {
       if (!this.shouldAlert(item)) continue;
       this.alertHere(item);
-      void this.push?.alert(item, state.needsYou);
+      void this.push?.alert(item, state.needsYou, undefined, () => item.state !== "blocked" && this.wantsQuiet());
     }
     void this.quiet.morning(state.needsYou);
   }

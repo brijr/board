@@ -1040,7 +1040,9 @@ export async function handleApiRequest(
     }
     if (hub.push) {
       if (pathname === "/api/push" && req.method === "GET") {
-        return json({ publicKey: await hub.push.publicKey(), app: hub.push.reachesApp });
+        const { reachesApp, relayAddress } = hub.push;
+        // An app from before there was `relay` only looks at `app`
+        return json({ publicKey: await hub.push.publicKey(), app: reachesApp, ...(relayAddress && { relay: relayAddress }) });
       }
       if (pathname === "/api/push/waiting" && req.method === "GET") {
         const { needsYou } = hub.getState();
