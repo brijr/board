@@ -9,7 +9,7 @@ import { CHECKS, type Check, type Counted, deviceLabel, type KnownDevice } from 
 import { COUNTED_DAYS } from "../server/watch";
 import { easiest, joinLine, keyLines, plainest } from "../shared/key-lines";
 import { getTailscaleInfo } from "../shared/tailscale";
-import { loadConfig, saveConfig } from "./config";
+import { configToChange, loadConfig, saveConfig } from "./config";
 import { isServiceRunning, restartLaunchdService } from "./service";
 import { ansi, timeAgoShort } from "./ui";
 
@@ -61,7 +61,7 @@ async function openAt(port: number): Promise<string[] | null> {
 }
 
 export async function runNetwork(sub: string | undefined, opts: { address?: string; cert?: string; certKey?: string; port: number }): Promise<void> {
-  const config = loadConfig();
+  const config = sub ? configToChange() : loadConfig();
   if (sub === "on") {
     const [cert, certKey] = [opts.cert, opts.certKey].map((file) => file && path.resolve(file));
     const network: NetworkOptions = { address: opts.address, cert, certKey };

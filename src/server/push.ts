@@ -25,7 +25,7 @@ export interface PushOptions {
   appleServers?: [string, string];
   /** The service that sends to the app from TestFlight, by its address. Left out, nothing goes there. */
   relay?: string;
-  /** When to try that service again, after it was down or too slow. */
+  /** When to try that service again, after it was down or too slow. For a question the last one repeats. */
   againMs?: number[];
   /** How long to wait for more answers before the app is told that questions have closed. */
   tidyMs?: number;
@@ -65,6 +65,14 @@ interface Heard {
   from?: string;
 }
 
+/** A question that the service couldn't take for a phone. */
+interface Owed {
+  /** Its own key, which stays when it gets a new pass. */
+  phone: string;
+  item: string;
+  since: number;
+}
+
 interface Refusal {
   why: string;
   /** Trying again may well work. */
@@ -77,7 +85,11 @@ const DEFAULT_CONTACT = "mailto:push@example.com";
 const SUMMARY = "quiet-hours";
 const VAPID_KEY = "vapid";
 const TIDY_MS = 5_000;
-const AGAIN_MS = [10_000, 60_000, 5 * 60_000];
+const AGAIN_MS = [10_000, 60_000, 5 * 60_000, 15 * 60_000];
+/** What phones still have to hear about, for when Board stops before they have. */
+const OWED = "push-owed";
+/** Then they have seen it on the board, or it is on a machine that doesn't come back. */
+const OWED_MS = 7 * 24 * 3600_000;
 /** An iPhone app is known by what Apple calls its phone. */
 const APP = "apple:";
 const APP_ENDPOINT = /^apple:[0-9a-f]{64,200}$/;
@@ -165,10 +177,14 @@ export class PushSender {
   private appleServers: [string, string];
   private relay: Relay | null;
   private againMs: number[];
-  /** What the service couldn't take, by phone and question. */
+  /** When what the service couldn't take goes there again, by phone and question. */
   private waitingToGo = new Map<string, ReturnType<typeof setTimeout>>();
+  private owed: Owed[];
+  /** Whether the human wants no sound right now. Whoever makes this knows. */
+  wantsQuiet = () => false;
   private tidyMs: number;
   private tidying: ReturnType<typeof setTimeout> | undefined;
+  private items: NeedsYouItem[] | null = null;
   private waiting: Waiting = { count: 0, open: [] };
   private stopped = false;
 
@@ -183,6 +199,7 @@ export class PushSender {
     this.relay = opts.relay ? new Relay(opts.relay) : null;
     this.againMs = opts.againMs ?? AGAIN_MS;
     this.tidyMs = opts.tidyMs ?? TIDY_MS;
+    this.owed = JSON.parse(db.getSetting(OWED) || "[]") as Owed[];
   }
 
   /** Identifies this board to push services. Kept, because subscriptions are tied to it. */
@@ -263,21 +280,18 @@ export class PushSender {
 
   /**
    * `waiting` is every question that waits, this one included. Says whether trying again could reach more. With `reach`
-   * that is up to the caller. Without, the service gets a few more tries, except while it `wantsQuiet` by then.
+   * that is up to the caller. Without, a phone that the service couldn't reach hears about it later.
    */
-  async alert(item: NeedsYouItem, waiting: NeedsYouItem[], reach?: Reach, wantsQuiet = () => false): Promise<boolean> {
+  async alert(item: NeedsYouItem, waiting: NeedsYouItem[], reach?: Reach): Promise<boolean> {
+    this.owe(this.owed.filter((owed) => owed.item !== item.id));
     const { count, open } = waitingNow(waiting);
     const message = (sub: PushSubscriptionKeys) =>
       isApp(sub)
         ? { ...appQuestion(item, sub.showQuestion), count, open }
         : { ...alertText(item, sub.showQuestion), item: item.id, count };
     const missed = await this.sendAll(message, item.id, reach);
-    const tag = tagOf(item.id);
     for (const sub of reach ? [] : missed) {
-      if (!sub.endpoint.startsWith(PASS)) continue;
-      const now = (phone: PushSubscriptionKeys) =>
-        this.waiting.open.includes(tag) ? { ...appQuestion(item, phone.showQuestion), ...this.waiting } : null;
-      this.sendAgain(sub, tag, item.id, now, wantsQuiet);
+      if (sub.endpoint.startsWith(PASS)) this.tellAgain({ phone: sub.p256dh, item: item.id, since: Date.now() });
     }
     return missed.length > 0;
   }
@@ -341,7 +355,9 @@ export class PushSender {
    */
   changed(items: NeedsYouItem[], more = false): void {
     const { open: before } = this.waiting;
+    this.items = items;
     this.waiting = waitingNow(items);
+    this.catchUp(items);
     const open = new Set(this.waiting.open);
     const same = !more && before.every((tag) => open.has(tag));
     const phones = () => this.subscriptions().filter(isApp);
@@ -350,7 +366,7 @@ export class PushSender {
     this.tidying = setTimeout(() => {
       for (const sub of phones()) {
         void this.send(sub, this.waiting).then((refused) => {
-          if (refused?.passes && sub.endpoint.startsWith(PASS)) this.sendAgain(sub, TIDY, null, () => this.waiting);
+          if (refused?.passes && sub.endpoint.startsWith(PASS)) this.tidyAgain(sub.p256dh);
         });
       }
     }, this.tidyMs);
@@ -369,34 +385,68 @@ export class PushSender {
     return this.db.listPushSubscriptions().filter((sub) => this.relay !== null || !sub.endpoint.startsWith(PASS));
   }
 
-  /**
-   * Tries the service a few more times. `message` is made anew each time, and null once it is of no use. While
-   * somebody `wantsQuiet` it waits, and looks again as often as at the end.
-   */
-  private sendAgain(
-    sub: PushSubscriptionKeys,
-    name: string,
-    alertKey: string | null,
-    message: (sub: PushSubscriptionKeys) => AppMessage | null,
-    wantsQuiet = () => false,
-    tries = 0
-  ): void {
+  /** Whether there is something to go on with from before Board was started, which `changed` does. */
+  get isBehind(): boolean {
+    return this.items === null && this.relay !== null && this.owed.length > 0;
+  }
+
+  /** Forgets what was closed here or is too old, and goes on with the rest. Another machine's question may only be away with it. */
+  private catchUp(items: NeedsYouItem[]): void {
+    const open = new Set(items.map((item) => item.id));
+    const now = Date.now();
+    this.owe(this.owed.filter(({ item, since }) => now - since < OWED_MS && (open.has(item) || !item.startsWith("post:"))));
+    for (const owed of this.relay ? this.owed : []) {
+      if (open.has(owed.item) && !this.waitingToGo.has(`${owed.phone} ${owed.item}`)) this.tellAgain(owed);
+    }
+  }
+
+  private owe(owed: Owed[]): void {
+    if (this.stopped || (owed.length === this.owed.length && owed.every((o, i) => o === this.owed[i]))) return;
+    this.owed = owed;
+    this.db.setSetting(OWED, owed.length > 0 ? JSON.stringify(owed) : "");
+  }
+
+  /** Until the service takes it, the question is closed or the phone is gone. At night it waits, unless it is urgent. */
+  private tellAgain(owed: Owed, tries = 0): void {
+    const { phone, item: id } = owed;
+    if (!this.owed.includes(owed)) this.owe([...this.owed.filter((o) => o.phone !== phone || o.item !== id), owed]);
+    this.goLater(`${phone} ${id}`, this.againMs[Math.min(tries, this.againMs.length - 1)]!, async () => {
+      const item = this.items?.find((i) => i.id === id);
+      if (!item || !this.owed.includes(owed)) return;
+      if (item.state !== "blocked" && this.wantsQuiet()) return this.tellAgain(owed, this.againMs.length);
+      // Not owed while it is on its way: when Board stops right then, never is better than twice
+      this.owe(this.owed.filter((o) => o !== owed));
+      const sub = this.phoneWith(phone);
+      const refused = sub && (await this.send(sub, { ...appQuestion(item, sub.showQuestion), ...this.waiting }, id));
+      if (refused?.passes) this.tellAgain(owed, tries + 1);
+    });
+  }
+
+  /** The number on the app and what is still open there. After a few tries the next change will do. */
+  private tidyAgain(phone: string, tries = 0): void {
     const wait = this.againMs[tries];
-    if (wait === undefined || this.stopped) return;
-    const key = `${sub.p256dh} ${name}`;
-    clearTimeout(this.waitingToGo.get(key));
-    const timer = setTimeout(async () => {
-      this.waitingToGo.delete(key);
-      // The phone may have a new pass by now, or be gone
-      const now = this.subscriptions().find((s) => isApp(s) && s.p256dh === sub.p256dh);
-      const fresh = now ? message(now) : null;
-      if (!now || !fresh) return;
-      if (wantsQuiet()) return this.sendAgain(now, name, alertKey, message, wantsQuiet, this.againMs.length - 1);
-      const refused = await this.send(now, fresh, alertKey);
-      if (refused?.passes) this.sendAgain(now, name, alertKey, message, wantsQuiet, tries + 1);
-    }, wait);
+    if (wait === undefined) return;
+    this.goLater(`${phone} ${TIDY}`, wait, async () => {
+      const sub = this.phoneWith(phone);
+      const refused = sub && (await this.send(sub, this.waiting));
+      if (refused?.passes) this.tidyAgain(phone, tries + 1);
+    });
+  }
+
+  /** It may have a new pass since, or be gone. */
+  private phoneWith(key: string): PushSubscriptionKeys | undefined {
+    return this.subscriptions().find((sub) => isApp(sub) && sub.p256dh === key);
+  }
+
+  private goLater(name: string, ms: number, go: () => Promise<void>): void {
+    if (this.stopped) return;
+    clearTimeout(this.waitingToGo.get(name));
+    const timer = setTimeout(() => {
+      this.waitingToGo.delete(name);
+      void go();
+    }, ms);
     timer.unref?.();
-    this.waitingToGo.set(key, timer);
+    this.waitingToGo.set(name, timer);
   }
 
   private allowed(endpoint: string): boolean {

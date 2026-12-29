@@ -346,6 +346,7 @@ export class BoardHub {
     this.notifyMacos = opts.notifyMacos ?? false;
     this.demo = opts.demo ?? false;
     this.push = opts.push ?? null;
+    if (this.push) this.push.wantsQuiet = () => this.wantsQuiet();
     this.quiet = new QuietHeld(db, (items, waiting, reach) => this.tellHeld(items, waiting, reach));
     this.deliveryGraceMs = opts.deliveryGraceMs ?? 4_000;
     this.deliveryGaps = opts.deliveryGaps ?? GAPS;
@@ -375,7 +376,7 @@ export class BoardHub {
     const changed = this.db.tick();
     this.endWaits();
     this.checkHandoffs();
-    if (this.quiet.tick() || changed || this.hasGracedStop) this.broadcastStateAndAlerts();
+    if (this.quiet.tick() || changed || this.hasGracedStop || this.push?.isBehind) this.broadcastStateAndAlerts();
   }
 
   get mcpUrl(): string {
@@ -2664,7 +2665,7 @@ export class BoardHub {
     for (const item of loud) {
       if (!this.shouldAlert(item)) continue;
       this.alertHere(item);
-      void this.push?.alert(item, state.needsYou, undefined, () => item.state !== "blocked" && this.wantsQuiet());
+      void this.push?.alert(item, state.needsYou);
     }
     void this.quiet.morning(state.needsYou);
   }

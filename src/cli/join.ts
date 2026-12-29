@@ -4,7 +4,7 @@ import { homeNote } from "../shared/home";
 import { detectLocalT3Url, getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { hasLocalT3 } from "../t3/reader";
 import { startRemoteT3Relay } from "../t3/relay";
-import { loadConfig, saveConfig } from "./config";
+import { configToChange, saveConfig } from "./config";
 import {
   ansi,
   checkLine,
@@ -37,7 +37,7 @@ export async function runJoin(flags: JoinFlags): Promise<void> {
   const hubUrl = flags.hubUrl.replace(/\/$/, "");
   const ts = await getTailscaleInfo();
 
-  const { key: agentKey, machine: joined, ...config } = loadConfig();
+  const { key: agentKey, machine: joined, ...config } = configToChange();
   const before = config.url === hubUrl ? { key: agentKey, machine: joined } : {};
   const key = flags.key ?? (process.env.BOARD_KEY?.trim() || (before.machine?.key ?? before.key));
   const res = await fetch(`${hubUrl}/api/health`, { headers: key ? { authorization: `Bearer ${key}` } : {}, redirect: "error", signal: AbortSignal.timeout(8000) }).catch(() => null);

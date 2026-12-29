@@ -23,7 +23,7 @@ import {
 } from "../shared/tsnet";
 import { hasLocalT3 } from "../t3/reader";
 import { startLocalT3Watcher } from "../t3/relay";
-import { loadAppleKey, loadConfig, relayFrom, saveConfig } from "./config";
+import { configTrouble, loadAppleKey, loadConfig, relayFrom, saveConfig } from "./config";
 import {
   installLaunchdService,
   isMacOS,
@@ -130,7 +130,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     if (!isServiceInstalled() && !cfg.servicePrompted && !flags.noPrompt && process.stdin.isTTY) {
       console.log("");
       const yes = await promptYesNo("Run Board in the background across reboots (launchd)?");
-      saveConfig({ ...cfg, servicePrompted: true });
+      if (!configTrouble()) saveConfig({ ...cfg, servicePrompted: true });
       if (yes) {
         const installed = await installLaunchdService({
           port: flags.port,
@@ -211,6 +211,11 @@ export async function runUp(flags: UpFlags): Promise<void> {
   }
   if (boardUrl === direct && ts.ipv4) bind = ts.ipv4;
 
+  const trouble = configTrouble();
+  if (trouble) {
+    console.error(`${trouble} Board starts without what it says and leaves the file alone.`);
+    console.error("Until it is repaired, the iPhone app gets no notifications: only that file says whose key to send them with.");
+  }
   const { scopes: configuredScopes = [], network: configured } = loadConfig();
   const listening = whereToListen({
     bind: flags.bind,
@@ -256,6 +261,10 @@ export async function runUp(flags: UpFlags): Promise<void> {
     return node;
   };
 
+  const remember = (url: string) => {
+    if (!configTrouble()) saveConfig({ ...loadConfig(), url });
+  };
+
   let isUp = false;
   /** Tells agents and the command line where the board is: the first name once it is up, and another one until then. */
   const moveTo = (url: string, first: boolean) => {
@@ -263,7 +272,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     isUp = true;
     boardUrl = publicUrl || url;
     running.hub.setBoardUrl(boardUrl);
-    saveConfig({ ...loadConfig(), url: boardUrl });
+    remember(boardUrl);
   };
 
   const extraTsnetHandles: TsnetProxyHandle[] = [];
@@ -388,7 +397,7 @@ export async function runUp(flags: UpFlags): Promise<void> {
     !existingCfg.url ||
     existingCfg.url.startsWith("http://127.0.0.1")
   ) {
-    saveConfig({ ...existingCfg, url: boardUrl });
+    remember(boardUrl);
   }
 
   let t3Watcher: ReturnType<typeof startLocalT3Watcher> = null;

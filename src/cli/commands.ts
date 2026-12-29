@@ -4,7 +4,7 @@ import { validRexBlock } from "../shared/rex";
 import type { RexDelivery, AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
 import { boardFetch } from "./board-fetch";
-import { inferGitContext, loadConfig, resolveHubUrl, saveConfig } from "./config";
+import { configToChange, inferGitContext, resolveHubUrl, saveConfig } from "./config";
 import {
   ansi,
   clockNow,
@@ -559,7 +559,7 @@ export async function runResolve(opts: { postId: string; author?: string; url?: 
 
 export function runSetUrl(url: string): void {
   const clean = url.replace(/\/$/, "");
-  const { key, machine, ...rest } = loadConfig();
+  const { key, machine, ...rest } = configToChange();
   // Keys are for one board
   saveConfig({ ...rest, url: clean, ...(rest.url === clean && { key, machine }) });
   console.log(`${ansi.green("✓")} Default hub URL set to ${ansi.bold(clean)}`);

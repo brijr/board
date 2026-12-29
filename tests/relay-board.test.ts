@@ -1,9 +1,9 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sealed from "../ios/Tests/sealed.json";
-import { loadConfig, relayFrom } from "../src/cli/config";
+import { configTrouble, loadConfig, relayFrom, saveConfig } from "../src/cli/config";
 import { startBoardServer } from "../src/server";
 import { PeerLookup } from "../src/server/peers";
 import type { PushOptions } from "../src/server/push";
@@ -43,7 +43,7 @@ async function until(done: () => boolean) {
 }
 
 /** A board, and browsers it can send to. */
-function board(push: PushOptions) {
+function board(push: PushOptions, dbPath = ":memory:") {
   const inBrowser: string[] = [];
   const browsers = Bun.serve({
     port: 0,
@@ -55,7 +55,7 @@ function board(push: PushOptions) {
   });
   const running = startBoardServer({
     port: 0,
-    dbPath: ":memory:",
+    dbPath,
     hubHost: "studio",
     peers: new PeerLookup(async () => new Map([["100.64.0.1", { name: "iphone", self: false }], ["100.64.0.2", { name: "laptop", self: false }]])),
     push: { allow: (u) => u.port === String(browsers.port), tidyMs: 20, againMs: [30, 60, 90], ...push },
@@ -70,6 +70,7 @@ function board(push: PushOptions) {
     return { status: res.status, body: (await res.json()) as any };
   };
   return {
+    stop: () => running.stop(),
     db: running.db,
     hub: running.hub,
     call,
@@ -85,9 +86,9 @@ function board(push: PushOptions) {
 }
 
 /** The app on a phone that has notifications on, with a board that has no key of its own. */
-async function connected(answer?: Parameters<typeof startRelay>[0]) {
+async function connected(answer?: Parameters<typeof startRelay>[0], dbPath?: string) {
   const service = await relay(answer);
-  const b = board({ relay: service.address });
+  const b = board({ relay: service.address }, dbPath);
   const pass = (await service.pass(TOKEN)).body.pass as string;
   expect((await b.register(`relay:${pass}`)).status).toBe(201);
   service.sent.length = 0;
@@ -175,9 +176,58 @@ test("which service a board uses", () => {
     else process.env.BOARD_HOME = before;
   });
   process.env.BOARD_HOME = dir;
-  writeFileSync(path.join(dir, "config.json"), `{ "relay": false }`);
-  expect(relayFrom(loadConfig())).toBeUndefined();
+  const file = path.join(dir, "config.json");
+  expect([configTrouble(), relayFrom()]).toEqual([null, RELAY]);
+  writeFileSync(file, `{ "relay": false }`);
+  expect([configTrouble(), relayFrom()]).toEqual([null, undefined]);
+
+  // Somebody with a key of their own forgot a comma. Nothing goes to the service, and nothing writes over it
+  for (const damaged of [`{ "apple": { "key": "AuthKey_ABC123DEFG.p8" "team": "TEAM123456" } }`, "", "[]", "null"]) {
+    writeFileSync(file, damaged);
+    expect(relayFrom()).toBeUndefined();
+    expect(configTrouble()).toBe(`${file} is damaged: it isn't valid JSON.`);
+    expect(() => saveConfig({ ...loadConfig(), url: "https://studio.example.ts.net" })).toThrow("Repair it");
+    expect(readFileSync(file, "utf8")).toBe(damaged);
+  }
+  rmSync(file);
+  mkdirSync(file);
+  expect(relayFrom()).toBeUndefined();
+  expect(configTrouble()).toContain("can't be read");
 });
+
+test("a damaged config is said, and left as it is, by the board and by the commands that change it", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "board-relay-"));
+  const file = path.join(dir, "config.json");
+  const damaged = `{ "apple": { "key": "AuthKey_ABC123DEFG.p8" "team": "TEAM123456" } }`;
+  writeFileSync(file, damaged);
+  const run = (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../bin/board.ts"), ...args], {
+      env: { PATH: dir, HOME: dir, BOARD_HOME: dir, T3CODE_HOME: path.join(dir, "t3") },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    stops.push(() => child.kill());
+    return child;
+  };
+  stops.push(() => rmSync(dir, { recursive: true, force: true }));
+  for (const args of [["config", "set-url", "http://127.0.0.1:1"], ["network", "off"], ["join", "http://127.0.0.1:1"]]) {
+    const child = run(...args);
+    const said = await new Response(child.stderr).text();
+    expect([await child.exited, said.trim()]).toEqual([1, `${file} is damaged: it isn't valid JSON. Repair it or move it away, then try again.`]);
+  }
+
+  const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = free;
+  await free.stop(true);
+  const child = run("up", "--port", String(port), "--no-tailscale", "--no-t3", "--no-prompt", "--service", "--db", path.join(dir, "board.sqlite"));
+  const isUp = async () => (await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => null))?.ok;
+  while (!(await isUp())) await Bun.sleep(50);
+  const { relay } = (await (await fetch(`http://127.0.0.1:${port}/api/push`)).json()) as { relay?: string };
+  expect(relay).toBeUndefined();
+  child.kill();
+  expect(await new Response(child.stderr).text()).toContain(`${file} is damaged`);
+  expect(readFileSync(file, "utf8")).toBe(damaged);
+}, 20_000);
 
 test("a phone that is gone is forgotten, and a refusal says who said no", async () => {
   let answer: [number, string?] = [200];
@@ -254,13 +304,95 @@ test("while the service is down Board tries again, until it is up or the questio
   expect(after.length).toBeGreaterThan(0);
   expect(after.every((message) => message.title === undefined && message.count === 1)).toBe(true);
 
-  // It gives up at some point
+  // For as long as it takes
   service.down(true);
   const start = service.asked;
   await b.ask("Three?");
-  await until(() => service.asked === start + 4);
-  await Bun.sleep(150);
-  expect(service.asked).toBe(start + 4);
+  await until(() => service.asked >= start + 8);
+  const had = service.sent.length;
+  service.down(false);
+  await until(() => service.sent.length > had);
+  expect(await read(service.sent[had]!)).toMatchObject({ title: expect.any(String), count: 2 });
+  await Bun.sleep(300);
+  expect(service.sent).toHaveLength(had + 1);
+});
+
+/** A board in a file, on which three questions were asked while the service was down. Then it stops. */
+async function stoppedWhileDown() {
+  const dir = mkdtempSync(path.join(tmpdir(), "bodo-owed-"));
+  stops.push(() => rmSync(dir, { recursive: true, force: true }));
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  stops.push(() => said.mockRestore());
+  const file = path.join(dir, "board.db");
+  const { service, b } = await connected(undefined, file);
+  const heard = await b.ask("Zero?");
+  await until(() => service.sent.length === 1);
+  service.sent.length = 0;
+  service.down(true);
+  const ids = [await b.ask("One?"), await b.ask("Two?"), await b.ask("Three?", { state: "blocked" })];
+  await until(() => service.asked >= 6);
+  b.stop();
+  const again = () => board({ relay: service.address }, file);
+  const items = async () => (await Promise.all(service.sent.map(read))).filter((m) => m.title).map((m) => m.item).sort();
+  return { service, heard, ids: ids.map((id) => `post:${id}`), again, items };
+}
+
+test("a question the service couldn't take goes there once after Board was started again", async () => {
+  const { service, ids, again, items } = await stoppedWhileDown();
+  // It is still down the first time, and nobody opens the board
+  const first = again();
+  let asked = service.asked;
+  first.hub.tick();
+  await until(() => service.asked >= asked + 3);
+  first.stop();
+
+  const second = again();
+  await second.call("POST", `/api/posts/${ids[0]!.slice(5)}/resolve`, {});
+  service.down(false);
+  second.hub.tick();
+  await until(() => service.sent.length >= 2);
+  await Bun.sleep(300);
+  expect(await items()).toEqual(ids.slice(1).sort());
+  second.stop();
+
+  service.sent.length = 0;
+  asked = service.asked;
+  const third = again();
+  third.hub.tick();
+  await Bun.sleep(300);
+  expect(service.asked).toBe(asked);
+});
+
+test("after a start at night only what is urgent goes there, and the rest in the morning", async () => {
+  const { service, ids, again, items } = await stoppedWhileDown();
+  service.down(false);
+  const b = again();
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString().slice(11, 16);
+  b.hub.setQuietHours({ on: true, from: at(-60), to: at(5), zone: "UTC" });
+  b.hub.tick();
+  await until(() => service.sent.length >= 1);
+  await Bun.sleep(300);
+  expect(await items()).toEqual([ids[2]]);
+  b.hub.setQuietHours({ on: false, from: at(-60), to: at(5), zone: "UTC" });
+  await until(() => service.sent.length >= 3);
+  await Bun.sleep(300);
+  expect(await items()).toEqual([...ids].sort());
+});
+
+test("a phone that is gone is owed nothing", async () => {
+  const { service, b } = await connected();
+  const said = spyOn(console, "error").mockImplementation(() => {});
+  stops.push(() => said.mockRestore());
+  service.down(true);
+  await b.ask("One?");
+  await until(() => service.asked >= 2);
+  expect(JSON.parse(b.db.getSetting("push-owed")!)).toHaveLength(1);
+  await b.call("DELETE", "/api/push/subscription", { endpoint: b.phones()[0] });
+  await until(() => b.db.getSetting("push-owed") === "");
+  const asked = service.asked;
+  service.down(false);
+  await Bun.sleep(200);
+  expect(service.asked).toBe(asked);
 });
 
 test("a slow service holds up nothing else, and the web app on the same phone steps in", async () => {

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AppleKey } from "../shared/apple";
@@ -31,17 +31,43 @@ export function configPath(): string {
   return path.join(boardHomeDir(), "config.json");
 }
 
-export function loadConfig(): BoardClientConfig {
+const REPAIR = "Repair it or move it away, then try again.";
+
+function readConfig(): { config: BoardClientConfig; trouble: string | null } {
+  const file = configPath();
+  let text: string;
   try {
-    const p = configPath();
-    if (!existsSync(p)) return {};
-    return JSON.parse(readFileSync(p, "utf8")) as BoardClientConfig;
-  } catch {
-    return {};
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    return { config: {}, trouble: code === "ENOENT" ? null : `${file} can't be read (${code}).` };
   }
+  try {
+    const config: unknown = JSON.parse(text);
+    if (typeof config === "object" && config !== null && !Array.isArray(config)) return { config, trouble: null };
+  } catch {
+    // Said below
+  }
+  return { config: {}, trouble: `${file} is damaged: it isn't valid JSON.` };
 }
 
+export const loadConfig = (): BoardClientConfig => readConfig().config;
+
+/** What is wrong with the config that is there, so nobody can tell what it says. Null when all is well, or without one. */
+export const configTrouble = (): string | null => readConfig().trouble;
+
+/** For a command that changes it, which stops here when there is one that can't be read. */
+export function configToChange(): BoardClientConfig {
+  const { config, trouble } = readConfig();
+  if (!trouble) return config;
+  console.error(`${trouble} ${REPAIR}`);
+  process.exit(1);
+}
+
+/** Never over one that can't be read: whoever repairs it still wants what is in there. */
 export function saveConfig(next: BoardClientConfig): void {
+  const trouble = configTrouble();
+  if (trouble) throw new Error(`${trouble} ${REPAIR}`);
   const dir = boardHomeDir();
   mkdirSync(dir, { recursive: true });
   writeFileSync(configPath(), JSON.stringify(next, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
@@ -64,7 +90,10 @@ export function loadAppleKey({ apple } = loadConfig()): AppleKey | undefined {
 }
 
 /** Left out by somebody with their own key, nothing goes there: not even when that key can't be used. */
-export function relayFrom({ relay, apple } = loadConfig()): string | undefined {
+export function relayFrom(config?: Pick<BoardClientConfig, "relay" | "apple">): string | undefined {
+  // Whether there is a key can't be told
+  if (!config && configTrouble()) return;
+  const { relay, apple } = config ?? loadConfig();
   if (relay === true || (relay === undefined && !apple)) return RELAY;
   if (!relay) return;
   const address = relayAddress(String(relay));
