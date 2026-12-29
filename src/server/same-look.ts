@@ -7,8 +7,8 @@ const SIZE = 64;
 const MAX_MS = 5_000;
 const DIFFERENT = 3;
 
-/** Also true when nobody can say: one of them can't be opened here, or not in time. */
-export async function looksTheSame(before: Uint8Array, after: Uint8Array): Promise<boolean> {
+/** Also true when nobody can say: one of them can't be opened here, not in time, or `gone` came first. */
+export async function looksTheSame(before: Uint8Array, after: Uint8Array, gone?: AbortSignal): Promise<boolean> {
   if (Buffer.compare(before, after) === 0) return true;
   const child = Bun.spawn([process.execPath, import.meta.path, String(before.length)], {
     cwd: import.meta.dir,
@@ -18,6 +18,7 @@ export async function looksTheSame(before: Uint8Array, after: Uint8Array): Promi
     stderr: "ignore",
     timeout: MAX_MS,
     killSignal: "SIGKILL",
+    signal: gone,
   });
   return (await child.exited) !== DIFFERENT;
 }

@@ -57,6 +57,7 @@ import {
   taskKeyInput,
   validate,
 } from "./validate";
+import { Turns } from "./turns";
 import { validateWebhookUrl } from "./webhook";
 
 function json(data: unknown, status = 200): Response {
@@ -72,6 +73,9 @@ function json(data: unknown, status = 200): Response {
 function badRequest(error: string): Response {
   return json({ error }, 400);
 }
+
+/** To compare a large one takes up to a gigabyte, and each that waits up to 10 MB. A post has 8 at most. */
+const pictures = new Turns(1, 16);
 
 /** Browsers send one of these with every write, and agents' tools don't. */
 const writtenInBrowser = fromPage;
@@ -187,8 +191,15 @@ export async function handleApiRequest(
     if (bytes.length > MAX_IMAGE_BYTES) return json({ error: "Images can be up to 10 MB." }, 413);
     const info = sniffImage(bytes);
     if (!info) return badRequest("That isn't a PNG, JPEG, GIF or WebP image.");
-    const clean = cleanImage(bytes);
-    if (!clean || !(await looksTheSame(bytes, clean))) {
+    const clean = await pictures.take(async () => {
+      const cleaned = cleanImage(bytes);
+      return cleaned && (await looksTheSame(bytes, cleaned, req.signal)) ? cleaned : false;
+    }, req.signal);
+    if (clean === null) {
+      // Not as JSON, which the app takes for Board's last word. This way it tries again by itself
+      return new Response("Too many pictures at once. Try again in a few seconds.", { status: 503, headers: { "retry-after": "5" } });
+    }
+    if (!clean) {
       return badRequest("That picture is damaged, so what is hidden in it can't be taken out. Take a screenshot of it and send that.");
     }
     // An older app calls it by what was in it before
