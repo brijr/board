@@ -107,7 +107,7 @@ export interface Post extends RexContext {
   deferred?: boolean;
   /** A question the human closed on the board without answering it. Not a yes, and `replies` has nothing about it. */
   dismissed?: true;
-  /** Nothing can wake its agent with what the human writes here. On open tasks, added by the hub. */
+  /** Nothing can wake its agent with what the human writes here. On open tasks, and on a post they have just written on. Added by the hub. */
   unreachable?: boolean;
   /** Set on a note for another agent. Null on anything else, and on notes from before this was kept. */
   handoff: Handoff | null;

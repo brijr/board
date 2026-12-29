@@ -112,6 +112,17 @@ export function threadReplySummaries(post: Post, wake: ReplyWake): NonNullable<W
   });
 }
 
+/**
+ * Whether nobody is woken by what the human wrote on an update: not the agent that posted it, or on something
+ * they left for an agent themselves, not that one. Answers to a question and what is written on a task go another way.
+ */
+export function isUnheard(post: Post, told: { agent: string; route: WakeRoute }[], knows: string[]): boolean {
+  if (isQuestion(post)) return false;
+  const wakes = (agent: string) => knows.some((k) => same(k, agent)) || told.some((t) => same(t.agent, agent) && t.route.kind !== "none");
+  if (!isHumansName(post.agent)) return !wakes(post.agent);
+  return post.to !== null && ![post.to, ...told.map((t) => t.agent)].some(wakes);
+}
+
 const listed = (names: string[]) => (names.length > 4 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
 
 /** What whoever replied is told, in one line however many there are. */

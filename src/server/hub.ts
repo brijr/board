@@ -66,6 +66,7 @@ import { isNight, QuietHeld, type Reach } from "./quiet";
 import {
   isAnswerTo,
   isClosingNote,
+  isUnheard,
   MORE_COMING,
   MORE_COMING_MOST,
   participants,
@@ -1173,14 +1174,14 @@ export class BoardHub {
     return this.db.countDirected(from, to, since) + this.db.countReplyWakes(from, to, since) + this.db.countNotices(from, to, since, except);
   }
 
-  /** Tells the other agents in a thread about a reply. Returns what to tell whoever wrote it. */
+  /** Tells the other agents in a thread about a reply. Returns who that is, and how each is told. */
   private wakeThread(
     was: Post,
     post: Post,
     reply: Reply,
     ctx: { byHuman: boolean; resolve: boolean; scope?: ScopeContext; knows: string[] }
-  ): string | null {
-    if (isOwnTask(post) || isTap(post, reply)) return null;
+  ): { agent: string; route: WakeRoute }[] {
+    if (isOwnTask(post) || isTap(post, reply)) return [];
     const { byHuman } = ctx;
     const closing = !byHuman && isClosingNote(was, reply.author, ctx.resolve);
     const others = participants(post, this.db.takenBy(post.id)).filter(
@@ -1193,7 +1194,7 @@ export class BoardHub {
       return { agent, route };
     });
     if (told.some((t) => t.route.kind !== "none")) this.pump();
-    return threadWakeNote(told);
+    return told;
   }
 
   /** Where somebody in a thread is told about a reply, by the same rules as a handoff. `joins` goes along with one that waits. */
@@ -1668,8 +1669,16 @@ export class BoardHub {
     return takenBack && !isOwnTask(post) ? "Its agent already took this task back." : "This task is already done.";
   }
 
-  /** `deliver` sends an answer on to the destination that asked. `wake` says which others in the thread are told. */
-  createReply(input: CreateReplyInput, deliver = false, via?: string, scope?: ScopeContext): { post: Post; wake: string | null } | null {
+  /**
+   * `deliver` sends an answer on to the destination that asked. `wake` says which others in the thread are told,
+   * and `unheard` that what the human wrote on an update wakes nobody it is meant for.
+   */
+  createReply(
+    input: CreateReplyInput,
+    deliver = false,
+    via?: string,
+    scope?: ScopeContext
+  ): { post: Post; wake: string | null; unheard: boolean } | null {
     const existing = this.db.getPost(input.postId);
     if (!existing) return null;
     const res = this.db.createReply(input, { keepWorking: this.canGoOn(existing) });
@@ -1702,10 +1711,10 @@ export class BoardHub {
     // Those that waited for this are told what was written with it
     const knows = ended.filter((t) => t.route.kind !== "none" && t.postId === res.post.id).map((t) => t.agent);
     const others = this.wakeThread(existing, res.post, res.reply, { byHuman: typed, resolve: input.resolve === true, scope, knows });
-    const wake = [others, waitedNote(ended)].filter(Boolean).join(" ") || null;
+    const wake = [threadWakeNote(others), waitedNote(ended)].filter(Boolean).join(" ") || null;
     this.emit({ type: "reply", data: via ? { ...res.reply, via } : res.reply });
     this.broadcastStateAndAlerts();
-    return { post: res.post, wake };
+    return { post: res.post, wake, unheard: typed && isUnheard(res.post, others, knows) };
   }
 
   /** Whether an answer reaches somebody who is there to go on with it. */

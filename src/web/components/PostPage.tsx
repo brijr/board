@@ -13,6 +13,8 @@ interface PostPageProps {
   action?: React.ReactNode;
   /** Stays at the bottom while the post scrolls. */
   reply?: React.ReactNode;
+  /** Opened to write, with the cursor in the reply box. */
+  writing?: boolean;
   /** Goes up with each reply sent from here, which is then scrolled to. */
   sent?: number;
   /** Lies over another one, which a way back returns to. */
@@ -98,7 +100,7 @@ function Behind({ ref }: { ref?: React.Ref<HTMLElement> }) {
  * A post as its own page on a phone. It slides in over the board, which stays where it was
  * scrolled to; a swipe, the back button or the browser's own back closes it.
  */
-export function PostPage({ open, onClose, title, action, reply, sent = 0, over = false, children }: PostPageProps) {
+export function PostPage({ open, onClose, title, action, reply, writing = false, sent = 0, over = false, children }: PostPageProps) {
   const waiting = useContext(WaitingContext);
   const scroller = useRef<HTMLDivElement>(null);
   // A drawer that is open from the start is simply there; opened a moment later, it slides in
@@ -130,8 +132,8 @@ export function PostPage({ open, onClose, title, action, reply, sent = 0, over =
       <DrawerBackdrop className="fixed inset-0 bg-black/25 dark:bg-black/60" />
       <DrawerContent
         data-post-page=""
-        // Focusing the reply box would bring the keyboard up over what you came to read
-        initialFocus="content"
+        // Unless you came to write, focusing the reply box would bring the keyboard up over what you came to read
+        initialFocus={writing ? "[data-post-page] [data-reply]" : "content"}
         className="relative flex h-dvh max-h-none w-full max-w-none flex-col bg-background shadow-(--elevation-overlay) text-foreground outline-none"
       >
         <div

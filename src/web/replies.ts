@@ -12,6 +12,7 @@ export function useReplies(storageKey: string, onRefresh: () => void) {
   const written = useRef<Record<string, string[]>>({});
   const [given, setGiven] = useState<Record<string, Post>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [unheard, setUnheard] = useState<Record<string, boolean>>({});
 
   /** `first` is for what has to get there before it. */
   async function sendReply(p: Post, words: string, resolve: boolean, first?: () => Promise<void>) {
@@ -26,6 +27,7 @@ export function useReplies(storageKey: string, onRefresh: () => void) {
       const back = await replyToPost(p, text, resolve, key, earlier);
       written.current[p.id] = [...earlier, key];
       if (back) setGiven((g) => ({ ...g, [p.id]: back }));
+      setUnheard((u) => ({ ...u, [p.id]: back?.unreachable === true }));
       if (drafts[p.id]?.trim() === text) setDraft(p.id, "");
       setSent((n) => n + 1);
       onRefresh();
@@ -43,6 +45,8 @@ export function useReplies(storageKey: string, onRefresh: () => void) {
     /** Goes up with each one. */
     sent,
     errors,
+    /** The posts where nothing could wake the agent for what you wrote last. */
+    unheard,
     sendReply,
     /** The keys of what you wrote on a post, which Board may not show yet. */
     writtenOn: (postId: string): string[] => written.current[postId] ?? [],

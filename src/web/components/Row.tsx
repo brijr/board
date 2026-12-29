@@ -1,5 +1,6 @@
 import React from "react";
 import { cn } from "cn";
+import type { Under } from "../comments";
 import { ProjectAvatar } from "./Icons";
 import { plainText } from "./Markdown";
 import { PostHeader, avatarColumn, postGrid, postText, type RowStatus } from "./Post";
@@ -10,8 +11,9 @@ import { Collapsible, CollapsibleTrigger } from "./ui/collapsible";
 /** Rows sit on the page itself and reach past its text: to the edges of a phone, a little way out on wider screens. */
 export const listClass = "-mx-3";
 
+/** Pressing it tints it, except on something of its own, marked with data-own. */
 export const rowClass =
-  "relative scroll-mb-4 bg-background sm:rounded-lg transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-(--row-hover) data-closed:active:bg-(--row-hover)";
+  "relative scroll-mb-4 bg-background sm:rounded-lg transition-colors duration-(--duration-state) ease-(--easing-state) outline-none focus-visible:ring-2 focus-visible:ring-ring data-closed:hover:bg-(--row-hover) data-closed:not-has-[[data-own]:active]:active:bg-(--row-hover)";
 
 /**
  * As wide as the page: edge to edge on a phone. It takes a whole pixel however thin it is drawn,
@@ -40,10 +42,12 @@ interface FeedRowProps {
   text: string;
   /** Lines of text before it is cut short. */
   lines?: 2 | 3;
-  /** Under the text while closed: pictures, what you answered. */
+  /** Under the text while closed, such as pictures. */
   extra?: React.ReactNode;
-  /** The human's last word on it, joined to the post by the line. */
-  answer?: { text: string; always: boolean } | null;
+  /** What you can do with it while it is closed, in one low row. */
+  actions?: React.ReactNode;
+  /** The last thing you and its agent said on it, joined to the post by the line. */
+  under?: Under | null;
   /** Tints when it arrives. */
   highlight?: boolean;
   open: boolean;
@@ -66,14 +70,15 @@ export function FeedRow({
   text,
   lines = 3,
   extra,
-  answer,
+  actions,
+  under,
   highlight,
   open,
   onOpenChange,
   meta,
   children,
 }: FeedRowProps) {
-  const said = !open && answer ? answer : null;
+  const said = open ? null : under;
   return (
     <Collapsible
       data-motion={motionId}
@@ -96,7 +101,7 @@ export function FeedRow({
           {avatar ?? <ProjectAvatar name={name} />}
           {(open || said) && <ThreadLine className={cn("mt-1.5", said && "rounded-b-none")} />}
         </div>
-        <div className={cn("pointer-events-none relative min-w-0", open ? "pb-4" : said ? "pb-2" : "pb-3")}>
+        <div className={cn("pointer-events-none relative min-w-0", open ? "pb-4" : said ? "pb-2" : actions ? "pb-2.5" : "pb-3")}>
           <PostHeader name={name} status={status} time={time} note={!open && note} />
           {open ? (
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">
@@ -106,6 +111,7 @@ export function FeedRow({
             <>
               <p className={cn(postText, "wrap-anywhere", lines === 2 ? "line-clamp-2" : "line-clamp-3")}>{text}</p>
               {extra}
+              {actions}
             </>
           )}
         </div>
@@ -116,8 +122,8 @@ export function FeedRow({
               <span className="mt-1.5 size-1.5 rounded-full bg-foreground/40" />
             </span>
             <p className="pointer-events-none relative min-w-0 truncate pb-3 text-[13px] leading-5 text-muted-foreground">
-              {said.always ? "Always yes: " : "You said "}
-              <span className="text-foreground">{said.always ? said.text : `“${plainText(said.text)}”`}</span>
+              {said.answer === "always" ? "Always yes: " : said.answer ? "You said " : <span className="mr-1.5">{said.by ?? "You"}</span>}
+              <span className="text-foreground">{said.answer === "yours" ? `“${plainText(said.text)}”` : plainText(said.text)}</span>
             </p>
           </>
         )}

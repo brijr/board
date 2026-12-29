@@ -9,18 +9,26 @@ import { RexTarget } from "./RexTarget";
 import { ThreadPost } from "./Thread";
 import { Button } from "./ui/button";
 
-export const replyParts = (replies: Reply[]) =>
-  replies.map((r) => {
+/** `note` is about the last thing you wrote. */
+export const replyParts = (replies: Reply[], note?: string | null) => {
+  const last = note ? replies.findLast((r) => r.source === "human") : undefined;
+  return replies.map((r) => {
     const you = r.source === "human";
     return (
       <ThreadPost key={r.id} you={you} name={isAlwaysYes(r) ? "You, always yes" : you ? "You" : r.author} time={timeAgo(r.createdAt)}>
         <Markdown text={r.message} className={postText} />
+        {r === last && (
+          <p role="status" className="mt-1 text-[13px] leading-5 text-pretty text-muted-foreground">
+            {note}
+          </p>
+        )}
       </ThreadPost>
     );
   });
+};
 
 /** What a post says and what was written on it, to go in a `Thread`. The one it is about is `whole`. */
-export const postParts = (p: Post, whole: boolean) => [
+export const postParts = (p: Post, whole: boolean, note?: string | null) => [
   <ThreadPost key={p.id} name={p.agent} provider={p.provider} time={timeAgo(p.createdAt)}>
     <ClampedMarkdown
       text={p.message}
@@ -43,5 +51,5 @@ export const postParts = (p: Post, whole: boolean) => [
       </div>
     )}
   </ThreadPost>,
-  ...replyParts(p.replies),
+  ...replyParts(p.replies, note),
 ];

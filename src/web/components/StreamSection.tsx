@@ -1,18 +1,20 @@
 import React, { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "cn";
-import { isAlwaysYes } from "../../shared/always";
 import { kindOf, type PostKind } from "../../shared/kinds";
 import type { Post } from "../../shared/types";
+import { commentsOn, lastBetweenYou } from "../comments";
 import { foldIntoDone, groupRepeats, isAutoAnswered, lastSaid } from "../fold";
 import { useIsPhone } from "../hooks";
 import { useReplies } from "../replies";
-import { handoffLabel, timeAgo } from "../utils";
+import { handoffLabel, timeAgo, unreachableNote } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Meta } from "./Icons";
 import { plainText } from "./Markdown";
 import { Gallery } from "./Gallery";
 import { ReplyForm } from "./ReplyForm";
 import { galleryBleed, type RowStatus } from "./Post";
+import { PostActions } from "./PostActions";
 import { postParts } from "./PostParts";
 import { FeedRow, RowDivider, listClass } from "./Row";
 import { PostPage } from "./PostPage";
@@ -52,7 +54,9 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
   const phone = useIsPhone();
   const lastOpen = useRef<Post | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const { drafts, setDraft, busyId, sent, errors, latest, sendReply } = useReplies("bodo:drafts:stream", onRefresh);
+  /** The page was opened to write on it, not to read. */
+  const [writing, setWriting] = useState(false);
+  const { drafts, setDraft, busyId, sent, errors, unheard, latest, sendReply } = useReplies("bodo:drafts:stream", onRefresh);
   const posts = feed.map(latest);
 
   // A row you opened or are writing in doesn't disappear under you
@@ -60,6 +64,21 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
   // Asking for what is usually folded away unfolds it
   const { rows: unfolded, partsBy } = foldIntoDone(posts, kind && kind !== "done" ? () => true : held);
   const { rows, earlierBy } = groupRepeats(kind ? unfolded.filter((p) => kindOf(p) === kind) : unfolded, held);
+
+  function comment(e: React.MouseEvent<HTMLElement>, p: Post) {
+    const row = e.currentTarget.closest("[data-nav-item]");
+    if (phone) {
+      flushSync(() => {
+        setOpenId(p.id);
+        setWriting(true);
+      });
+    } else animateLayout(() => setOpenId(p.id));
+    // In the same tap, or a phone won't bring up its keyboard
+    const box = (phone ? document.querySelector("[data-post-page]") : row)?.querySelector<HTMLTextAreaElement>("[data-reply]");
+    box?.focus({ preventScroll: true });
+    box?.setSelectionRange(box.value.length, box.value.length);
+    if (!phone) box?.closest("form")?.scrollIntoView({ block: "nearest" });
+  }
 
   function renderPost(p: Post, asPage = false) {
     const state = postState(p);
@@ -75,12 +94,15 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
       : [];
     const inPlace = open && !phone;
     const onOpenChange = (next: boolean) => {
-      const change = () => setOpenId(next ? p.id : null);
+      const change = () => {
+        setOpenId(next ? p.id : null);
+        setWriting(false);
+      };
       // On a phone it opens as a page, and nothing here moves
       if (phone) change();
       else animateLayout(change);
     };
-    const said = [p, ...(partsBy.get(p.id) ?? [])].flatMap((s) => s.replies).findLast((r) => r.source === "human");
+    const all = [p, ...(partsBy.get(p.id) ?? [])];
     // Only once it is open, since the feed can be long and dates are slow to write
     const meta = (open || asPage) && (
       <Meta
@@ -96,7 +118,7 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
       />
     );
 
-    const posts = <>{thread.flatMap((s) => postParts(s, s === p))}</>;
+    const posts = <>{thread.flatMap((s) => postParts(s, s === p, s === p && unheard[p.id] ? unreachableNote("reply") : null))}</>;
     const replyForm = (className?: string) => (
       <ReplyForm
         label={`Reply to ${p.agent}`}
@@ -129,7 +151,16 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
           note={handoffLabel(p)}
           text={plainText(p.message)}
           extra={p.images.length > 0 && <Gallery images={p.images} compact bleed={galleryBleed} className="mt-2" />}
-          answer={said ? { text: said.message, always: isAlwaysYes(said) } : null}
+          actions={
+            <PostActions
+              actor={p.agent}
+              comments={all.reduce((n, s) => n + commentsOn(s).length, 0)}
+              draft={Boolean(drafts[p.id]?.trim())}
+              onComment={(e) => comment(e, p)}
+              className={p.images.length > 0 ? "mt-2" : "mt-1"}
+            />
+          }
+          under={lastBetweenYou(all)}
           open={inPlace}
           onOpenChange={onOpenChange}
           meta={meta}
@@ -153,7 +184,14 @@ export function StreamSection({ posts: feed, kind, repoFilter, onRefresh }: Stre
   const page = phone && lastOpen.current ? renderPost(latest(lastOpen.current), true) : null;
 
   const postPage = page && (
-    <PostPage open={openId !== null} onClose={() => setOpenId(null)} title={page.name} reply={page.replyForm()} sent={sent}>
+    <PostPage
+      open={openId !== null}
+      onClose={() => setOpenId(null)}
+      title={page.name}
+      reply={page.replyForm()}
+      writing={writing}
+      sent={sent}
+    >
       <div className="mb-4 flex flex-wrap items-center gap-x-3 text-[13px] leading-5 text-muted-foreground">{page.meta}</div>
       <Thread still>{page.posts}</Thread>
     </PostPage>

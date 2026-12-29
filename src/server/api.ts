@@ -826,7 +826,9 @@ export async function handleApiRequest(
       scope
     );
     if (!result) return json({ error: "Post not found" }, 404);
-    return json({ ...result.post, ...(result.wake && !onBoard && { hints: [result.wake] }) }, 201);
+    // An agent is told in words, and the page has its own
+    const wakes = onBoard ? result.unheard && { unreachable: true } : result.wake && { hints: [result.wake] };
+    return json({ ...result.post, ...wakes }, 201);
   }
 
   const dismissMatch = pathname.match(/^\/api\/posts\/([^/]+)\/dismiss$/);
