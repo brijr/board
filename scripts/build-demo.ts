@@ -36,7 +36,7 @@ const ICONS = ["server", "shopping-bag"];
 if (import.meta.main) {
   await rm(demoDir, { recursive: true, force: true });
   await buildWeb(site);
-  // Without it a visitor always has the newest page, and nothing of the demo stays behind in their browser
+  // Without it a visitor always has the newest page
   await rm(path.join(site, "sw.js"));
 
   const text = (name: string) => Bun.file(path.join(site, name)).text();
