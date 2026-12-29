@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                     // The board sends what could still be undone as it goes
                     try? await Task.sleep(for: .seconds(1))
                     await Alerts.refresh()
+                    await Demo.ask()
                     // So the Share menu has them at once
                     _ = try? await Agent.refresh()
                     UIApplication.shared.endBackgroundTask(task)

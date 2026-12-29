@@ -9,6 +9,7 @@ struct SetupView: View {
     @State private var address = ""
     @State private var problem: String?
     @State private var checking = false
+    @State private var tryingDemo = false
     @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -46,6 +47,7 @@ struct SetupView: View {
                     .foregroundStyle(Color(.background))
                     .controlSize(.regular)
                     .padding(.top, 16)
+                    more
                 }
                 .frame(maxWidth: 480, alignment: .leading)
                 .padding(.horizontal, 20)
@@ -61,7 +63,7 @@ struct SetupView: View {
             }
         }
         .onAppear {
-            address = app.offered ?? current?.absoluteString ?? ""
+            address = app.offered ?? (inDemo ? nil : current?.absoluteString) ?? ""
             typing = address.isEmpty
         }
         .onChange(of: app.offered) { _, offered in address = offered ?? address }
@@ -69,8 +71,49 @@ struct SetupView: View {
         .onDisappear { app.offered = nil }
     }
 
+    private var inDemo: Bool { Demo.isDemo(current) }
+
+    /// For somebody without a board yet, and for everybody what becomes of what they send.
+    @ViewBuilder private var more: some View {
+        if current == nil {
+            Button(action: tryDemo) {
+                Text("Try the demo").opacity(tryingDemo ? 0 : 1)
+                    .overlay { if tryingDemo { ProgressView() } }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.borderless)
+            .padding(.top, 4)
+        }
+        VStack(spacing: 0) {
+            if current == nil || inDemo {
+                Text("Board runs on your computer, and your AI agents ask you things there. Get it free at [board.systems](https://board.systems).")
+                    .multilineTextAlignment(.center)
+            }
+            Link(destination: URL(string: "https://board.systems/privacy")!) {
+                Text("Privacy").frame(minHeight: 44).padding(.horizontal, 12).contentShape(.rect)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .padding(.top, current == nil ? 8 : 20)
+    }
+
+    private func tryDemo() {
+        guard !checking, !tryingDemo else { return }
+        tryingDemo = true
+        problem = nil
+        Task {
+            defer { tryingDemo = false }
+            let demo = Demo.address()
+            if await Board(url: demo).check() == .board { return app.connect(to: demo) }
+            problem = "The demo doesn’t answer. Check that this iPhone is online, or try again in a minute."
+        }
+    }
+
     private func connect() {
-        guard !checking else { return }
+        guard !checking, !tryingDemo else { return }
         guard !address.trimmingCharacters(in: .whitespaces).isEmpty else { return typing = true }
         checking = true
         problem = nil

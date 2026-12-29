@@ -55,6 +55,8 @@ final class AppModel {
     func connect(to board: URL) {
         changing = false
         offered = nil
+        // One that only this phone knows
+        let board = board.host() == Demo.home ? Demo.address() : board
         guard board != page?.board else { return }
         if let old = page?.board { alerts.forget(old) }
         Store.board = board

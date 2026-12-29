@@ -29,6 +29,10 @@ struct Message: Codable, Equatable, Sendable {
 
     /// Nil when it is something else, or can't be read on this phone.
     init?(userInfo: [AnyHashable: Any], keys: PushKeys?) {
+        if let own = Demo.message(in: userInfo) {
+            self = own
+            return
+        }
         guard let keys, let text = userInfo["sealed"] as? String, let sealed = Data(base64Encoded: text),
             let plain = try? keys.open(sealed), let message = try? JSONDecoder().decode(Message.self, from: plain)
         else { return nil }
