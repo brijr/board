@@ -13,12 +13,14 @@ import type {
   HookEvent,
   Post,
   PostImage,
+  PostLink,
   PostSource,
   Reply,
   T3NodeSyncPayload,
   WorkState,
 } from "../shared/types";
 import { boardHomeDir, ownFile } from "../shared/home";
+import { webUrl } from "../shared/links";
 import { keptName } from "../shared/reserved-names";
 import { DONE, isTask } from "../shared/tasks";
 import { failedAfter, type Delivery } from "./delivery";
@@ -55,6 +57,13 @@ export interface PushLogEntry {
 
 /** With what only the server needs to know. */
 type StoredHook = AgentHookSummary & { secret: string | null; keyId: string | null };
+
+/** What the human changes about something on their own list. */
+export interface TaskChange {
+  title?: string;
+  instructions?: string;
+  links?: PostLink[];
+}
 
 export interface StoredT3Node {
   host: string;
@@ -424,6 +433,7 @@ export class BoardDb {
       `ALTER TABLE agent_hooks ADD COLUMN key_id TEXT;`,
       `ALTER TABLE push_subscriptions ADD COLUMN key_id TEXT;`,
       `ALTER TABLE posts ADD COLUMN key_id TEXT;`,
+      `ALTER TABLE posts ADD COLUMN links_json TEXT;`,
     ]) {
       try {
         this.db.exec(sql);
@@ -465,7 +475,9 @@ export class BoardDb {
     const choicesJson = choices.length > 0 ? JSON.stringify(choices) : null;
     const multiSelect = choices.length > 1 && input.multiSelect === true;
     const images = this.findImages(input.images ?? []);
-    const actionUrl = webUrl(input.actionUrl);
+    const links = input.links ?? [];
+    // Also where a version from before there were several looks
+    const actionUrl = webUrl(input.actionUrl) ?? firstPage(links);
     const touches = normalizeTouches(input.touches);
     const asks = state === "needs-you" || state === "blocked";
     const minutes = Number(input.expiresInMinutes);
@@ -510,8 +522,8 @@ export class BoardDb {
 
     this.db
       .query(
-        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, scope, key_id, resolved_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, NULL)`
+        `INSERT INTO posts (id, created_at, agent, source, host, repo, branch, topic, to_target, state, message, thread_id, choices_json, recommended, details, multi_select, images_json, action_url, touches_json, expires_at, replace_key, callback_url, callback_secret, rex_block, rex_session, scope, key_id, links_json, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, NULL)`
       )
       .run(
         id,
@@ -540,7 +552,8 @@ export class BoardDb {
         rexBlock,
         rexSession,
         scope,
-        keyId
+        keyId,
+        linksJson(links)
       );
 
     if (input.supersedes) {
@@ -666,6 +679,7 @@ export class BoardDb {
       recommended,
       images,
       actionUrl,
+      ...(links.length > 0 && { links }),
       touches,
       expiresAt,
       resolvedBy: null,
@@ -1450,9 +1464,15 @@ export class BoardDb {
     return row?.key_id ?? null;
   }
 
-  /** Changes what the human wrote on their own list. */
-  editTask(postId: string, message: string): Post | null {
-    this.db.query(`UPDATE posts SET message = ?1 WHERE id = ?2 AND ${isOwn()}`).run(message.trim(), postId);
+  /** Changes what the human wrote on their own list. What is left out stays as it is. */
+  editTask(postId: string, { title, instructions, links }: TaskChange): Post | null {
+    const set = (sql: string, ...values: Array<string | null>) =>
+      this.db.query(`UPDATE posts SET ${sql} WHERE id = ? AND ${isOwn()}`).run(...values, postId);
+    this.db.transaction(() => {
+      if (title?.trim()) set("message = ?", title.trim());
+      if (instructions !== undefined) set("details = ?", instructions.trim() || null);
+      if (links) set("links_json = ?, action_url = ?", linksJson(links), firstPage(links));
+    })();
     return this.getPost(postId);
   }
 
@@ -2034,6 +2054,7 @@ export class BoardDb {
       recommended: row.recommended ? String(row.recommended) : null,
       images: parseImages(row.images_json),
       actionUrl: row.action_url ? String(row.action_url) : null,
+      ...(row.links_json ? { links: parseLinks(row.links_json) } : {}),
       touches: parseList(row.touches_json),
       expiresAt: row.expires_at ? String(row.expires_at) : null,
       resolvedBy: row.resolved_by ? String(row.resolved_by) : null,
@@ -2482,14 +2503,6 @@ export function normalizeHookEvents(raw?: readonly string[] | null): HookEvent[]
 /** An image ID in a post that the hub doesn't have. Its message is shown to the agent. */
 export class UnknownImageError extends Error {}
 
-/** An http(s) link, or null. */
-function webUrl(raw: string | null | undefined): string | null {
-  const text = raw?.trim();
-  if (!text || !URL.canParse(text)) return null;
-  const url = new URL(text);
-  return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-}
-
 /** PR numbers as "#123", paths as written without a leading "./". */
 function normalizeTouches(raw: string[] | undefined): string[] {
   const out = new Set<string>();
@@ -2500,6 +2513,20 @@ function normalizeTouches(raw: string[] | undefined): string[] {
     if (value) out.add(value.slice(0, 200));
   }
   return [...out].slice(0, 20);
+}
+
+const firstPage = (links: PostLink[]): string | null => links.map((l) => webUrl(l.url)).find(Boolean) ?? null;
+/** Never with what the hub adds, which depends on who looks. */
+const linksJson = (links: PostLink[]): string | null =>
+  links.length > 0 ? JSON.stringify(links.map(({ url, name }) => ({ url, name }))) : null;
+
+function parseLinks(json: unknown): PostLink[] {
+  try {
+    const parsed = JSON.parse(String(json));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function parseList(json: unknown): string[] {

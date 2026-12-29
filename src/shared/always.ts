@@ -53,7 +53,7 @@ const IN_QUESTION: Array<[RegExp, string]> = [
 ];
 
 /** The pull request itself, which every merge question links to. A preview is something to look at. */
-const PULL_REQUEST = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
+export const PULL_REQUEST = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/;
 
 type Asked = Pick<Post, "message" | "details" | "topic" | "choices"> & { images: readonly unknown[]; actionUrl: string | null };
 

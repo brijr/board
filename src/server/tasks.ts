@@ -1,6 +1,7 @@
 /** What agents may do with the human's task list: add to it, and see, finish or take back their own. */
+import { linksOf } from "../shared/links";
 import { DONE, isOwnTask, isTask } from "../shared/tasks";
-import type { Post, PostSource } from "../shared/types";
+import type { Post, PostLink, PostSource } from "../shared/types";
 import type { Who } from "./access";
 import { taskStatus, type BoardHub } from "./hub";
 import type { ScopeContext } from "./scope";
@@ -18,9 +19,9 @@ export interface TaskAgent {
 /** A task the way its agent is shown it. */
 export interface TaskItem {
   id: string;
-  task: string;
-  details: string | null;
-  link: string | null;
+  title: string;
+  instructions: string | null;
+  links: Array<Pick<PostLink, "url" | "name">>;
   /** `done` is also what the agent finished itself. `closed` is anything else, and `meaning` says what. */
   status: "open" | "done" | "closed";
   addedAt: string;
@@ -35,9 +36,9 @@ export function taskItem(post: Post): TaskItem {
   const done = post.resolvedAt !== null && post.replies.at(-1)?.message === DONE;
   return {
     id: post.id,
-    task: post.message,
-    details: post.details,
-    link: post.actionUrl,
+    title: post.message,
+    instructions: post.details,
+    links: linksOf(post),
     status: !post.resolvedAt ? "open" : done ? "done" : "closed",
     addedAt: post.createdAt,
     closedAt: post.resolvedAt,
@@ -74,8 +75,8 @@ export const tasksOf = (hub: BoardHub, { agent, who, scope }: TaskAgent, repo?: 
   });
 
 /** The same thing asked again, by an agent that forgot or never heard that it got here. */
-export const alreadyThere = (hub: BoardHub, by: TaskAgent, task: string, repo?: string): Post | undefined =>
-  tasksOf(hub, by, repo).find((p) => !p.resolvedAt && p.message === task.trim());
+export const alreadyThere = (hub: BoardHub, by: TaskAgent, title: string, repo?: string): Post | undefined =>
+  tasksOf(hub, by, repo).find((p) => !p.resolvedAt && p.message === title);
 
 /** One of the agent's own tasks, or why it can't have it. */
 export function ownTask(hub: BoardHub, by: TaskAgent, id: string): { post: Post } | { error: string; status: 403 | 404 } {

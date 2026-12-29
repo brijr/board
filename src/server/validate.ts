@@ -1,11 +1,13 @@
+import { LINK_LIMITS } from "../shared/links";
 import { validRexBlock } from "../shared/rex";
+import { TASK_LIMITS } from "../shared/tasks";
 import type { SeenCard, SeenPost } from "../shared/types";
 
 /**
  * Checks agent input and says what is allowed when it is wrong. Silently
  * ignoring a misspelled field looks like success to an agent.
  */
-type FieldType = "string" | "number" | "boolean" | "string[]" | "object";
+type FieldType = "string" | "number" | "boolean" | "string[]" | "object" | "links";
 
 interface Field {
   type: FieldType;
@@ -14,6 +16,9 @@ interface Field {
   enum?: readonly string[];
   /** Name of a string[] field that must contain this value. */
   oneOf?: string;
+  max?: number;
+  /** What to do about it when it is longer than `max`. */
+  tooLong?: string;
 }
 
 export type Spec = Record<string, Field>;
@@ -107,21 +112,31 @@ export const askArgs: Spec = {
   urgent: { type: "boolean", description: "Set true only when completely blocked ('blocked' state)." },
 };
 
+const title: Field = {
+  type: "string",
+  required: true,
+  max: TASK_LIMITS.title,
+  tooLong: "Keep it to one short line and put the how-to in `instructions`.",
+  description: "What they have to do, in one short plain line that starts with a verb (e.g. 'Sign the lease renewal'). All they see in the list, so the how-to goes in `instructions`.",
+};
 const taskFields: Spec = {
-  task: { type: "string", required: true, description: "What they have to do, in one short plain line that starts with a verb (e.g. 'Sign the lease renewal')." },
-  details: { type: "string", description: "Steps or background, shown when they open it. Self-contained." },
-  link: { type: "string", description: "The page where they do it." },
+  title,
+  instructions: { type: "string", max: TASK_LIMITS.instructions, description: "How to do it: steps or background, shown when they open it. Self-contained; lists and Markdown links work." },
+  links: {
+    type: "links",
+    description: "What they need for it, up to 10, each with a short `name`: a web page, a pull request, a post on this board (post:post_abc123) or a T3 thread (thread:$T3CODE_THREAD_ID).",
+  },
 };
 
 export const taskArgs: Spec = {
   action: {
     type: "string",
     enum: ["add", "list", "done", "withdraw"],
-    description: "'add' if `task`, else 'list'. 'done' when it got done without them, 'withdraw' when it isn't needed any more.",
+    description: "'add' if `title`, else 'list'. 'done' when it got done without them, 'withdraw' when it isn't needed any more.",
   },
   agent: { type: "string", required: true, description: "Your stable role/project agent name, the same one every time." },
   ...taskFields,
-  task: { ...taskFields.task!, required: false },
+  title: { ...title, required: false },
   task_id: { type: "string", description: "For done and withdraw, e.g. post_abc123." },
   repo: { type: "string" },
   host: { type: "string" },
@@ -146,7 +161,13 @@ export const taskInput: Spec = {
 };
 
 /** One the human writes down on the board, or changes there. It names what it sends, so it happens once. */
-export const ownTaskInput: Spec = { task: { type: "string", required: true }, key: { type: "string" } };
+export const taskEditInput: Spec = {
+  title: { type: "string", max: TASK_LIMITS.ownTitle },
+  instructions: { type: "string", max: TASK_LIMITS.instructions },
+  links: { type: "links" },
+  key: { type: "string" },
+};
+export const ownTaskInput: Spec = { ...taskEditInput, title: { ...taskEditInput.title!, required: true } };
 export const taskKeyInput: Spec = { key: { type: "string" } };
 /** Whose task it is that gets closed. */
 export const taskAgentInput: Spec = { agent: { type: "string", required: true } };
@@ -221,6 +242,21 @@ export const t3Args: Spec = {
   value: { type: "object", description: "signal payload." },
 };
 
+const LINKS_SCHEMA = {
+  type: "array",
+  maxItems: LINK_LIMITS.links,
+  items: {
+    type: "object",
+    properties: { url: { type: "string", maxLength: LINK_LIMITS.url }, name: { type: "string", maxLength: LINK_LIMITS.name } },
+    required: ["url"],
+    additionalProperties: false,
+  },
+};
+/** Only its shape. What an address may be, and whether it leads anywhere here, is for `readLinks`. */
+const isLinks = (v: unknown) =>
+  Array.isArray(v) &&
+  v.every((x) => typeof x === "string" || (x && typeof x === "object" && "url" in x && Object.keys(x).every((k) => k === "url" || k === "name")));
+
 export function toInputSchema(spec: Spec) {
   const required = Object.keys(spec).filter((k) => spec[k]!.required);
   return {
@@ -229,7 +265,8 @@ export function toInputSchema(spec: Spec) {
       Object.entries(spec).map(([key, f]) => [
         key,
         {
-          ...(f.type === "string[]" ? { type: "array", items: { type: "string" } } : { type: f.type }),
+          ...(f.type === "string[]" ? { type: "array", items: { type: "string" } } : f.type === "links" ? LINKS_SCHEMA : { type: f.type }),
+          ...(f.max ? { maxLength: f.max } : {}),
           ...(f.enum ? { enum: f.enum } : {}),
           ...(f.description ? { description: f.description } : {}),
         },
@@ -270,12 +307,20 @@ export function validate(input: unknown, spec: Spec, where: string): Result {
     const fits =
       field.type === "string[]"
         ? Array.isArray(v) && v.every((x) => typeof x === "string")
+        : field.type === "links"
+          ? isLinks(v)
         : field.type === "object"
           ? typeof v === "object"
           : typeof v === field.type && !Number.isNaN(v);
     if (!fits) {
       return err(
-        `\`${key}\` must be ${field.type === "string[]" ? 'an array of strings, e.g. ["Yes","No"]' : `a ${field.type}`}.`
+        `\`${key}\` must be ${
+          field.type === "string[]"
+            ? 'an array of strings, e.g. ["Yes","No"]'
+            : field.type === "links"
+              ? 'an array of links, e.g. [{"url":"https://example.com/lease","name":"The lease"}]'
+              : `a ${field.type}`
+        }.`
       );
     }
     if (field === rexBlock && !validRexBlock(String(v))) return err("Expected a full Rex block ID.");
@@ -283,6 +328,9 @@ export function validate(input: unknown, spec: Spec, where: string): Result {
       return err("Expected a short Rex session label.");
     }
     if (v === "") continue;
+    if (field.max && String(v).length > field.max) {
+      return err(`\`${key}\` is ${String(v).length} characters, and ${field.max} is the most.${field.tooLong ? ` ${field.tooLong}` : ""}`);
+    }
     if (field.enum && !field.enum.includes(v as string)) {
       return err(`\`${key}\` must be one of: ${field.enum.join(", ")} (got "${String(v)}").`);
     }

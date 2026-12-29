@@ -26,7 +26,7 @@ import type {
   ThreadPost,
   WorkState,
 } from "../shared/types";
-import { normalizeRepo, UnknownImageError, type BoardDb, type StoredT3Node } from "./db";
+import { normalizeRepo, UnknownImageError, type BoardDb, type StoredT3Node, type TaskChange } from "./db";
 import {
   failedAfter,
   FAILS_WITHIN_MS,
@@ -49,6 +49,7 @@ import {
   WAKES_PER_HOUR,
   type WakeRoute,
 } from "./handoffs";
+import { linkTitles } from "./links";
 import { RexWatchers } from "./rex";
 import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
@@ -610,9 +611,10 @@ export class BoardHub {
     );
 
     const undelivered = this.asStream(this.db.listUndelivered(policy).filter(wanted), storedNodes);
+    const titled = linkTitles(this.db, policy);
     const asTasks = (tasks: Post[]) =>
       this.asStream(tasks.filter(wanted), storedNodes).map((p) => ({
-        ...p,
+        ...titled(p),
         t3Url: (p.threadId && threadUrls.get(p.threadId)) || null,
         unreachable: (!isOwnTask(p) && !waitedFor(p.id) && !this.replyDeliveryTarget(p, storedNodes)) || undefined,
       }));
@@ -676,7 +678,7 @@ export class BoardHub {
     const policy = scope?.policy;
     const { posts, next } = this.db.pagePosts({ ...opts, words: searchWords(q), policy });
     const nodes = this.db.listT3Nodes().filter((n) => !policy || policy.allowsNode(n));
-    return { posts: this.asStream(posts, nodes), next };
+    return { posts: this.asStream(posts, nodes).map(linkTitles(this.db, policy)), next };
   }
 
   findActiveOverlaps(
@@ -1407,9 +1409,9 @@ export class BoardHub {
   }
 
   /** Changes something on the human's own list. `key` is the browser's name for it, so it happens once. */
-  editTask(postId: string, message: string, key: string): Post | null {
-    this.db.recordT3Send({ key, card: postId, message });
-    const post = this.db.editTask(postId, message);
+  editTask(postId: string, change: TaskChange, key: string): Post | null {
+    this.db.recordT3Send({ key, card: postId, message: change.title ?? "" });
+    const post = this.db.editTask(postId, change);
     this.broadcastStateAndAlerts();
     return post;
   }

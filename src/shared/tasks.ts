@@ -1,5 +1,8 @@
 import type { Post, Reply } from "./types";
 
+/** An agent's title is one short line. What the human types themselves can be longer. */
+export const TASK_LIMITS = { title: 200, ownTitle: 2000, instructions: 10_000 };
+
 /**
  * Something only the human can do, left by an agent or by themselves. With answers to pick from it is
  * a question that can wait, and so is one they saved for later: those stay cards.

@@ -52,9 +52,9 @@ function start(extra: Partial<Parameters<typeof startBoardServer>[0]> = {}) {
   };
   return {
     ...running, base, call, human, sent, mcp,
-    add: (task = SECRET, key = newKey()) => human("POST", "/api/tasks", { task, key }),
+    add: (title = SECRET, key = newKey(), extra: Record<string, unknown> = {}) => human("POST", "/api/tasks", { title, key, ...extra }),
     agentAdds: (extra: Record<string, unknown> = {}) =>
-      call("POST", "/api/tasks", { agent: "shop-lead", repo: "shop", host: "studio", threadId: "t1", task: "Sign the lease", ...extra }),
+      call("POST", "/api/tasks", { agent: "shop-lead", repo: "shop", host: "studio", threadId: "t1", title: "Sign the lease", ...extra }),
     check: (id: string, key = newKey()) =>
       human("POST", `/api/posts/${id}/replies`, { message: DONE, author: "you", source: "human", resolve: true, key }),
     reopen: (id: string, key = newKey()) => human("POST", `/api/tasks/${id}/reopen`, { key }),
@@ -90,9 +90,9 @@ describe("adding", () => {
     const b = start();
     const alerts: unknown[] = [];
     b.hub.subscribe((ev) => ev.type === "needs_you" && alerts.push(ev.data));
-    const { status, body } = await b.agentAdds({ link: "https://example.com/lease", details: "Page 3 needs initials." });
+    const { status, body } = await b.agentAdds({ links: ["https://example.com/lease"], instructions: "Page 3 needs initials." });
     expect(status).toBe(201);
-    expect(body).toMatchObject({ task: "Sign the lease", link: "https://example.com/lease", details: "Page 3 needs initials.", status: "open" });
+    expect(body).toMatchObject({ title: "Sign the lease", links: [{ url: "https://example.com/lease", name: null }], instructions: "Page 3 needs initials.", status: "open" });
     const state = b.hub.getState();
     expect(state.todos).toMatchObject([{ agent: "shop-lead", message: "Sign the lease", actionUrl: "https://example.com/lease", threadId: "t1" }]);
     expect([alerts.length, state.needsYou.length, state.stream.length]).toEqual([0, 0, 0]);
@@ -107,9 +107,9 @@ describe("adding", () => {
     await b.agentAdds({ agent: "docs-lead" });
     expect(b.open()).toHaveLength(2);
 
-    expect((await b.agentAdds({ task: undefined })).body.error).toContain("`task` is required");
-    expect((await b.agentAdds({ task: "x", link: "not a link" })).body.error).toContain("http or https");
-    expect((await b.agentAdds({ task: "x", due: "Friday" })).body.error).toContain("unknown field `due`");
+    expect((await b.agentAdds({ title: undefined })).body.error).toContain("`title` is required");
+    expect((await b.agentAdds({ title: "x", links: ["not a link"] })).body.error).toContain("isn't a link the board can open");
+    expect((await b.agentAdds({ title: "x", due: "Friday" })).body.error).toContain("unknown field `due`");
   });
 
   test("nobody but the human, on the board itself, can add one as the human", async () => {
@@ -117,7 +117,7 @@ describe("adding", () => {
     for (const agent of ["you", "You", " YOU "]) {
       expect((await b.agentAdds({ agent })).status).toBe(403);
       expect((await b.call("POST", "/api/posts", { agent, source: "human", state: "todo", message: "x" })).status).toBe(403);
-      expect(await b.mcp("board_task", { agent, task: "x" })).toMatchObject({ isError: true });
+      expect(await b.mcp("board_task", { agent, title: "x" })).toMatchObject({ isError: true });
       expect(await b.mcp("board_post", { agent, state: "todo", message: "x" })).toMatchObject({ isError: true });
     }
     expect(b.open()).toEqual([]);
@@ -128,7 +128,7 @@ describe("adding", () => {
     const first = (await b.agentAdds({ threadId: undefined })).body.id;
     await Bun.sleep(2);
     await b.human("POST", `/api/posts/${first}/resolve`);
-    const { body } = await b.agentAdds({ task: "Renew the domain", threadId: undefined });
+    const { body } = await b.agentAdds({ title: "Renew the domain", threadId: undefined });
     expect(body.answers).toMatchObject([{ postId: first }]);
   });
 });
@@ -205,11 +205,30 @@ describe("checking off", () => {
   test("several at once all count, and each agent hears of its own", async () => {
     const b = start();
     const ids = [];
-    for (const task of ["One", "Two", "Three"]) ids.push((await b.agentAdds({ task })).body.id);
+    for (const title of ["One", "Two", "Three"]) ids.push((await b.agentAdds({ title })).body.id);
     await Promise.all(ids.map((id) => b.check(id)));
     await Bun.sleep(GRACE * 6);
     expect(b.done().sort()).toEqual(["One", "Three", "Two"]);
     expect(b.sent.map((s) => /^Your task: (.*)$/m.exec(s.message!)![1]).sort()).toEqual(["One", "Three", "Two"]);
+  });
+
+  test("on two devices at once comes to the same, and what they wrote on the other one is no reason to refuse it", async () => {
+    const b = start();
+    const { id } = (await b.agentAdds()).body;
+    const seen = { open: true, replies: [] };
+    const check = (more = {}) =>
+      b.human("POST", `/api/posts/${id}/replies`, { message: DONE, author: "you", source: "human", resolve: true, key: newKey(), seen, ...more });
+    expect((await check({ message: "Which page?", resolve: false })).status).toBe(201);
+    // Anything else would have been written without knowing of that
+    expect((await check({ message: "Page 3?", resolve: false })).status).toBe(409);
+    expect((await check()).status).toBe(201);
+    expect((await check()).status).toBe(200);
+    await Bun.sleep(GRACE * 4);
+    expect(b.sent.flatMap(told).filter((text) => text === DONE)).toHaveLength(1);
+    // One it took back itself meanwhile isn't theirs to finish
+    const other = (await b.agentAdds({ title: "Pay the invoice" })).body.id;
+    await b.call("POST", `/api/tasks/${other}/withdraw`, { agent: "shop-lead" });
+    expect((await b.human("POST", `/api/posts/${other}/replies`, { message: DONE, author: "you", source: "human", resolve: true, key: newKey(), seen })).status).toBe(409);
   });
 
   test("putting it back tells its agent so, once, and it can be done again", async () => {
@@ -265,13 +284,13 @@ describe("checking off", () => {
     await Bun.sleep(GRACE * 4);
     expect(got).toMatchObject([{ event: "todo_done", agent: "shop-lead", post: { id: hooked } }]);
 
-    const reads = (await b.agentAdds({ agent: "docs-lead", task: "Pay the invoice", threadId: undefined })).body.id;
+    const reads = (await b.agentAdds({ agent: "docs-lead", title: "Pay the invoice", threadId: undefined })).body.id;
     await b.check(reads);
     const read = async () => (await b.mcp("board_read", { for: "docs-lead", repo: "shop" })).text;
     expect(await read()).toMatch(/Your task for the human .*: Pay the invoice [^]*They did it, so this is finished\./);
     expect(await read()).toContain("no new answers");
     // Its list says so too, and that counts as having heard
-    const listed = (await b.agentAdds({ agent: "ops-lead", task: "Pay the invoice", threadId: undefined })).body.id;
+    const listed = (await b.agentAdds({ agent: "ops-lead", title: "Pay the invoice", threadId: undefined })).body.id;
     await b.check(listed);
     const { tasks } = (await b.call("GET", "/api/tasks?agent=ops-lead")).body;
     expect(tasks).toMatchObject([{ id: listed, status: "done", meaning: "They did it, so this is finished." }]);
@@ -296,14 +315,14 @@ describe("the human's own list", () => {
     const { id } = (await b.add()).body;
     const theirs = (await b.agentAdds()).body.id;
     const key = newKey();
-    const edit = () => b.human("PATCH", `/api/tasks/${id}`, { task: "Buy two rings", key });
+    const edit = () => b.human("PATCH", `/api/tasks/${id}`, { title: "Buy two rings", key });
     expect((await edit()).status).toBe(200);
-    await b.human("PATCH", `/api/tasks/${id}`, { task: "Buy three rings", key: newKey() });
+    await b.human("PATCH", `/api/tasks/${id}`, { title: "Buy three rings", key: newKey() });
     // Late, from a phone that never heard back
     expect((await edit()).status).toBe(200);
     expect(b.post(id).message).toBe("Buy three rings");
 
-    for (const [method, body] of [["PATCH", { task: "Mine now", key: newKey() }], ["DELETE", { key: newKey() }]] as const) {
+    for (const [method, body] of [["PATCH", { title: "Mine now", key: newKey() }], ["DELETE", { key: newKey() }]] as const) {
       for (const target of [id, theirs]) expect((await b.call(method, `/api/tasks/${target}`, body)).status).toBe(403);
       expect((await b.human(method, `/api/tasks/${theirs}`, body)).status).toBe(409);
     }
@@ -314,7 +333,7 @@ describe("the human's own list", () => {
     expect((await b.human("DELETE", `/api/tasks/${id}`, { key: gone })).status).toBe(200);
     expect((await b.human("GET", `/api/sent/${gone}`)).body).toEqual({ sent: true });
     expect(b.db.getPost(id)).toBeNull();
-    expect((await b.human("PATCH", `/api/tasks/${id}`, { task: "x", key: newKey() })).status).toBe(404);
+    expect((await b.human("PATCH", `/api/tasks/${id}`, { title: "x", key: newKey() })).status).toBe(404);
     expect(b.open()).toEqual(["Sign the lease"]);
   });
 
@@ -351,12 +370,12 @@ describe("an agent's own", () => {
   test("it can list them, finish them and take them back, by HTTP and by MCP", async () => {
     const b = start();
     const by = { agent: "shop-lead", repo: "shop", host: "studio" };
-    const added = await b.mcp("board_task", { ...by, task: "Sign the lease", link: "https://example.com/lease", thread_id: "t1" });
+    const added = await b.mcp("board_task", { ...by, title: "Sign the lease", links: [{ url: "https://example.com/lease" }], thread_id: "t1" });
     expect(added.text).toContain("On their task list, with your name");
     const first = /post_\w+/.exec(added.text)![0];
     expect(b.post(first)).toMatchObject({ state: "todo", actionUrl: "https://example.com/lease", threadId: "t1", source: "mcp" });
-    expect((await b.mcp("board_task", { ...by, task: "Sign the lease" })).text).toContain("on their list already");
-    const second = (await b.agentAdds({ task: "Renew the domain" })).body.id;
+    expect((await b.mcp("board_task", { ...by, title: "Sign the lease" })).text).toContain("on their list already");
+    const second = (await b.agentAdds({ title: "Renew the domain" })).body.id;
 
     expect((await b.mcp("board_task", { action: "done", agent: "shop-lead", task_id: first })).text).toContain("is checked off");
     expect((await b.call("POST", `/api/tasks/${second}/withdraw`, { agent: "Shop-Lead" })).body.status).toBe("closed");
@@ -401,15 +420,15 @@ describe("an agent's own", () => {
     const as = (name: string) => ({ authorization: `Bearer ${b.access.add("agent", name).key}` });
     const [one, two] = [as("one"), as("two")];
     const own = (await b.add()).body.id;
-    const add = (headers: Record<string, string>, extra = {}) => b.call("POST", `${lan}/api/tasks`, { agent: "shop-lead", task: "Sign the lease", ...extra }, headers);
+    const add = (headers: Record<string, string>, extra = {}) => b.call("POST", `${lan}/api/tasks`, { agent: "shop-lead", title: "Sign the lease", ...extra }, headers);
     const { id } = (await add(one)).body;
     // The same words from somebody else are not the same task
     const other = (await add(two)).body.id;
     expect(other).not.toBe(id);
     expect((await add(one, { agent: "you" })).status).toBe(403);
     // Whoever says it is the human in a header is still an agent
-    expect((await add({ ...one, origin: lan, "sec-fetch-site": "same-origin" }, { task: "x", agent: "you" })).status).toBe(403);
-    expect((await add(one, { task: "x", callbackUrl: `${b.base}/api/t3/action` })).status).toBe(400);
+    expect((await add({ ...one, origin: lan, "sec-fetch-site": "same-origin" }, { title: "x", agent: "you" })).status).toBe(403);
+    expect((await add(one, { title: "x", callbackUrl: `${b.base}/api/t3/action` })).status).toBe(400);
 
     for (const how of ["done", "withdraw"]) {
       expect((await b.call("POST", `${lan}/api/tasks/${id}/${how}`, { agent: "shop-lead" }, two)).status).toBe(403);
@@ -419,7 +438,7 @@ describe("an agent's own", () => {
     expect(b.post(id).resolvedAt).toBeNull();
     const list = async (headers: Record<string, string>) => (await b.call("GET", `${lan}/api/tasks?agent=shop-lead`, undefined, headers)).body.tasks.map((t: { id: string }) => t.id);
     expect([await list(one), await list(two)]).toEqual([[id], [other]]);
-    for (const [method, body] of [["PATCH", { task: "x", key: newKey() }], ["DELETE", { key: newKey() }]] as const) {
+    for (const [method, body] of [["PATCH", { title: "x", key: newKey() }], ["DELETE", { key: newKey() }]] as const) {
       expect((await b.call(method, `${lan}/api/tasks/${own}`, body, one)).status).toBe(403);
     }
 
@@ -461,8 +480,8 @@ test("a scoped board never shows or takes what is on the human's own list, and o
   const work = `http://127.0.0.1:${b.scoped[0]!.server.port}`;
   // On a machine and in a repo it can see
   const own = (await b.human("POST", "/api/posts", { agent: "you", source: "human", state: "todo", host: "studio", repo: "shop", message: SECRET })).body.id;
-  const elsewhere = (await b.agentAdds({ agent: "diary-lead", repo: "diary", host: "studio", task: "Secret diary", threadId: undefined })).body.id;
-  const inside = (await b.call("POST", `${work}/api/tasks`, { agent: "work-lead", host: "work-mac", repo: "shop", task: "Sign the lease" })).body.id;
+  const elsewhere = (await b.agentAdds({ agent: "diary-lead", repo: "diary", host: "studio", title: "Secret diary", threadId: undefined })).body.id;
+  const inside = (await b.call("POST", `${work}/api/tasks`, { agent: "work-lead", host: "work-mac", repo: "shop", title: "Sign the lease" })).body.id;
   expect(b.post(inside).scope).toBe("work");
 
   const reads = async () => {
@@ -500,17 +519,17 @@ test("a scoped board never shows or takes what is on the human's own list, and o
     }
     for (const [method, url, body] of [
       ["POST", `/api/tasks/${id}/reopen`, { key: newKey() }],
-      ["PATCH", `/api/tasks/${id}`, { task: "x", key: newKey() }],
+      ["PATCH", `/api/tasks/${id}`, { title: "x", key: newKey() }],
       ["DELETE", `/api/tasks/${id}`, { key: newKey() }],
     ] as const) {
       expect([url, (await b.call(method, work + url, body, human)).status]).toEqual([url, 403]);
     }
   }
   // Adding as the human is for the board itself, even from a browser
-  expect((await b.call("POST", `${work}/api/tasks`, { task: "x", key: newKey() }, human)).status).toBe(400);
-  expect((await b.call("POST", `${work}/api/tasks`, { task: "x", agent: "you" }, human)).status).toBe(403);
-  expect((await b.call("POST", `${work}/api/tasks`, { task: "x", agent: "work-lead", host: "laptop" })).status).toBe(403);
-  expect((await b.call("POST", `${work}/api/tasks`, { task: "x", agent: "work-lead", repo: "diary" })).status).toBe(403);
+  expect((await b.call("POST", `${work}/api/tasks`, { title: "x", key: newKey() }, human)).status).toBe(400);
+  expect((await b.call("POST", `${work}/api/tasks`, { title: "x", agent: "you" }, human)).status).toBe(403);
+  expect((await b.call("POST", `${work}/api/tasks`, { title: "x", agent: "work-lead", host: "laptop" })).status).toBe(403);
+  expect((await b.call("POST", `${work}/api/tasks`, { title: "x", agent: "work-lead", repo: "diary" })).status).toBe(403);
   expect(b.post(own)).toMatchObject({ message: SECRET, resolvedAt: null });
   expect(b.post(elsewhere)).toMatchObject({ message: "Secret diary", resolvedAt: null });
 
@@ -529,5 +548,5 @@ test("what agents are told to use is a question for a decision, and a task for s
   expect(init.body.result.instructions).toContain("board_task");
   expect(init.body.result.instructions).toContain("To decide something is not a task: that is `board_ask`");
   for (const url of ["/api/tasks -H", "/api/tasks?agent=ops-agent", "/withdraw -H", "/done -H"]) expect(llms).toContain(url);
-  expect(llms).toContain("board_task(task, agent, link?, details?)");
+  expect(llms).toContain("board_task(title, agent, instructions?, links?)");
 });

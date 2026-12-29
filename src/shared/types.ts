@@ -41,6 +41,15 @@ export interface RexDelivery {
   text: string;
 }
 
+/** A web page, a pull request, a post on this board or a T3 thread. */
+export interface PostLink {
+  /** http(s), `post:post_…`, or `t3-thread://v2/<environment>/<thread>`. */
+  url: string;
+  name: string | null;
+  /** What that post or thread is called now. Added by the hub, for those who may see it. */
+  title?: string;
+}
+
 export interface Post extends RexContext {
   id: string;
   createdAt: string;
@@ -84,6 +93,8 @@ export interface Post extends RexContext {
   images: PostImage[];
   /** A page the human may need, such as a sign-in or approval, shown as a button. */
   actionUrl: string | null;
+  /** What goes with a task. */
+  links?: PostLink[];
   /** PR numbers ("#123") and paths the agent said it is changing. */
   touches: string[];
   /** When an open question closes by itself. */
@@ -457,6 +468,8 @@ export interface CreatePostInput {
   /** IDs of uploaded images. */
   images?: string[];
   actionUrl?: string | null;
+  /** Checked by whoever took them in, as `readLinks` does. */
+  links?: PostLink[];
   touches?: string[];
   expiresInMinutes?: number;
   /** ISO time to bring an open question back to Needs you. */

@@ -3,7 +3,8 @@ import { validRexBlock } from "../shared/rex";
 import { POST_KINDS } from "../shared/kinds";
 import { MAX_SEARCH } from "../shared/search";
 import { keptName } from "../shared/reserved-names";
-import { isOwnTask, isTask, NOT_DONE } from "../shared/tasks";
+import { linkTitle, readTask } from "../shared/links";
+import { DONE, isOwnTask, isTask, NOT_DONE } from "../shared/tasks";
 import type {
   AgentEvent,
   BoardState,
@@ -30,6 +31,7 @@ import type { Peer } from "./peers";
 import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
+import { linkTitles, readLinks, type SentLink } from "./links";
 import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose } from "./tasks";
 import {
   authorInput,
@@ -42,6 +44,7 @@ import {
   replyInput,
   taskAgentInput,
   taskInput,
+  taskEditInput,
   taskKeyInput,
   validate,
 } from "./validate";
@@ -98,6 +101,10 @@ async function describeCaller(req: Request, peer: () => Promise<Peer | null>): P
 /** Whether a web hook is out of reach of whoever calls. An agent with a key has only what it set up itself. */
 const isOthers = (hook: { keyId: string | null }, who?: Who) => who?.kind === "agent" && hook.keyId !== who.id;
 const OTHERS_HOOK = "Somebody else set up this webhook, so an agent's key can't change or delete it. Use your own agent name, or ask your human.";
+
+/** What an agent sends to add a task, and the board itself to add or change one. */
+type TaskBody = { title: string; instructions?: string; links?: SentLink[]; agent: string; repo?: string };
+type OwnTaskBody = Partial<Pick<TaskBody, "title" | "instructions" | "links">> & { key?: string };
 
 /** The human's own tasks aren't for an agent with a key, nor for a scoped board, which leaves them out itself. */
 const withoutOwn = (state: BoardState): BoardState => ({
@@ -624,25 +631,32 @@ export async function handleApiRequest(
     if (!scope && writtenInBrowser(req)) {
       const checked = validate(body, ownTaskInput, "Body");
       if (!checked.ok) return badRequest(checked.error);
-      const { task, key } = checked.value as { task: string; key?: string };
+      const { title, instructions, key, ...sent } = checked.value as OwnTaskBody & { title: string };
       const named = key && SEND_KEY.test(key) ? key : undefined;
       const there = named && hub.db.getPost(`post_${named}`);
       if (there) return json(taskItem(there));
       // It got here before, and was deleted since
       if (named && hub.db.hasT3Send(named)) return json({ ok: true });
+      const typed = readTask(title);
+      const read = readLinks(hub.db, [...typed.links, ...(sent.links ?? [])], { isHuman: true });
+      if ("error" in read) return badRequest(`Body: ${read.error}`);
+      const message = typed.title ?? linkTitle(linkTitles(hub.db)({ agent: "you", state: "todo", links: read.links }).links[0]!);
       const post = hub.createPost(
-        { id: named && `post_${named}`, agent: "you", source: "human", state: "todo", message: task },
+        { id: named && `post_${named}`, agent: "you", source: "human", state: "todo", message, details: instructions, links: read.links },
         { byHuman: true }
       );
-      if (named) hub.db.recordT3Send({ key: named, card: post.id, message: task });
+      if (named) hub.db.recordT3Send({ key: named, card: post.id, message: title });
       return json(taskItem(post), 201);
     }
     const checked = validate(body, taskInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
-    const { task, link, ...rest } = checked.value as { task: string; link?: string; agent: string; repo?: string };
-    const there = alreadyThere(hub, { agent: rest.agent, who, scope }, task, rest.repo);
+    const { title: said, instructions, links, ...rest } = checked.value as TaskBody;
+    const title = said.replace(/\s+/g, " ");
+    const read = readLinks(hub.db, links, { policy: scope?.policy });
+    if ("error" in read) return badRequest(`Body: ${read.error}`);
+    const there = alreadyThere(hub, { agent: rest.agent, who, scope }, title, rest.repo);
     if (there) return json({ ...taskItem(there), hints: ["This was on their list already, so it wasn't added again."] });
-    const res = await addPost({ ...rest, message: task, actionUrl: link, state: "todo" });
+    const res = await addPost({ ...rest, message: title, details: instructions, links: read.links, state: "todo" });
     return res instanceof Response ? res : json({ ...taskItem(res.post), ...res.more }, 201);
   }
 
@@ -665,9 +679,10 @@ export async function handleApiRequest(
     if (scope || !writtenInBrowser(req)) {
       return json({ error: "Only the human can change their list, on the board itself." }, 403);
     }
-    const checked = validate(await readJson(req), req.method === "PATCH" ? ownTaskInput : taskKeyInput, "Body");
+    const body = await readJson<Record<string, unknown>>(req);
+    const checked = validate(body, req.method === "PATCH" ? taskEditInput : taskKeyInput, "Body");
     if (!checked.ok) return badRequest(checked.error);
-    const { key, task } = checked.value as { key?: string; task?: string };
+    const { key, title, instructions, links } = checked.value as OwnTaskBody;
     if (!key || !SEND_KEY.test(key)) return badRequest("Body: `key` is required.");
     const postId = decodeURIComponent((reopenMatch ?? taskMatch)![1]!);
     // Sent before, by a phone that never heard back
@@ -681,8 +696,14 @@ export async function handleApiRequest(
       return json({ ok: true });
     }
     if (!isOwnTask(post)) return json({ error: "An agent left this task, so only it can change it. You can check it off." }, 409);
-    if (req.method === "PATCH") hub.editTask(postId, task!, key);
-    else hub.deleteTask(postId, key);
+    if (req.method === "DELETE") hub.deleteTask(postId, key);
+    else {
+      const read = readLinks(hub.db, links, { isHuman: true });
+      if ("error" in read) return badRequest(`Body: ${read.error}`);
+      // Emptied is a change too
+      const notes = body?.instructions === "" ? "" : instructions;
+      hub.editTask(postId, { title, instructions: notes, links: links && read.links }, key);
+    }
     return json({ ok: true });
   }
 
@@ -759,8 +780,12 @@ export async function handleApiRequest(
     const via = await describeCaller(req, peer);
     const id = key && SEND_KEY.test(key) ? `rep_${key}` : undefined;
     if (id && hub.db.hasReply(id)) return json(hub.db.getPost(postId));
-    // Nothing else can happen between this and storing the reply
-    const late = seen && hub.lateForPost(postId, seen);
+    const post = hub.db.getPost(postId);
+    const checksOff = onBoard && reply.resolve && reply.message === DONE && post !== null && isTask(post);
+    // On another device too, which comes to the same
+    if (checksOff && post.resolvedAt && post.replies.at(-1)?.message === DONE) return json(post);
+    // Nothing else can happen between this and storing the reply. What you wrote on a task since doesn't undo it
+    const late = seen && hub.lateForPost(postId, checksOff ? { ...seen, replies: post.replies.map((r) => r.id) } : seen);
     if (late) return json({ error: late }, 409);
     const result = hub.createReply(
       {
