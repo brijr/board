@@ -22,7 +22,7 @@ import type {
 import { boardHomeDir, ownFile } from "../shared/home";
 import { webUrl } from "../shared/links";
 import { keptName } from "../shared/reserved-names";
-import { DONE, isTask } from "../shared/tasks";
+import { DONE, isOwnTask, isTask } from "../shared/tasks";
 import { failedAfter, type Delivery } from "./delivery";
 import type { AgentSession } from "./handoffs";
 import { fileName, ImageFiles, imageId, type StoredImage } from "./image-files";
@@ -501,7 +501,8 @@ export class BoardDb {
     const scope = input.scope?.trim().toLowerCase() || null;
 
     if (replaceKey) {
-      // A monitor's last check gives way to its new one, unless someone answered it.
+      // A monitor's last check gives way to its new one, unless someone answered it, or it is a task
+      // that came in with another key.
       // Scoped posts can only replace posts within the same scope.
       if (scope) {
         this.db
@@ -510,22 +511,24 @@ export class BoardDb {
              WHERE lower(agent) = lower(?1) AND replace_key = ?2
                AND rex_block IS ?3 AND (?3 IS NULL OR host = ?4)
                AND lower(scope) = ?5
+               AND (?6 IS NULL OR state <> 'todo' OR key_id IS ?6)
                AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
                AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)
                AND NOT (${IS_HANDOFF} AND resolved_at IS NULL AND coalesce(taken_at, '') <> '')`
           )
-          .run(agent, replaceKey, rexBlock, host, scope);
+          .run(agent, replaceKey, rexBlock, host, scope, keyId);
       } else {
         this.db
           .query(
             `DELETE FROM posts
              WHERE lower(agent) = lower(?1) AND replace_key = ?2
                AND rex_block IS ?3 AND (?3 IS NULL OR host = ?4)
+               AND (?5 IS NULL OR state <> 'todo' OR key_id IS ?5)
                AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.post_id = posts.id)
                AND NOT (state IN ('needs-you', 'blocked') AND resolved_at IS NULL)
                AND NOT (${IS_HANDOFF} AND resolved_at IS NULL AND coalesce(taken_at, '') <> '')`
           )
-          .run(agent, replaceKey, rexBlock, host);
+          .run(agent, replaceKey, rexBlock, host, keyId);
       }
     }
 
@@ -2121,7 +2124,7 @@ export class BoardDb {
     }
     if (input.supersedes) {
       const old = this.getPost(input.supersedes.trim());
-      if (!old || (policy && !policy.allowsPost(old))) return `no post \`${input.supersedes}\` to replace.`;
+      if (!old || isOwnTask(old) || (policy && !policy.allowsPost(old))) return `no post \`${input.supersedes}\` to replace.`;
       if ((old.rexBlock || input.rexBlock) && (old.rexBlock !== input.rexBlock || old.host !== input.host)) {
         return "A Rex post can only replace a post from the same pane.";
       }

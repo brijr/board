@@ -1,7 +1,7 @@
 /** What agents may do with the human's task list: add to it, and see, finish or take back their own. */
 import { linksOf } from "../shared/links";
 import { DONE, isOwnTask, isTask } from "../shared/tasks";
-import type { Post, PostLink, PostSource } from "../shared/types";
+import type { CreatePostInput, Post, PostLink, PostSource } from "../shared/types";
 import type { Who } from "./access";
 import { taskStatus, type BoardHub } from "./hub";
 import type { ScopeContext } from "./scope";
@@ -63,6 +63,12 @@ export function whyNotClose(hub: BoardHub, post: Post, agent: string | null | un
   if (!isTask(post)) return null;
   if (!agent) return "Only the agent that left a task can close it, so say who you are: send your agent name as `author`.";
   return isTheirs(hub, post, { agent, who }) ? null : `This is ${post.agent}'s task. Only they and the human can close it.`;
+}
+
+/** Why an agent's new post can't take the place of the one it names, which would close that, or null. */
+export function whyNotReplace(hub: BoardHub, { supersedes, agent }: Pick<CreatePostInput, "supersedes" | "agent">, who?: Who): string | null {
+  const old = supersedes ? hub.db.getPost(supersedes.trim()) : null;
+  return old && whyNotClose(hub, old, agent, who);
 }
 
 /** An agent's own tasks, the newest first. */

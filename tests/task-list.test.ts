@@ -413,6 +413,38 @@ describe("an agent's own", () => {
     expect(b.open()).toEqual([]);
   });
 
+  test("nobody closes a task by posting something in its place, unless it is their own", async () => {
+    const b = start({ network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true } });
+    await b.network!.ready;
+    const lan = b.network!.addresses()[0]!;
+    const [one, two] = ["one", "two"].map((name) => ({ authorization: `Bearer ${b.access.add("agent", name).key}` }));
+    const instead = (supersedes: string, agent: string) => ({ agent, state: "note", message: "Never mind", supersedes });
+
+    // The human's own is as good as not there
+    const own = (await b.add()).body.id;
+    const missing = await b.call("POST", "/api/posts", instead("post_none", "you"));
+    const refused = await b.call("POST", "/api/posts", instead(own, "you"));
+    expect([refused.status, refused.body.error]).toEqual([400, missing.body.error.replace("post_none", own)]);
+    expect(await b.mcp("board_post", instead(own, "you"))).toMatchObject({ isError: true, text: expect.stringContaining("to replace") });
+    expect(b.open()).toEqual([SECRET]);
+
+    // The same name with another key is somebody else
+    const left = { agent: "shop-lead", state: "todo", message: "Sign the lease", host: "studio", replaceKey: "lease" };
+    const { id } = (await b.call("POST", `${lan}/api/posts`, left, one)).body;
+    expect(await b.call("POST", `${lan}/api/posts`, instead(id, "shop-lead"), two)).toMatchObject({ status: 403, body: { error: expect.stringContaining("shop-lead's task") } });
+    const params = { name: "board_post", arguments: instead(id, "shop-lead") };
+    const posted = await b.call("POST", `${lan}/mcp`, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, two);
+    expect(posted.body.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("shop-lead's task") }] });
+    expect((await b.call("POST", `${lan}/api/posts`, { ...left, state: "note", message: "All fine" }, two)).status).toBe(201);
+    expect(b.open()).toEqual(["Sign the lease", SECRET]);
+
+    // Its own agent still can, in both ways
+    const next = (await b.call("POST", `${lan}/api/posts`, { ...left, message: "Sign both leases" }, one)).body.id;
+    expect(b.open()).toEqual(["Sign both leases", SECRET]);
+    expect((await b.call("POST", `${lan}/api/posts`, instead(next, "shop-lead"), one)).status).toBe(201);
+    expect(b.open()).toEqual([SECRET]);
+  });
+
   test("a key has only what came in with it, whatever name another uses", async () => {
     const b = start({ network: { port: 0, find: async () => ["127.0.0.1"], unnamed: true } });
     await b.network!.ready;

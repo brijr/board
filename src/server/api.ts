@@ -32,7 +32,7 @@ import { appQuestion, waitingNow } from "./push";
 import type { ScopeContext } from "./scope";
 import { BACK_PATH, signInPage } from "./signins";
 import { linkTitles, readLinks, type SentLink } from "./links";
-import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose } from "./tasks";
+import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose, whyNotReplace } from "./tasks";
 import {
   authorInput,
   browserReplyInput,
@@ -569,6 +569,8 @@ export async function handleApiRequest(
     }
     const problem = hub.db.checkPost(input, scope?.policy);
     if (problem) return badRequest(`Body: ${problem}`);
+    const notTheirs = whyNotReplace(hub, input, who);
+    if (notTheirs) return json({ error: notTheirs }, 403);
     // Posting marks earlier answers as seen, so hand them over first
     const answered = hub.db.listAnsweredPosts(input.agent!, {
       repo: input.repo,

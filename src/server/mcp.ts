@@ -12,7 +12,7 @@ import type { Peer } from "./peers";
 import type { ScopeContext } from "./scope";
 import { pointsToThread, splitQuestion, waitingPhrase } from "./waiting";
 import { snippet } from "../t3/reader";
-import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose } from "./tasks";
+import { alreadyThere, closeTask, NOT_YOURS_TO_ADD, ownTask, taskItem, tasksOf, whyNotClose, whyNotReplace } from "./tasks";
 import { askArgs, postArgs, readArgs, replyArgs, t3Args, taskArgs, toInputSchema, validate } from "./validate";
 
 interface JsonRpcRequest {
@@ -783,7 +783,7 @@ async function callTool(
     }
     const repo = input.repo ?? null;
     const branch = str("branch") ?? null;
-    const problem = hub.db.checkPost(input, scope?.policy);
+    const problem = hub.db.checkPost(input, scope?.policy) ?? whyNotReplace(hub, input, who);
     if (problem) return fail(`board_post: ${problem}`);
 
     // Posting marks earlier answers as seen, so hand them over first.
