@@ -22,13 +22,15 @@ const STATIC_FILES = [
 const UNSTAMPED = "BOARD_BUILD_ID";
 /** What a phone keeps to open without the network. The service worker looks after itself. */
 const SAVED_FILES = [...STATIC_FILES.filter((f) => f !== "sw.js"), "main.js", "styles.css"].sort();
+/** With the worker, so pages that are open hear of a release where only that is new. */
+const NAMED_AFTER = [...SAVED_FILES, "sw.js"];
 
 const sha256 = (data: Uint8Array | string) => new Bun.CryptoHasher("sha256").update(data).digest("hex");
 
 /** Names the release after its files and lists them. The list goes in last: it says the rest is there. */
 export async function stampRelease(dir: string): Promise<string> {
   const read = async (name: string) => new Uint8Array(await readFile(path.join(dir, name)));
-  const all = await Promise.all(SAVED_FILES.map(async (name) => [name, sha256(await read(name))]));
+  const all = await Promise.all(NAMED_AFTER.map(async (name) => [name, sha256(await read(name))]));
   const version = sha256(JSON.stringify(all)).slice(0, 12);
 
   const files: Record<string, string> = {};

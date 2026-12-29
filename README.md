@@ -291,7 +291,7 @@ On this computer and your tailnet, whoever can reach the port can use the board,
 - A reverse proxy on this computer counts as this computer, unless it says in `X-Forwarded-For` that it passed on somebody from outside your tailnet. They then need a key too, also when the proxy has a login of its own.
 - Containers that reach this computer through `host.docker.internal` come in as this computer. Any of them that can call the port can use the board, as before.
 
-Requests from other websites are refused: browsers must be on the board's own origin. Without a key, the `Host` must also be one that nobody else can have: `localhost`, an IP address, `*.ts.net`, the short name of a machine on your tailnet, a name this computer has itself (such as `my-mac.local`, or one in its hosts file), or the board URL's host. For another name, start Board with `--url`.
+Requests from other websites are refused: browsers must be on the board's own origin. Board also only opens as a page of its own, so another page, a dashboard for example, can't show it inside itself. Without a key, the `Host` must also be one that nobody else can have: `localhost`, an IP address, `*.ts.net`, the short name of a machine on your tailnet, a name this computer has itself (such as `my-mac.local`, or one in its hosts file), or the board URL's host. For another name, start Board with `--url`.
 
 ### Where your data lives
 

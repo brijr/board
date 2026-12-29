@@ -206,7 +206,7 @@ async function phone(caches = cacheStorage()) {
     /** Opens the app. `text` is what it shows first, before any look for a newer release is finished. */
     async open(url = "/") {
       const { res, done } = await ask(url, "navigate");
-      return { status: res!.status, text: await res!.text(), settled: done };
+      return { status: res!.status, headers: res!.headers, text: await res!.text(), settled: done };
     },
     async load(url: string) {
       const { res, done } = await ask(url);
@@ -321,6 +321,40 @@ describe("the app on a phone", () => {
     expect((await p.open()).text).toContain("Can’t reach Board");
     p.line.tamper = (_, res) => res;
     expect((await p.open()).text).toContain("one");
+  });
+
+  test("opens as a page of its own only, whoever it comes from and whenever it was saved", async () => {
+    const alone = ({ headers }: { headers: Headers }) => [headers.get("content-type"), headers.get("x-frame-options"), headers.get("content-security-policy")];
+    const expected = ["text/html; charset=utf-8", "DENY", "frame-ancestors 'none'"];
+    await build("one");
+    const p = await phone();
+    // From Board, which says so itself, or says nothing in this test
+    const fresh = await p.open();
+    expect([fresh.status, fresh.text.includes("one"), ...alone(fresh)]).toEqual([200, true, ...expected]);
+    await fresh.settled();
+    // Saved with nothing but its type, as every worker before this one did
+    const kept = [...p.caches.all.get("bodo-shell-v3")!.values()].filter((res) => res.headers.get("content-type")?.includes("html"));
+    expect(kept.map((res) => [...res.headers.keys()])).toEqual([["content-type"]]);
+    for (const url of ["/", "/index.html", "/?item=post%3A1"]) {
+      p.line.state = "off";
+      const saved = await p.open(url);
+      expect([saved.status, saved.text.includes("one"), ...alone(saved)]).toEqual([200, true, ...expected]);
+    }
+    p.caches.all.clear();
+    const nothing = await p.open();
+    expect([nothing.status, ...alone(nothing)]).toEqual([503, ...expected]);
+  });
+
+  test("a release where only the worker is new reaches a page that is open", async () => {
+    const first = await build("one");
+    const p = await phone();
+    await p.install();
+    await writeFile(path.join(dir, "index.html"), (await Bun.file(path.join(dir, "index.html")).text()).replace(first, "BOARD_BUILD_ID"));
+    await writeFile(path.join(dir, "main.js"), (await Bun.file(path.join(dir, "main.js")).text()).replace(first, "BOARD_BUILD_ID"));
+    await writeFile(path.join(dir, "sw.js"), "// a newer worker");
+    const second = await stampRelease(dir);
+    expect(second).not.toBe(first);
+    expect(await p.saved()).toBe(second);
   });
 
   test("takes over from the worker before it, and keeps nothing of the demo", async () => {

@@ -96,6 +96,13 @@ async function update() {
   }
 }
 
+/** Opens as a page of its own only, like what Board itself sends. What is saved doesn't say so. */
+const PAGE = {
+  "content-type": "text/html; charset=utf-8",
+  "x-frame-options": "DENY",
+  "content-security-policy": "frame-ancestors 'none'",
+};
+
 let updating = null;
 /** One at a time, however many ask. */
 function refresh() {
@@ -128,7 +135,7 @@ const unreachable = () =>
   setInterval(() => fetch("/version.json", { cache: "no-store" }).then((r) => (r.ok || r.status === 401) && location.reload(), () => {}), 5000);
 </script>
 </html>`,
-    { status: 503, headers: { "content-type": "text/html; charset=utf-8" } }
+    { status: 503, headers: PAGE }
   );
 
 /** The saved page at once, with a look for a newer one behind it. */
@@ -136,7 +143,7 @@ async function openApp(event, url) {
   const newer = refresh().catch(() => {});
   event.waitUntil(newer);
   const page = await fromSaved("/index.html");
-  if (page) return page;
+  if (page) return new Response(page.body, { headers: PAGE });
   try {
     const signal = AbortSignal.timeout(PAGE_WAIT_MS);
     const res = await fetch(url.pathname, { cache: "no-cache", signal });
@@ -144,7 +151,7 @@ async function openApp(event, url) {
     // From another network, without a key: the page that asks for a code, in answer to what the browser itself sent
     if (res.status === 401) return fetch(event.request);
     // All of it, or it could stop halfway
-    const headers = { "content-type": res.headers.get("content-type") ?? "" };
+    const headers = { ...PAGE, "content-type": res.headers.get("content-type") ?? "" };
     return new Response(await res.blob(), { status: res.status, headers });
   } catch {
     return unreachable();

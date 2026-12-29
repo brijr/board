@@ -56,6 +56,14 @@ export interface GuardOptions {
   helper?: Helper;
 }
 
+/** Board only opens as a page of its own. Browsers show nothing of it inside another one. */
+function onItsOwn(res: Response): Response {
+  res.headers.set("x-frame-options", "DENY");
+  // Next to what the answer allows already. A browser goes by all of them
+  res.headers.append("content-security-policy", "frame-ancestors 'none'");
+  return res;
+}
+
 type Routes = ReadonlyArray<[method: string, path: RegExp]>;
 /**
  * All that an agent's key opens. A route that isn't here is for people only, so a new one is closed to
@@ -161,7 +169,7 @@ export class Guard {
 
   /** What a listener answers with. */
   wrap(handler: Handler, at: At = {}) {
-    return async (req: Request, server: Server): Promise<Response> => {
+    const answer = async (req: Request, server: Server): Promise<Response> => {
       const socketIp = bareIp(server.requestIP(req)?.address);
       const said = callerAddresses(req, socketIp, isThisComputer);
       const stranger = await this.stranger(req, said, isThisComputer(socketIp));
@@ -176,6 +184,7 @@ export class Guard {
         return refuse(500, "Something went wrong in Board. Its log says what.");
       }
     };
+    return async (req: Request, server: Server) => onItsOwn(await answer(req, server));
   }
 
   /** The first of these addresses that isn't this computer's or on the tailnet. */
@@ -285,7 +294,6 @@ export class Guard {
     // A shared cache on the way must not keep it for others
     const cache = out.headers.get("cache-control");
     if (cache?.includes("public")) out.headers.set("cache-control", cache.replace("public", "private"));
-    out.headers.set("x-frame-options", "DENY");
     return out;
   }
 

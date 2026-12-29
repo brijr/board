@@ -317,7 +317,7 @@ describe("the board", () => {
     expect([logo, other]).toEqual([{ id: expect.stringMatching(/^logo_[a-f0-9]{20}$/), size: 0.6, shade: null, plain: false }, undefined]);
     const res = await fetch(`${b.base}/api/logos/${logo!.id}`);
     expect([res.status, res.headers.get("content-type"), res.headers.get("x-content-type-options")]).toEqual([200, "image/svg+xml", "nosniff"]);
-    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox, frame-ancestors 'none'");
     expect(await b.logos(b.work)).not.toContainEqual(expect.anything());
     // An agent has no use for it
     expect(await b.logos(b.base, {})).toEqual([undefined, undefined]);

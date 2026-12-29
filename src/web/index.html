@@ -93,6 +93,10 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // Only as a page of its own, also when a browser has this one from an older Board that didn't say so
+      if (window.top !== window.self) document.getElementById("root").remove();
+    </script>
     <noscript>Board is the agent server for your own network. Agents: read <a href="/llms.txt">/llms.txt</a>.</noscript>
     <script type="module" src="/main.js?v=BOARD_BUILD_ID" onerror="boardScriptFailed()"></script>
   </body>
