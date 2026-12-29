@@ -1,0 +1,33 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "board-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  // Only under its own name
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "push.board.systems", "custom_domain": true }],
+
+  // Cloudflare writes down every request unless told not to
+  "observability": { "enabled": false, "logs": { "enabled": false }, "traces": { "enabled": false }, "issues": { "enabled": false } },
+  "logpush": false,
+
+  "secrets": { "required": ["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM", "APNS_TOPIC", "PASS_KEY"] },
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "PHONES", "class_name": "Phone" },
+      { "name": "SIGNER", "class_name": "Signer" }
+    ]
+  },
+  "exports": {
+    "Phone": { "type": "durable-object", "storage": "sqlite" },
+    "Signer": { "type": "durable-object", "storage": "sqlite" }
+  },
+
+  "ratelimits": [
+    { "name": "SENDERS", "namespace_id": "7801", "simple": { "limit": 300, "period": 60 } },
+    { "name": "NEW_PHONES", "namespace_id": "7802", "simple": { "limit": 10, "period": 60 } },
+    { "name": "ALL_NEW_PHONES", "namespace_id": "7803", "simple": { "limit": 120, "period": 60 } }
+  ]
+}

@@ -5,9 +5,10 @@
  * same, scrambled the same way, from Apple.
  */
 import { alertAnswers, alertText, type AlertAnswers, type AlertText } from "../shared/alert";
+import { type AppleKey, applePayload, fits, signedToken, SUMMARY_TTL_SECONDS, TTL_SECONDS } from "../shared/apple";
 import { setting } from "../shared/home";
 import type { NeedsYouItem } from "../shared/types";
-import { type AppleKey, ApplePush, MAX_PAYLOAD, PRODUCTION, refusesKey, SANDBOX, signedToken } from "./apple";
+import { ApplePush, PRODUCTION, refusesKey, SANDBOX } from "./apple";
 import type { BoardDb, PushSubscriptionKeys } from "./db";
 import type { Reach } from "./quiet";
 
@@ -64,9 +65,7 @@ interface Refusal {
 
 // Says nothing about whose board this is
 const DEFAULT_CONTACT = "mailto:push@example.com";
-const TTL_SECONDS = 4 * 3600;
-/** What came in during quiet hours is told once, so also to a phone that is turned on late. */
-const SUMMARY_TTL_SECONDS = 12 * 3600;
+/** What a later one replaces. */
 const SUMMARY = "quiet-hours";
 const VAPID_KEY = "vapid";
 const TIDY_MS = 5_000;
@@ -346,9 +345,9 @@ export class PushSender {
       log(null, "Not a browser push service.");
       return { why: "Not a browser push service.", passes: false };
     }
-    const ttl = alertKey === SUMMARY ? SUMMARY_TTL_SECONDS : TTL_SECONDS;
+    const how = alertKey === SUMMARY ? { name: SUMMARY, ttl: SUMMARY_TTL_SECONDS } : { ttl: TTL_SECONDS };
     try {
-      const { status, detail, gone } = await (app ? this.toApp(sub, message, ttl) : this.toBrowser(sub, message as PushMessage, ttl));
+      const { status, detail, gone } = await (app ? this.toApp(sub, message, how) : this.toBrowser(sub, message as PushMessage, how.ttl));
       if (status >= 200 && status < 300) {
         log(status, null);
         return null;
@@ -395,19 +394,14 @@ export class PushSender {
     return { status: res.status, detail, gone: res.status === 404 || res.status === 410 };
   }
 
-  private async toApp(sub: PushSubscriptionKeys, message: AppMessage, ttl: number): Promise<Heard> {
+  private async toApp(sub: PushSubscriptionKeys, message: AppMessage, { name, ttl }: { name?: string; ttl: number }): Promise<Heard> {
     if (!this.apple) return { status: 0, detail: "no key", gone: false };
     const quiet = message.title === undefined;
-    const sending = {
-      topic: sub.topic!,
-      payload: await sealForApp(sub, message, quiet),
-      quiet,
-      // The newest word on what waits is enough
-      name: quiet ? "tidy" : (message.tag ?? SUMMARY),
-      ttl,
-    };
+    // The newest word on what waits is enough
+    const sending = { topic: sub.topic!, quiet, name: quiet ? TIDY : (message.tag ?? name), ttl };
+    const payload = applePayload(await sealForApp(sub, message, quiet), quiet);
     const deviceToken = sub.endpoint.slice(APP.length);
-    const send = (sandbox: boolean) => this.apple!.send(this.appleServers[sandbox ? 1 : 0], deviceToken, sending);
+    const send = (sandbox: boolean) => this.apple!.send(this.appleServers[sandbox ? 1 : 0], deviceToken, sending, payload);
     let heard = await send(sub.sandbox ?? false);
     // Which of Apple's servers knows a phone depends on how the app got on it, and only they can say
     if (heard.reason === "BadDeviceToken") {
@@ -421,25 +415,19 @@ export class PushSender {
   }
 }
 
+/** The newest word on what waits is enough, so each takes the place of the one before. */
+const TIDY = "tidy";
+
 const isApp = (sub: PushSubscriptionKeys): boolean => Boolean(sub.topic);
 
-/** What Apple carries: that Board has a question, and the rest scrambled. What doesn't fit is left to the board. */
-async function sealForApp(sub: PushSubscriptionKeys, message: AppMessage, quiet: boolean): Promise<object> {
-  const aps = quiet
-    ? { "content-available": 1 }
-    : {
-        alert: { title: "Board", body: "Has a question for you." },
-        sound: "default",
-        "mutable-content": 1,
-        // Gives the app a moment to send what still waits
-        "content-available": 1,
-      };
+/** What only the phone can read. What doesn't fit in what Apple carries is left to the board. */
+async function sealForApp(sub: PushSubscriptionKeys, message: AppMessage, quiet: boolean): Promise<string> {
   const { open, answers, ...rest } = message;
   const shorter = [message, { ...rest, answers }, { ...rest, answers: answers && { ...answers, choices: [] } }, rest];
-  let payload = {};
+  let sealed = "";
   for (const words of shorter) {
-    payload = { aps, sealed: Buffer.from(await encryptPush(JSON.stringify(words), sub)).toString("base64") };
-    if (Buffer.byteLength(JSON.stringify(payload)) <= MAX_PAYLOAD) break;
+    sealed = Buffer.from(await encryptPush(JSON.stringify(words), sub)).toString("base64");
+    if (fits(applePayload(sealed, quiet))) break;
   }
-  return payload;
+  return sealed;
 }

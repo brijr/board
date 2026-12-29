@@ -1,0 +1,71 @@
+# Notifications for everybody's Board app
+
+Apple only takes notifications for an app from whoever signed it. For the copy of the iPhone app that TestFlight has, that is Board's own key, which can't be handed out. So this small service has it, and passes on what people's Boards send. It runs as a Cloudflare Worker at `push.board.systems`, and this is all of its code.
+
+A Board with an Apple key of its own never uses it. Neither does one with `"relay": false` in `~/.board/config.json`.
+
+## How it works
+
+1. The phone gives this service the address Apple gave it. The service asks Apple whether that is a phone with this app, and hands out a **pass**: that same address, scrambled with a key that only this service has.
+2. The phone gives the pass to its Board, together with a key of its own. Board never learns what Apple calls the phone.
+3. For a question, Board scrambles the words with the phone's key and sends them here with the pass.
+4. The service puts them under fixed words, "Has a question for you.", and gives them to Apple. The phone unscrambles what it gets and shows that instead. If it can't, the fixed words show.
+5. What Apple says goes back to Board, which forgets a phone that is gone.
+
+Whoever knows what Apple calls a phone can get a pass for it. That is the phone, and a Board that says it has an Apple key of its own, because such a Board sends without this service.
+
+A pass works for 180 days, and the app gets another one after 30. Turning notifications off, or moving the app to another Board, ends it at once.
+
+## What it sees and keeps
+
+- **What a question or an answer says:** never. It is scrambled on the computer that Board runs on, and only the phone has the key.
+- **What it sees while it passes something on:** what Apple calls the phone, how long the scrambled text is, whether it is a quiet one, whether it is the summary after quiet hours, which Apple keeps longer for a phone that is off, a name without meaning that lets a later notification replace an earlier one, and the network address that asks.
+- **What it keeps:** for each phone, under a fingerprint that only the service's own key leads to, how many more notifications it may get and when the last one went out. That is deleted at most 8 hours after the last one. If a pass was taken back, the time that pass was made is kept too, until the pass would have run out, which is at most 180 days.
+- **What it doesn't keep:** phones, passes, texts, network addresses. It counts requests per network address for a minute, in memory. It writes no logs, and Cloudflare's own are turned off in `wrangler.jsonc`.
+- **Cloudflare:** can restore what was deleted for 30 days, and keeps its own traffic figures.
+
+Whoever runs the service could change it to see which phone gets something, when, and from which network address. They could not read any of it.
+
+## Limits
+
+| | |
+| --- | --- |
+| One phone | 200 notifications at once, and 25 more each hour. A busy board needs about 200 in a whole day |
+| One network address | 300 requests and 10 new passes a minute |
+| New passes for everybody | 120 a minute, in each of Cloudflare's places. That can only hold up new phones |
+| Apple's signature | made in one place, and again every 45 minutes. Apple allows one in 20 to 60 minutes |
+
+## What it answers
+
+| | |
+| --- | --- |
+| `POST /v1/pass` `{ token, topic, pass? }` | a pass for a phone, or the one it has while that is good |
+| `DELETE /v1/pass` `{ token, pass }` | ends that pass and those before it |
+| `POST /v1/send` `{ sealed, quiet?, name?, long? }`, with `Authorization: Bearer <pass>` | sends it. Apple keeps it for 4 hours while the phone is off, and with `long` for 12 |
+
+A refusal has a `reason`, and says in `from` whether it is Apple's or its own. `410` always means that nothing sent with this pass will arrive, `429` and `5xx` that it may later.
+
+## Running it
+
+You need a Cloudflare account with the domain on it, and a key from Apple for this app alone and for production alone, so that it opens nothing else if it ever leaks.
+
+```bash
+cd relay
+export APNS_KEY="$(cat AuthKey_ABCDE12345.p8)" APNS_KEY_ID=ABCDE12345 APNS_TEAM=ABCDE12345 APNS_TOPIC=com.yourname.board
+export PASS_KEY="$(openssl rand -base64 32)"
+bun -e 'console.log(JSON.stringify(Object.fromEntries(["APNS_KEY", "APNS_KEY_ID", "APNS_TEAM", "APNS_TOPIC", "PASS_KEY"].map((name) => [name, process.env[name]]))))' > secrets.json
+bunx wrangler@4 deploy --secrets-file secrets.json
+rm secrets.json
+```
+
+Later deploys leave the secrets alone: `bunx wrangler@4 deploy`. For another address, change `routes` in `wrangler.jsonc`, and put it in the config of the Boards that should use it.
+
+To see whether Apple takes the key, ask for a pass for a phone that doesn't exist. `BadDeviceToken` is the good answer: Apple knows the key and not the phone.
+
+```bash
+curl -s https://push.board.systems/v1/pass -d '{"token":"'$(printf 'a1%.0s' {1..32})'","topic":"com.yourname.board"}'
+```
+
+Another `PASS_KEY` ends every pass at once. Each phone gets a new one when its app is opened the next time.
+
+`wrangler dev` runs all of it except Apple, which only speaks HTTP/2 and wrangler on your computer doesn't. `bun test tests/relay.test.ts` runs it with a stand-in.

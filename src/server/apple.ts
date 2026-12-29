@@ -1,24 +1,6 @@
 /** Notifications for the iPhone app, sent straight to Apple with the key of whoever signed the app. */
 import http2 from "node:http2";
-
-export interface AppleKey {
-  /** What is in the .p8 file. */
-  key: string;
-  keyId: string;
-  team: string;
-}
-
-export interface AppleMessage {
-  /** The app's bundle ID. */
-  topic: string;
-  payload: unknown;
-  /** Wakes the app and shows nothing. Apple lets only a few of these through in an hour. */
-  quiet?: boolean;
-  /** A later one with the same name takes the place of this one. */
-  name?: string;
-  /** Seconds Apple keeps it for a phone that is off. */
-  ttl: number;
-}
+import { appleHeaders, type AppleKey, type AppleMessage, appleSignature, SIGNATURE_MS } from "../shared/apple";
 
 export interface AppleAnswer {
   status: number;
@@ -35,20 +17,7 @@ export const refusesKey = ({ status, reason }: AppleAnswer): boolean =>
 
 export const PRODUCTION = "https://api.push.apple.com";
 export const SANDBOX = "https://api.sandbox.push.apple.com";
-/** What Apple accepts for one notification. */
-export const MAX_PAYLOAD = 4096;
-/** Apple refuses a signature older than an hour, and too many new ones. */
-const SIGNATURE_MS = 45 * 60_000;
 const WAIT_MS = 10_000;
-
-const b64url = (data: ArrayBuffer | string) => Buffer.from(data as string).toString("base64url");
-
-/** A signed statement, as both Apple and the browsers' push services ask for. */
-export async function signedToken(privateKey: CryptoKey, header: object, claims: object): Promise<string> {
-  const unsigned = [header, claims].map((part) => b64url(JSON.stringify(part))).join(".");
-  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, Buffer.from(unsigned));
-  return `${unsigned}.${b64url(signature)}`;
-}
 
 export class ApplePush {
   private signed: { at: number; token: Promise<string> } | null = null;
@@ -56,31 +25,26 @@ export class ApplePush {
   constructor(private key: AppleKey) {}
 
   private token(): Promise<string> {
-    if (!this.signed || Date.now() - this.signed.at > SIGNATURE_MS) this.signed = { at: Date.now(), token: this.sign() };
+    if (!this.signed || Date.now() - this.signed.at > SIGNATURE_MS) {
+      this.signed = { at: Date.now(), token: appleSignature(this.key) };
+    }
     return this.signed.token;
   }
 
-  private async sign(): Promise<string> {
-    const { key, keyId, team } = this.key;
-    const der = Buffer.from(key.replace(/-----[^-]+-----|\s/g, ""), "base64");
-    const ecdsa = { name: "ECDSA", namedCurve: "P-256" };
-    const privateKey = await crypto.subtle.importKey("pkcs8", der, ecdsa, false, ["sign"]);
-    return signedToken(privateKey, { alg: "ES256", kid: keyId }, { iss: team, iat: Math.floor(Date.now() / 1000) });
-  }
-
-  async send(server: string, deviceToken: string, message: AppleMessage): Promise<AppleAnswer> {
-    const answer = await this.post(server, deviceToken, message);
+  async send(server: string, deviceToken: string, message: AppleMessage, payload: string): Promise<AppleAnswer> {
+    const answer = await this.post(server, deviceToken, message, payload);
     if (answer.reason !== "ExpiredProviderToken") return answer;
     // The Mac's clock was changed
     this.signed = null;
-    return this.post(server, deviceToken, message);
+    return this.post(server, deviceToken, message, payload);
   }
 
   /** Apple only speaks HTTP/2, which `fetch` doesn't. Questions are rare enough for a connection each. */
   private async post(
     server: string,
     deviceToken: string,
-    { topic, payload, quiet, name, ttl }: AppleMessage
+    message: AppleMessage,
+    payload: string
   ): Promise<AppleAnswer> {
     const authorization = `bearer ${await this.token()}`;
     const session = http2.connect(server);
@@ -96,11 +60,7 @@ export class ApplePush {
           ":method": "POST",
           ":path": `/3/device/${deviceToken}`,
           authorization,
-          "apns-topic": topic,
-          "apns-push-type": quiet ? "background" : "alert",
-          "apns-priority": quiet ? "5" : "10",
-          "apns-expiration": String(Math.floor(Date.now() / 1000) + ttl),
-          ...(name && { "apns-collapse-id": name }),
+          ...appleHeaders(message),
         });
         let status = 0;
         let body = "";
@@ -119,7 +79,7 @@ export class ApplePush {
           if (status) resolve({ status, reason });
           else reject(new Error("Apple closed the connection."));
         });
-        req.end(JSON.stringify(payload));
+        req.end(payload);
       });
     } finally {
       session.destroy();

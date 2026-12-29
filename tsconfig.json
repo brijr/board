@@ -10,5 +10,5 @@
     "paths": { "@/*": ["./src/web/*"] },
     "types": ["bun-types"]
   },
-  "include": ["src", "bin", "scripts", "tests"]
+  "include": ["src", "bin", "scripts", "tests", "relay"]
 }

@@ -7,7 +7,7 @@ import path from "node:path";
 import sealed from "../ios/Tests/sealed.json";
 import { loadAppleKey } from "../src/cli/config";
 import { startBoardServer } from "../src/server";
-import type { AppleKey } from "../src/server/apple";
+import type { AppleKey } from "../src/shared/apple";
 import { PeerLookup } from "../src/server/peers";
 import { encryptPush } from "../src/server/push";
 import { alertAnswers } from "../src/shared/alert";
@@ -636,4 +636,8 @@ test("in quiet hours the app only gets the number, and once they are over one no
   // With a tag the app would take it for one question, and away again as soon as that isn't open
   expect(message).toEqual({ title: expect.stringMatching(/^2 questions from /), body: "shop and docs", item: `post:${first}`, count: 2, answers: null });
   expect(open).toHaveLength(2);
+
+  // Word of a new device doesn't take its place
+  await b.running.hub.push!.tell({ title: "New device", body: "iPhone" });
+  expect(b.sent[3]!.headers).not.toHaveProperty("apns-collapse-id");
 });
