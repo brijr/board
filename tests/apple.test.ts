@@ -403,6 +403,8 @@ test("a question closed elsewhere takes its notification away, quietly and once"
   await b.register();
   const first = await b.ask({ topic: "One" });
   const second = await b.ask({ topic: "Two" });
+  // They go out side by side, so the last one is only sure to come in last once the others have
+  await until(() => b.sent.length === 2);
   await b.ask({ topic: "Three" });
   await until(() => b.sent.length === 3);
   const { tag } = await read(b.sent[2]!);
