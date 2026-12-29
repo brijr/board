@@ -99,8 +99,8 @@ export const lastSaid = (p: Post) => p.replies.findLast((r) => r.source === "hum
  * sending it on would only confuse. One that T3 has in line isn't late, unless it was refused before.
  */
 export function isUndelivered(p: Post, now = Date.now()): boolean {
-  // You can write on a task without finishing it
-  const at = p.state === "todo" ? lastSaid(p)?.createdAt : p.resolvedAt;
+  // You can write on a task without finishing it. Dismissing one leaves no words
+  const at = p.state === "todo" && !p.dismissed ? lastSaid(p)?.createdAt : p.resolvedAt;
   if (p.pickup !== "waiting" || p.nudgedAt || !at) return false;
   if (p.gaveUp) return true;
   const minutes = (now - Date.parse(at)) / 60_000;

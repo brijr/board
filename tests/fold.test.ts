@@ -126,6 +126,14 @@ test("an answer counts as undelivered until it is picked up, resent or a day old
   expect(isUndelivered(said("2026-01-02T11:00:00Z"), now)).toBe(true);
   expect(isUndelivered(said("2026-01-02T11:55:00Z"), now)).toBe(false);
   expect(isUndelivered({ ...said("2026-01-02T11:00:00Z"), pickup: "picked-up" }, now)).toBe(false);
+
+  // A question saved for later that you dismissed goes by when you did that, whatever you wrote on it before
+  for (const before of [post("todo"), said("2025-12-30T11:00:00Z")]) {
+    const dismissed = (resolvedAt: string) => ({ ...before, pickup: "waiting", deferred: true, dismissed: true, resolvedAt }) as Post;
+    expect(isUndelivered(dismissed("2026-01-02T11:00:00Z"), now)).toBe(true);
+    expect(isUndelivered(dismissed("2026-01-02T11:55:00Z"), now)).toBe(false);
+    expect(isUndelivered(dismissed("2026-01-01T11:00:00Z"), now)).toBe(false);
+  }
 });
 
 test("an answer Board is still sending says so, and is no alarm while it goes as it should", () => {

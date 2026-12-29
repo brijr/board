@@ -6,6 +6,7 @@ import "./loopback";
 import { startBoardServer } from "../src/server";
 import { BoardDb } from "../src/server/db";
 import { ALWAYS_AUTHOR } from "../src/shared/always";
+import { isUndelivered } from "../src/web/fold";
 import type { AgentEvent, BoardState, Decision, Post, PostAnswer, T3ActionRequest } from "../src/shared/types";
 
 const GRACE = 20;
@@ -388,6 +389,17 @@ test("what they saved for later can be dismissed too, and a task or a note can't
   const note = b.ask({ state: "note", message: "Moved the photos" });
   for (const id of [task, note]) expect((await b.dismiss(id)).status).toBe(409);
   expect(b.post(task).resolvedAt).toBeNull();
+});
+
+test("one saved for later that its agent never heard about is reported, like any other", async () => {
+  const b = start();
+  const ids = [b.ask(), b.ask()];
+  await b.call("POST", `/api/posts/${ids[1]}/todo`, {}, { origin: b.base });
+  for (const id of ids) await b.dismiss(id);
+  const { undelivered } = b.hub.getState();
+  expect(undelivered.map((p) => p.id).sort()).toEqual([...ids].sort());
+  const soon = Date.now() + 20 * 60_000;
+  expect(undelivered.map((p) => [isUndelivered(p), isUndelivered(p, soon)])).toEqual([[false, true], [false, true]]);
 });
 
 test("a board that was left open since before this closes a question the same way", async () => {
