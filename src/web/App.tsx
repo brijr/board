@@ -58,7 +58,7 @@ import {
   EmptyTitle,
 } from "./components/ui/empty";
 import {
-  appAlertsOn,
+  appAlerts,
   disablePush,
   enablePush,
   needsInstall,
@@ -171,6 +171,7 @@ export function App() {
 
   // This device gets alerts from the server, so the page must not repeat them
   const [pushOn, setPushOn] = useState(false);
+  const [alertsThrough, setAlertsThrough] = useState<string | null>(null);
   const [questionInAlerts, setQuestionInAlerts] = useState(showsQuestion);
   const pageAlerts = useRef(false);
   pageAlerts.current = alertsEnabled && !pushOn;
@@ -402,10 +403,11 @@ export function App() {
   useEffect(() => {
     if (!inApp()) return;
     tellApp("theme", { theme: readTheme() });
-    void appAlertsOn().then(
-      (on) => {
+    void appAlerts().then(
+      ({ on, through }) => {
         setAlertsEnabled(on);
         setPushOn(on);
+        setAlertsThrough(through ?? null);
       },
       () => {}
     );
@@ -1347,6 +1349,7 @@ export function App() {
               alertsHint={alertsHint}
               onToggleAlerts={() => void toggleAlerts()}
               pushOn={pushOn}
+              alertsThrough={alertsThrough}
               showsQuestion={questionInAlerts}
               onToggleQuestion={(on) => void toggleQuestion(on)}
               testHint={testHint}

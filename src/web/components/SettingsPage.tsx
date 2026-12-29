@@ -46,6 +46,8 @@ export interface SettingsPageProps {
   onToggleAlerts: () => void;
   /** Alerts reach this device while Board is closed. */
   pushOn: boolean;
+  /** The service they go through on their way to the iPhone app, if any. */
+  alertsThrough: string | null;
   /** How the last test went. */
   testHint: TestHint | null;
   onTestAlert: () => void;
@@ -345,6 +347,7 @@ function Notifications({
   alertsHint,
   onToggleAlerts,
   pushOn,
+  alertsThrough,
   testHint,
   onTestAlert,
   showsQuestion,
@@ -389,6 +392,12 @@ function Notifications({
             </Button>
           }
         />
+      )}
+      {alertsThrough && (
+        <p className={cn(settingNote, "mt-3")}>
+          On their way here, notifications pass through {alertsThrough.replace(/^push\.(?=board\.systems$)/, "")} and
+          Apple. They are scrambled, and only this iPhone can read them.
+        </p>
       )}
     </SettingGroup>
   );

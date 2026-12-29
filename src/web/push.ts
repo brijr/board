@@ -58,9 +58,15 @@ export function setShowsQuestion(on: boolean): void {
   } catch {}
 }
 
+export interface AppAlerts {
+  on: boolean;
+  /** The service they go through on their way to Apple. Left out when Board sends them itself, and by an older app. */
+  through?: string;
+}
+
 /** Whether the iPhone app has alerts on. It turns them on by itself the first time. */
-export async function appAlertsOn(): Promise<boolean> {
-  return (await askApp<{ on: boolean }>("alerts", { showQuestion: showsQuestion() })).on;
+export function appAlerts(): Promise<AppAlerts> {
+  return askApp<AppAlerts>("alerts", { showQuestion: showsQuestion() });
 }
 
 /** Subscribes this device, or confirms that it still is. */

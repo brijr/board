@@ -36,7 +36,7 @@ const draw = (path: readonly SettingsPageId[], props: Partial<SettingsPageProps>
   renderToString(
     createElement(SettingsPage, {
       state: board(), version: "1.2.3", path, onOpen: nothing, onUp: nothing, onBack: nothing, onRefresh: async () => {},
-      onShortcuts: nothing, alertsEnabled: true, alertsHint: "", onToggleAlerts: nothing, pushOn: true, testHint: null,
+      onShortcuts: nothing, alertsEnabled: true, alertsHint: "", onToggleAlerts: nothing, pushOn: true, alertsThrough: null, testHint: null,
       onTestAlert: nothing, showsQuestion: true, onToggleQuestion: nothing, ...props,
     })
   );
@@ -274,6 +274,16 @@ describe("in the iPhone app", () => {
     page.webkit = { messageHandlers: { bodo: { postMessage: async () => null } } };
     page.window = { ...(before as object | undefined), location: { host: "board.example.ts.net", origin: "https://board.example.ts.net" } };
     expect(read([])).toEqual(expect.arrayContaining(["Address", "board.example.ts.net", "Change"]));
+  });
+
+  test("where notifications are turned on it says what they pass through, also before they are", () => {
+    const says = (props: Partial<SettingsPageProps>) => read(["notifications"], props).join(" ");
+    const through = "notifications pass through board.systems and Apple. They are scrambled, and only this iPhone can read them.";
+    expect(says({ alertsThrough: "push.board.systems" })).toContain(through);
+    expect(says({ alertsThrough: "push.board.systems", alertsEnabled: false, pushOn: false })).toContain(through);
+    expect(says({ alertsThrough: "push.example.com" })).toContain("pass through push.example.com and Apple");
+    // Straight to Apple, or in a browser
+    expect(says({})).not.toContain("pass through");
   });
 });
 

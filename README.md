@@ -213,7 +213,7 @@ It has a widget too. On the Home Screen, the medium and large sizes show the que
 
 You can also send a screenshot to an agent. Tap **Share** in any app, then **Board**, pick the agent, add a line if you like and tap **Send**. Links and text work too. It arrives as a message from you in that agent's T3 thread, with a link to each picture that the agent can open. Like an answer, it waits on the phone for up to 12 hours when Board can't be reached, and a notification says so if it can't be sent. Very large photos are made smaller first. Board deletes these pictures after 30 days.
 
-There is no App Store version. You build it yourself, which takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
+There is no App Store version, and a copy for everybody on TestFlight is still being prepared. Until then you build it yourself, which takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
 
 1. Give the app a name of its own, and your team:
 
@@ -233,7 +233,17 @@ There is no App Store version. You build it yourself, which takes a Mac with Xco
 
 4. Open the app and type the address of your board. Or open that address in Safari and tap **Settings → Advanced → Board for iPhone → Open**.
 
-Your computer sends notifications straight to Apple, with no other service in between. Apple passes on scrambled text that only your phone can read. It does see which phone gets one and when. If the phone can't unscramble it, the notification says "Has a question for you".
+With a key of your own, your computer sends notifications straight to Apple, with no other service in between. Apple passes on scrambled text that only your phone can read. It does see which phone gets one and when. If the phone can't unscramble it, the notification says "Has a question for you".
+
+**The copy from TestFlight.** Only the key it was signed with can send to it, and nobody can hand that out. So a Board without a key of its own sends its notifications for that copy through a small service at `push.board.systems`, scrambled in the same way. The service can't read them. It sees which phone gets one, when, and the network address it came from. It writes no logs and has no list of phones. [relay/](relay/README.md) has its code, and says exactly what it keeps and for how long. Nothing goes there until you turn on notifications in that copy of the app, and **Settings → Notifications** says so in there.
+
+If you don't want that, put this in `~/.board/config.json` and restart Board:
+
+```json
+{ "relay": false }
+```
+
+An address there, such as `"https://push.example.com"`, is for a service that you run yourself, with an app that you built for it. With `true`, a Board that has its own key also sends through `push.board.systems`, so that it reaches both your copy and the one from TestFlight.
 
 If alerts were on in the Home Screen version, the app takes over from it, so a question doesn't buzz twice. Open that version once after updating Board, or remove it, so Board knows both are on the same phone.
 
