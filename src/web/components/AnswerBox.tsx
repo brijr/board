@@ -7,15 +7,18 @@ import { Tap } from "./Tap";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
 
+/** Ticks these too, or takes them all away when they are ticked already. */
+export function tick(ticked: string[], choices: string[]): string[] {
+  const others = ticked.filter((c) => !choices.includes(c));
+  return others.length + choices.length === ticked.length ? others : [...others, ...choices];
+}
+
 /** Choices ticked on questions that take several, by question. */
 export function usePicked() {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const toggle = (id: string, choice: string) => {
+  const toggle = (id: string, choices: string[]) => {
     haptic("light");
-    setPicked((p) => {
-      const now = p[id] ?? [];
-      return { ...p, [id]: now.includes(choice) ? now.filter((c) => c !== choice) : [...now, choice] };
-    });
+    setPicked((p) => ({ ...p, [id]: tick(p[id] ?? [], choices) }));
   };
   return [picked, toggle] as const;
 }
@@ -26,7 +29,7 @@ interface AnswerBoxProps {
   /** Takes several, sent together. */
   multi?: boolean;
   chosen?: string[];
-  onToggle: (choice: string) => void;
+  onToggle: (choices: string[]) => void;
   onAnswer: (e: React.MouseEvent, answer: string) => void;
   /** A few quiet words under it all. */
   note?: string | null;
@@ -47,11 +50,16 @@ export function AnswerBox({
 }: AnswerBoxProps) {
   // In the order they were offered, whatever order they were ticked in
   const multiAnswer = choices.filter((c) => chosen.includes(c)).join(", ");
+  const pickedAll = choices.every((c) => chosen.includes(c));
 
   return (
     <div className="flex flex-col gap-3">
       {choices.length > 0 && (
-        <div className="flex max-w-md flex-col gap-1.5">
+        <div
+          role={multi ? "group" : undefined}
+          aria-label={multi ? "Pick any that apply" : undefined}
+          className="flex max-w-md flex-col gap-1.5"
+        >
           {choices.map((c, i) => (
             <Button
               key={c}
@@ -65,7 +73,7 @@ export function AnswerBox({
                   chosen.includes(c) &&
                   "border-foreground bg-foreground/[0.06] dark:border-foreground dark:bg-foreground/10"
               )}
-              onClick={(e) => (multi ? onToggle(c) : onAnswer(e, c))}
+              onClick={(e) => (multi ? onToggle([c]) : onAnswer(e, c))}
             >
               {multi && (
                 <span
@@ -112,11 +120,11 @@ export function AnswerBox({
       )}
 
       {multi && (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5">
           <Button
             size="lg"
             data-send=""
-            className="max-sm:flex-1"
+            className="max-sm:flex-1 sm:min-w-28"
             disabled={chosen.length === 0}
             onClick={(e) => onAnswer(e, multiAnswer)}
           >
@@ -126,7 +134,11 @@ export function AnswerBox({
             </Kbd>
             <Tap inset="-3px -1px" />
           </Button>
-          <span className="text-[13px] text-muted-foreground">Pick any that apply</span>
+          {/* As wide with either */}
+          <Button variant="ghost" size="lg" className="min-w-25" onClick={() => onToggle(choices)}>
+            {pickedAll ? "Pick none" : "Pick all"}
+            <Tap inset="-3px -1px" />
+          </Button>
         </div>
       )}
 

@@ -416,7 +416,7 @@ export function NeedsYou({ items, later: canWait, searching, scope, live, multiH
         recommended={item.kind === "post" ? item.recommended : null}
         multi={multi}
         chosen={picked[item.id]}
-        onToggle={(c) => toggle(item.id, c)}
+        onToggle={(some) => toggle(item.id, some)}
         onAnswer={(e, choice) => answer(e, item, choice)}
         note={note}
       >

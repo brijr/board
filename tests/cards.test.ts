@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { startBoardServer } from "../src/server";
 import type { NeedsYouItem, Post } from "../src/shared/types";
 import { laterFrom } from "../src/web/cards";
+import { AnswerBox, tick } from "../src/web/components/AnswerBox";
 
 test("the questions that can wait are one list, the oldest first, with one put off a moment ago and no tasks", () => {
   const { hub, stop } = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
@@ -35,4 +38,20 @@ test("the questions that can wait are one list, the oldest first, with one put o
   } finally {
     stop();
   }
+});
+
+test("a question that takes several can be answered with all of them in one tap, and that tap taken back", () => {
+  const choices = ["Fix the typo", "Sort the list", "Update the guide"];
+  expect(tick([], ["Sort the list"])).toEqual(["Sort the list"]);
+  expect(tick(["Sort the list"], ["Sort the list"])).toEqual([]);
+  expect(tick([], choices)).toEqual(choices);
+  expect(tick(["Sort the list"], choices).sort()).toEqual(choices);
+  expect(tick([...choices].reverse(), choices)).toEqual([]);
+
+  const nothing = () => {};
+  const look = (chosen: string[], multi = true) => renderToString(createElement(AnswerBox, { choices, multi, chosen, onToggle: nothing, onAnswer: nothing }));
+  expect(look([])).toContain("Pick all");
+  expect(look(["Sort the list"])).toContain("Pick all");
+  expect(look(choices)).toContain("Pick none");
+  expect(look([], false)).not.toContain("Pick");
 });
