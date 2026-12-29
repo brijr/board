@@ -5,11 +5,11 @@ import { cn } from "cn";
 import { linksOf, shortAddresses } from "../../shared/links";
 import { DONE, isOwnTask, lastWord, NOT_DONE, STILL_NEEDED, TASK_LIMITS, YOU_DO_IT } from "../../shared/tasks";
 import type { Post } from "../../shared/types";
-import { newSendKey, postTarget } from "../api";
+import { newSendKey } from "../api";
 import type { Outgoing } from "../drafts";
-import { useDrafts, useIsPhone, useShiftGuard, type Send } from "../hooks";
+import { useDrafts, useIsPhone, useShiftGuard, type Acting, type Send } from "../hooks";
 import { useReplies } from "../replies";
-import { addId, checkId, editId } from "../taskList";
+import { addId, checkId, checkTarget, editId } from "../taskList";
 import { aboutWhat, ago, answeredLabel, t3LinkProps, unreachableNote } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Gallery } from "./Gallery";
@@ -49,6 +49,10 @@ interface TasksProps {
   readOnly: boolean;
   send: Send;
   takeBack: (id: string) => boolean;
+  /** Sends what can still be taken back. */
+  sendNow: (id: string) => Promise<void>;
+  /** What you did a moment ago, which Board may not have yet. */
+  acting: ReadonlyMap<string, Acting>;
   /** What you did here waits for a connection. */
   waiting: Outgoing[];
   onRefresh: () => void;
@@ -59,7 +63,7 @@ interface TasksProps {
 
 /** What only you can do: your own notes to yourself, and what agents left for you. */
 export function Tasks(props: TasksProps) {
-  const { open, done, searching = false, openId, onOpen, readOnly, send, takeBack, waiting, onRefresh, onAnswer, onBack } = props;
+  const { open, done, searching = false, openId, onOpen, readOnly, send, takeBack, sendNow, acting, waiting, onRefresh, onAnswer, onBack } = props;
   const phone = useIsPhone();
   const animateLayout = useAnimateLayout();
   const root = useRef<HTMLDivElement>(null);
@@ -136,7 +140,7 @@ export function Tasks(props: TasksProps) {
     send(
       p.resolvedAt
         ? { id: checkId(p.id), to: { kind: "task", change: "reopen", postId: p.id }, text: "", label: answeredLabel(title, "Put back"), about: about(p) }
-        : { id: checkId(p.id), to: postTarget(p, true, replies.writtenOn(p.id)), text: DONE, label: answeredLabel(title, "Checked off"), about: about(p) }
+        : { id: checkId(p.id), to: checkTarget(p, acting, replies.writtenOn(p.id)), text: DONE, label: answeredLabel(title, "Checked off"), about: about(p) }
     );
     leavePage();
   }
@@ -145,7 +149,7 @@ export function Tasks(props: TasksProps) {
     hold(p);
     send({
       id: checkId(p.id),
-      to: postTarget(p, true, replies.writtenOn(p.id)),
+      to: checkTarget(p, acting, replies.writtenOn(p.id)),
       text: YOU_DO_IT,
       label: `Told ${p.agent} to do it`,
       about: about(p),
@@ -172,13 +176,16 @@ export function Tasks(props: TasksProps) {
     });
   }
 
+  /** What you did to it just before goes first, or Board would turn down one of the two. */
+  const write = (p: Post, text: string) => void replies.sendReply(p, text, false, () => sendNow(checkId(p.id)));
+
   const replyForm = (p: Post) => (
     <ReplyForm
       label={`Reply to ${p.agent}`}
       placeholder={`Reply to ${p.agent}…`}
       value={replies.drafts[p.id] ?? ""}
       onChange={(v) => replies.setDraft(p.id, v)}
-      onSend={() => void replies.sendReply(p, replies.drafts[p.id] ?? "", false)}
+      onSend={() => write(p, replies.drafts[p.id] ?? "")}
       busy={replies.busyId === p.id}
       error={replies.errors[p.id]}
     />
@@ -257,7 +264,7 @@ export function Tasks(props: TasksProps) {
               size="sm"
               className={quiet}
               disabled={asked !== null || replies.busyId === p.id}
-              onClick={() => void replies.sendReply(p, STILL_NEEDED, false)}
+              onClick={() => write(p, STILL_NEEDED)}
             >
               {asked ? `Asked ${ago(asked)}` : STILL_NEEDED}
             </Button>

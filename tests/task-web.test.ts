@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { startBoardServer, type RunningBoardServer } from "../src/server";
 import { linkedPost, linkedThread, typedLink } from "../src/shared/links";
 import { postTarget, type AnswerTarget } from "../src/shared/answer";
-import { newSendKey, sendAnswer } from "../src/web/api";
+import { newSendKey, replyToPost, sendAnswer } from "../src/web/api";
 import { createOutbox, type Outgoing } from "../src/web/drafts";
 import { startOf } from "../src/web/feed";
+import { useUndoableActions } from "../src/web/hooks";
+import { allNotices, dropNotice } from "../src/web/notices";
 import { createAnswerQueue, type Outcome } from "../src/web/queue";
 import { trimStateForCache } from "../src/web/stateCache";
-import { addId, checkId, editId, isTaskAction, lastFromAgents, newTasks, taskList } from "../src/web/taskList";
+import { addId, checkId, checkTarget, editId, isTaskAction, lastFromAgents, newTasks, taskList } from "../src/web/taskList";
+import { DONE, NOT_DONE, YOU_DO_IT } from "../src/shared/tasks";
 import { STREAM_LIMIT, type BoardState, type Post, type Reply } from "../src/shared/types";
 
 const at = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -241,5 +246,163 @@ describe("without a connection", () => {
     online = true;
     await queue.flush();
     expect(board().open).toEqual(["Best words"]);
+  });
+});
+
+describe("one tap soon after another on the same task", () => {
+  const UNDO_MS = 40;
+  let running: RunningBoardServer;
+  let spies: Array<{ mockRestore: () => void }>;
+  let page: ReturnType<typeof useUndoableActions>;
+  /** What reached Board, in order. */
+  let asked: string[];
+  /** Whether a request gets there. */
+  let connected: (path: string) => boolean;
+
+  beforeEach(() => {
+    running = startBoardServer({ port: 0, dbPath: ":memory:", hubHost: "studio" });
+    [asked, connected] = [[], () => true];
+    const [real, soon] = [globalThis.fetch, globalThis.setTimeout];
+    const base = `http://127.0.0.1:${running.server.port}`;
+    spies = [
+      // The moment to undo is short, and the pauses between tries are none
+      spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) =>
+        soon(run, ms === 6000 ? UNDO_MS : ms === 1000 || ms === 3000 ? 0 : ms)) as typeof setTimeout),
+      spyOn(globalThis, "fetch").mockImplementation((async (path: string, init: RequestInit = {}) => {
+        if (!connected(path)) throw new TypeError("Load failed");
+        const { message } = init.body ? JSON.parse(String(init.body)) : {};
+        asked.push(message ?? path.split("/").at(-1));
+        return real(`${base}${path}`, { method: init.method, body: init.body, headers: { ...(init.headers as Record<string, string>), origin: base } });
+      }) as unknown as typeof fetch),
+    ];
+    renderToString(createElement(() => ((page = useUndoableActions(() => {})), null)));
+  });
+  afterEach(async () => {
+    for (const { id } of allNotices()) dropNotice(id);
+    spies.forEach((s) => s.mockRestore());
+    await running.stop();
+  });
+
+  const add = (agent: string) =>
+    running.hub.createPost({ agent, host: "studio", state: "todo", message: "Sign the lease", source: agent === "you" ? "human" : "mcp" }).id;
+  /** One that you did a while ago. */
+  const finished = (agent: string) => {
+    const id = add(agent);
+    running.hub.createReply({ postId: id, message: DONE, author: "you", source: "human", resolve: true });
+    return id;
+  };
+  /** What was tapped last on each. The page would know, but it isn't drawn here. */
+  const acting = new Map<string, { at: number; answer: Outgoing }>();
+  const shown = (id: string) => {
+    const { todos, doneTasks } = running.hub.getState();
+    const { open, done } = taskList({ todos, doneTasks }, acting);
+    return [...open, ...done].find((p) => p.id === id)!;
+  };
+  const send = (id: string, to: AnswerTarget, text = "") => {
+    const key = newSendKey();
+    page.send({ id: checkId(id), key, to, text, label: text || "Changed", about: "" });
+    acting.set(checkId(id), { at: Date.now(), answer: { key, id: checkId(id), to, text, about: "", at: Date.now() } });
+  };
+  const tap = {
+    done: (id: string) => send(id, checkTarget(shown(id), acting, []), DONE),
+    youDoIt: (id: string) => send(id, checkTarget(shown(id), acting, []), YOU_DO_IT),
+    putBack: (id: string) => send(id, { kind: "task", change: "reopen", postId: id }),
+    delete: (id: string) => send(id, { kind: "task", change: "delete", postId: id }),
+  };
+  beforeEach(() => acting.clear());
+  const later = () => Bun.sleep(UNDO_MS * 5);
+  const post = (id: string) => running.db.getPost(id);
+  const said = (id: string) => post(id)!.replies.map((r) => r.message);
+
+  test("the last one is what happens, and the only one Board hears of", async () => {
+    const own = add("you");
+    tap.done(own);
+    tap.delete(own);
+    await later();
+    expect([post(own), asked]).toEqual([null, [own]]);
+
+    asked = [];
+    const agents = finished("shop-lead");
+    tap.putBack(agents);
+    tap.youDoIt(agents);
+    await later();
+    expect([said(agents), asked]).toEqual([[DONE, YOU_DO_IT], [YOU_DO_IT]]);
+    expect(post(agents)!.resolvedAt).not.toBeNull();
+  });
+
+  test("Undo takes back only the last one, and can be tapped again for the one before", async () => {
+    const id = finished("shop-lead");
+    tap.putBack(id);
+    tap.youDoIt(id);
+    page.undo();
+    await later();
+    expect(said(id)).toEqual([DONE, NOT_DONE]);
+
+    const own = add("you");
+    tap.done(own);
+    tap.delete(own);
+    page.undo();
+    page.undo();
+    await later();
+    expect(post(own)).toMatchObject({ resolvedAt: null, replies: [] });
+  });
+
+  test("also while the first one waits for a connection", async () => {
+    const [id, other] = [finished("shop-lead"), finished("shop-lead")];
+    connected = () => false;
+    tap.putBack(id);
+    tap.putBack(other);
+    await later();
+    tap.youDoIt(id);
+    tap.youDoIt(other);
+    await later();
+    connected = () => true;
+    // Whatever else waits goes out along with this
+    expect(page.takeBack(checkId(other))).toBe(true);
+    await later();
+    expect([said(id), said(other)]).toEqual([[DONE, YOU_DO_IT], [DONE, NOT_DONE]]);
+  });
+
+  test("one that got stuck on its way doesn't come after it", async () => {
+    const id = finished("shop-lead");
+    connected = (path) => !path.endsWith("/reopen");
+    tap.putBack(id);
+    const going = page.sendNow(checkId(id));
+    tap.youDoIt(id);
+    await going;
+    await later();
+    connected = () => true;
+    // The next thing that is sent takes along whatever waits
+    page.send({ id: addId("x"), key: newSendKey(), to: { kind: "task", change: "add" }, text: "Buy milk", label: "Added", about: "", atOnce: true });
+    await later();
+    expect(said(id)).toEqual([DONE, YOU_DO_IT]);
+  });
+
+  test("words written on it take along what you did just before", async () => {
+    const write = async (id: string, text: string) => {
+      const p = shown(id);
+      await page.sendNow(checkId(id));
+      await replyToPost(p, text, false, newSendKey(), []);
+    };
+    const id = finished("shop-lead");
+    tap.putBack(id);
+    await write(id, "On Friday");
+    expect(said(id)).toEqual([DONE, NOT_DONE, "On Friday"]);
+    // The board on the page may be a moment behind all of that
+    const other = add("shop-lead");
+    tap.youDoIt(other);
+    await write(other, "With the blue pen");
+    expect(said(other)).toEqual([YOU_DO_IT, "With the blue pen"]);
+  });
+
+  test("a second one right after the first got there knows of it, before the page does", async () => {
+    const id = finished("shop-lead");
+    const before = shown(id);
+    tap.putBack(id);
+    await page.sendNow(checkId(id));
+    const { open } = taskList({ todos: [], doneTasks: [before] }, acting);
+    send(id, checkTarget(open[0]!, acting, []), DONE);
+    await later();
+    expect(said(id)).toEqual([DONE, NOT_DONE, DONE]);
   });
 });

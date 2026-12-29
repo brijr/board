@@ -14,6 +14,7 @@ import { haptic, isSwitchClick } from "./haptics";
 import { addNotice, dropNotice, say } from "./notices";
 import { createAnswerQueue, KEEP_MS, type AnswerQueue, type Outcome } from "./queue";
 import { createKeyGuard, createTapGuard } from "./strays";
+import { isTaskAction } from "./taskList";
 import { oldestFirst } from "./utils";
 
 /**
@@ -233,6 +234,7 @@ export function useUndoableActions(
     [became, failed, queue, settle, stop]
   );
 
+  /** Sends what can still be undone, without waiting for the time to do that. */
   const commit = useCallback(
     async (id: string) => {
       const action = pending.current.get(id);
@@ -240,9 +242,11 @@ export function useUndoableActions(
       pending.current.delete(id);
       clearTimeout(action.timer);
       dropNotice(action.notice);
+      // One that was on its way at the tap and got stuck would come after this and win
+      if (action.answer) queue.replace(id);
       await deliver(id, action);
     },
-    [deliver]
+    [deliver, queue]
   );
 
   /** Takes over what was answered from a notification and hasn't gone out yet. */
@@ -268,6 +272,7 @@ export function useUndoableActions(
       haptic("light");
       giveBack(answer);
       stop(answer.id, key);
+      if (answer.before) againRef.current(answer.before);
       undoneRef.current?.(answer.id, byKey);
     },
     [giveBack, queue, stop]
@@ -288,6 +293,7 @@ export function useUndoableActions(
       dropNotice(action.notice);
       if (action.answer && outbox.remove(action.answer.key)) giveBack(action.answer);
       stop(target, action.key);
+      if (action.answer?.before) againRef.current(action.answer.before);
       // Without one it is the key for whatever was last
       undoneRef.current?.(target, id === undefined);
     },
@@ -306,6 +312,31 @@ export function useUndoableActions(
     [commit, start, undo]
   );
 
+  /** Does it again under the key it had, with a moment to undo that as well. */
+  const again = (answer: Outgoing) => {
+    const { id, key, label = "", about } = answer;
+    outbox.add(answer);
+    begin(id, { key, label, about, run: async () => {}, answer });
+  };
+  const againRef = useRef(again);
+  againRef.current = again;
+
+  /** Takes out what you did to an item that nobody has heard of yet, for what you did to it since. */
+  const supplant = useCallback(
+    (id: string): Outgoing | undefined => {
+      const action = pending.current.get(id);
+      const before = action ? action.answer : queue.waiting().find((o) => o.id === id);
+      if (action) {
+        pending.current.delete(id);
+        clearTimeout(action.timer);
+        dropNotice(action.notice);
+        if (before) outbox.remove(before.key);
+      }
+      return before && { ...before, waiting: undefined };
+    },
+    [outbox, queue]
+  );
+
   const defer: Defer = useCallback(
     (id, label, run, about) => {
       if (pending.current.has(id)) return;
@@ -316,11 +347,13 @@ export function useUndoableActions(
 
   const send: Send = useCallback(
     ({ id, label, about, to, text, draftKey, onSent, atOnce, key = newSendKey() }) => {
+      // A task stays where you can tap it again, and the last tap counts. A card is gone after the first
+      const before = isTaskAction(id) && !atOnce ? supplant(id) : undefined;
       if (pending.current.has(id)) return;
       queue.replace(id, atOnce);
       const at = Date.now();
       const isAnswer = !id.startsWith("task:") && to.kind !== "task" && to.kind !== "dismiss";
-      const answer: Outgoing = { key, id, text, about, to, draftKey, at, ...(!isAnswer && { label }) };
+      const answer: Outgoing = { key, id, text, about, to, draftKey, at, before, ...(!isAnswer && { label }) };
       outbox.add(answer);
       if (draftKey) draftStore(ANSWER_DRAFTS).set(draftKey, "");
       const run = async () => onSent?.();
@@ -329,7 +362,7 @@ export function useUndoableActions(
       start(id, { key, at, answer });
       void deliver(id, { key, about, run, answer });
     },
-    [begin, deliver, outbox, queue, start]
+    [begin, deliver, outbox, queue, start, supplant]
   );
 
   /** Takes back what you did to one item, if nobody has heard of it yet. */
@@ -409,7 +442,7 @@ export function useUndoableActions(
     };
   }, [commit]);
 
-  return { acting, defer, send, undo, takeBack, waiting, undoWaiting, adopt };
+  return { acting, defer, send, undo, takeBack, sendNow: commit, waiting, undoWaiting, adopt };
 }
 
 /**

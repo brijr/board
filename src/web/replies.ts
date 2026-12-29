@@ -13,12 +13,14 @@ export function useReplies(storageKey: string, onRefresh: () => void) {
   const [given, setGiven] = useState<Record<string, Post>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  async function sendReply(p: Post, words: string, resolve: boolean) {
+  /** `first` is for what has to get there before it. */
+  async function sendReply(p: Post, words: string, resolve: boolean, first?: () => Promise<void>) {
     const text = words.trim();
     if (!text) return;
     setBusyId(p.id);
     setErrors((e) => ({ ...e, [p.id]: "" }));
     try {
+      await first?.();
       const key = newSendKey();
       const earlier = written.current[p.id] ?? [];
       const back = await replyToPost(p, text, resolve, key, earlier);

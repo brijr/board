@@ -368,7 +368,7 @@ export function App() {
 
   const cardsRef = useRef<CardsHandle>(null);
   const singleTaps = useSingleTaps();
-  const { acting: hidden, defer, send, undo, takeBack, waiting, undoWaiting, adopt } = useUndoableActions(
+  const { acting: hidden, defer, send, undo, takeBack, sendNow, waiting, undoWaiting, adopt } = useUndoableActions(
     () => void fetchState(),
     (id, byKey) => {
       if (isTaskAction(id)) return;
@@ -988,6 +988,8 @@ export function App() {
     readOnly,
     send,
     takeBack,
+    sendNow,
+    acting: hidden,
     waiting: taskChanges,
     onRefresh: () => void fetchState(),
     onAnswer: (postId: string) => openItem(`post:${postId}`),

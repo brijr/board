@@ -70,6 +70,8 @@ export interface Outgoing {
   /** The draft it goes back to, if it was typed. */
   draftKey?: string;
   at: number;
+  /** On a task, what you did to it just before this, which it took the place of. Undoing this brings that back. */
+  before?: Outgoing;
   /** It couldn't be sent yet, and the board says so. */
   waiting?: true;
   /** Taken back while it waited, and only kept to learn whether it had arrived. */

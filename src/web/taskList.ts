@@ -1,6 +1,7 @@
+import { postTarget, type PostTarget } from "../shared/answer";
 import { linkTitle, readTask } from "../shared/links";
-import { isOwnTask, isTask, wasDone } from "../shared/tasks";
-import type { BoardState, Post } from "../shared/types";
+import { isOwnTask, isTask, NOT_DONE, wasDone } from "../shared/tasks";
+import type { BoardState, Post, Reply } from "../shared/types";
 import type { Outgoing } from "./drafts";
 
 /** What you did to a task goes under one of these, with its ID after it. */
@@ -44,8 +45,25 @@ function now(p: Post, acting: Acting): Post | null {
   }
   const { at, answer } = acting.get(checkId(p.id)) ?? {};
   if (!answer) return p;
-  if (answer.to.kind === "task") return answer.to.change === "delete" ? null : { ...p, resolvedAt: null, resolvedBy: null };
-  return { ...p, resolvedAt: p.resolvedAt ?? new Date(at!).toISOString() };
+  const { key, to, text } = answer;
+  if (to.kind === "task" && to.change === "delete") return null;
+  const putBack = to.kind === "task";
+  const when = new Date(at!).toISOString();
+  const said: Reply = { id: `rep_${key}`, postId: p.id, createdAt: when, author: "you", source: "human", message: putBack ? NOT_DONE : text };
+  return {
+    ...p,
+    replies: p.replies.some((r) => r.id === said.id) ? p.replies : [...p.replies, said],
+    ...(putBack ? { resolvedAt: null, resolvedBy: null } : { resolvedAt: p.resolvedAt ?? when }),
+  };
+}
+
+/** Where it goes when you check one off or hand it back. */
+export function checkTarget(p: Post, acting: Acting, onItsWay: string[]): PostTarget {
+  const target = postTarget(p, true, onItsWay);
+  const last = acting.get(checkId(p.id))?.answer?.to;
+  // One you put back a moment ago may still be closed on Board, and this may go there instead of that
+  if (last?.kind === "task" && last.change === "reopen") target.seen.open = false;
+  return target;
 }
 
 /**
