@@ -213,7 +213,11 @@ It has a widget too. On the Home Screen, the medium and large sizes show the que
 
 You can also send a screenshot to an agent. Tap **Share** in any app, then **Board**, pick the agent, add a line if you like and tap **Send**. Links and text work too. It arrives as a message from you in that agent's T3 thread, with a link to each picture that the agent can open. Like an answer, it waits on the phone for up to 12 hours when Board can't be reached, and a notification says so if it can't be sent. Where a photo was taken, and anything else in it about you or your phone, is taken out before it leaves the phone. Very large photos are made smaller first. Board deletes these pictures after 30 days.
 
-There is no App Store version, and a copy for everybody on TestFlight is still being prepared. Until then you build it yourself, which takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
+**Get it from TestFlight.** On an iPhone with iOS 27 or later, open [testflight.apple.com/join/kXfx8x8v](https://testflight.apple.com/join/kXfx8x8v). The app is a free beta there, with room for a limited number of people at first. There is no App Store version.
+
+To connect it, open the app and type the address of your board. Or open that address in Safari and tap **Settings → Advanced → Board for iPhone → Open**. The iPhone has to be on the same private network as your board, for example through Tailscale. The app can't sign in to [other networks](#other-private-networks) that ask for a key yet, so use Safari there. Without a board of your own, tap **Try the demo** on the app's first screen, which shows made-up agents.
+
+**Or build it yourself.** This takes a Mac with Xcode 27, [xcodegen](https://github.com/yonaskolb/XcodeGen), an iPhone on iOS 27, and a paid [Apple Developer membership](https://developer.apple.com/programs/) (99 USD a year), because Apple only lets paying members send notifications.
 
 1. Give the app a name of its own, and your team:
 
