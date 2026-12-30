@@ -17,6 +17,7 @@ import { isTask, lastWord, STILL_NEEDED } from "../shared/tasks";
 import { askToSignIn, checkSignedIn } from "./access";
 import { errorText } from "./api";
 import type { Outgoing } from "./drafts";
+import { findOffer, isIPhone } from "./iphone";
 import { APP_EVENT, askApp, inApp, tellApp } from "./native";
 import { addNotice, say, seeLost } from "./notices";
 import { PreviewsContext, useHeldPreviews } from "./previews";
@@ -35,8 +36,8 @@ import { lightFor } from "../shared/mark";
 import { showInTab } from "./tabIcon";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
-import { HeaderLine } from "./components/HeaderLine";
 import { FirstScreen } from "./components/FirstScreen";
+import { HeaderLine } from "./components/HeaderLine";
 import { HeldPreviews } from "./components/HeldPreviews";
 import { ProjectIconsContext, ProjectLogosContext } from "./components/Icons";
 import { NeedsYou, type CardsHandle } from "./components/NeedsYou";
@@ -495,7 +496,10 @@ export function App() {
       return;
     }
     if (needsInstall()) {
-      setAlertsHint("On iPhone, add Board to your Home Screen first, then turn this on there.");
+      const homeScreen = "On iPhone, add Board to your Home Screen first, then turn this on there.";
+      setAlertsHint(homeScreen);
+      const offer = isIPhone() ? await findOffer().catch(() => null) : null;
+      if (offer) setAlertsHint((hint) => (hint === homeScreen ? `${hint} Or get the iPhone app, under Advanced in Settings.` : hint));
       return;
     }
     if (typeof Notification === "undefined") {

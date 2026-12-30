@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import type { AccessState } from "../src/shared/access";
 import type { AgentHookSummary, BoardState, T3NodeSummary, T3SignInStatus } from "../src/shared/types";
+import type { AppOffer } from "../src/web/iphone";
 import { Advanced } from "../src/web/components/Advanced";
 import { Computers } from "../src/web/components/Computers";
 import { OtherNetworks } from "../src/web/components/OtherNetworks";
@@ -242,8 +243,8 @@ test("link previews are under Advanced, and say what Board does", () => {
 
 describe("other networks", () => {
   const away = (more: Partial<AccessState> = {}): AccessState => ({ addresses: ["https://192.0.2.10:4848"], you: null, entries: [], ...more });
-  const advanced = (access: AccessState | null, more: { hooks?: AgentHookSummary[]; offersApp?: boolean } = {}) =>
-    renderToString(createElement(Advanced, { hooks: [], access, byHand: !access?.you, linkPreviews: true, onLinkPreviews: nothing, offersApp: false, version: "1.2.3", onOpen: nothing, ...more }));
+  const advanced = (access: AccessState | null, more: { hooks?: AgentHookSummary[]; app?: AppOffer } = {}) =>
+    renderToString(createElement(Advanced, { hooks: [], access, byHand: !access?.you, linkPreviews: true, onLinkPreviews: nothing, app: null, boardUrl: "https://board.example.ts.net", version: "1.2.3", onOpen: nothing, ...more }));
 
   test("are under Advanced, open or closed, unless the board doesn't say", () => {
     expect(opens(advanced(away()))).toEqual(["hooks", "manual", "networks"]);

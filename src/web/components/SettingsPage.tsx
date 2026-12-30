@@ -7,6 +7,7 @@ import { addressOf, isOnlyHere, useAccess } from "../access";
 import { changeSettings, errorText } from "../api";
 import { useDevices } from "../device";
 import { haptic } from "../haptics";
+import { useAppOffer } from "../iphone";
 import { say } from "../notices";
 import { inApp, tellApp } from "../native";
 import { SETTINGS_PAGES, type SettingsPageId } from "../pages";
@@ -95,19 +96,6 @@ function ThemePicker() {
   );
 }
 
-/** Whether this is an iPhone that could have the app, on a board that can reach it. */
-function useOffersApp(): boolean {
-  const [offers, setOffers] = useState(false);
-  useEffect(() => {
-    if (inApp() || !/iPhone/.test(navigator.userAgent)) return;
-    fetch("/api/push", { cache: "no-store" })
-      .then((res) => res.json())
-      .then(({ app }: { app?: boolean }) => setOffers(app === true))
-      .catch(() => {});
-  }, []);
-  return offers;
-}
-
 /**
  * Settings, and the pages inside it. Those under the one that shows stay as they are, out of sight, so going
  * back finds everything in its place.
@@ -118,7 +106,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const prompt = setupPrompt(boardUrl);
   const hooks = state.hooks ?? [];
   const refresh = () => void onRefresh();
-  const offersApp = useOffersApp();
+  const app = useAppOffer();
   const { access, refresh: refreshAccess } = useAccess();
   const { devices, refresh: refreshDevices } = useDevices(state.confirm, !state.demo);
   // From another network the lines without a key don't work
@@ -166,7 +154,8 @@ export function SettingsPage(props: SettingsPageProps) {
         linkPreviews={settings.linkPreviews}
         onLinkPreviews={(linkPreviews) => void change({ linkPreviews })}
         demo={state.demo === true}
-        offersApp={offersApp}
+        app={app}
+        boardUrl={boardUrl}
         version={version}
         onOpen={onOpen}
       />
