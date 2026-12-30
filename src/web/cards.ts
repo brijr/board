@@ -59,3 +59,17 @@ export function laterFrom(todos: Post[], putOff: Asked[]): Later[] {
   for (const p of todos) if (!isTask(p)) byId.set(`post:${p.id}`, asLater(p));
   return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
+
+/**
+ * What a card has on it, down to its answers. Another one means that something there has moved or says something else,
+ * so a tap that was on its way was meant for what was there before.
+ */
+export function asShown(card: Card): string {
+  if (card.kind === "confirm") return card.id;
+  const { id, state, repo, actor, host, title, message } = card;
+  const its =
+    card.kind === "post"
+      ? [card.details, card.choices, card.recommended, card.images.map((i) => [i.id, i.width, i.height]), card.actionUrl, card.unreachable, card.askedAnyway, card.replies.length]
+      : card.kind === "t3-question" ? [card.choices] : [card.details];
+  return JSON.stringify([id, state, repo, actor, host, title, message, ...its]);
+}

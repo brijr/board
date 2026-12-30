@@ -7,7 +7,7 @@ import { lastWord, STILL_NEEDED } from "../../shared/tasks";
 import { alwaysLabel } from "../../shared/always";
 import type { NeedsYouItem } from "../../shared/types";
 import { answerTarget, deferToTodo, dismissItem, errorText, nudge, postTarget, sendAnswer, setAlwaysYes, t3Action } from "../api";
-import { type Card, type Confirm, inOrder, type Later, type Question } from "../cards";
+import { asShown, type Card, type Confirm, inOrder, type Later, type Question } from "../cards";
 import type { Said } from "../confirms";
 import { ANSWER_DRAFTS } from "../drafts";
 import { haptic } from "../haptics";
@@ -161,7 +161,7 @@ export function NeedsYou({
   const [picked, toggle] = usePicked();
   const animateLayout = useAnimateLayout();
   const guard = useShiftGuard(
-    cards.filter((i) => listed || i.id === stack.top).map((i) => `${i.id}:${i.kind === "post" ? i.replies.length : 0}`)
+    cards.filter((i) => listed || i.id === stack.top).map(asShown)
   );
 
   /** `yours` is whether you asked for it, so a tap right after it is meant. */
@@ -645,7 +645,7 @@ export function NeedsYou({
             variant="outline"
             size="lg"
             className="max-sm:w-full sm:self-start"
-            render={<a href={item.actionUrl} target="_blank" rel="noreferrer" />}
+            render={<a href={item.actionUrl} target="_blank" rel="noreferrer" onClick={(e) => meant(e) || e.preventDefault()} />}
           >
             {linkLabel(item.actionUrl)}
             <ArrowUpRight data-icon="inline-end" className="size-4" />

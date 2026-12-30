@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { startBoardServer } from "../src/server";
 import type { NeedsYouItem, Post } from "../src/shared/types";
-import { laterFrom } from "../src/web/cards";
+import { asShown, type Card, laterFrom } from "../src/web/cards";
 import { AnswerBox, tick } from "../src/web/components/AnswerBox";
 
 test("the questions that can wait are one list, the oldest first, with one put off a moment ago and no tasks", () => {
@@ -92,4 +92,33 @@ test("an agent is told which choices its card had no room for", async () => {
     stop();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+const card = {
+  id: "post:p1", kind: "post", postId: "p1", state: "needs-you", actor: "release", repo: "shop", host: "studio", title: "shop", message: "Run the cleanup?", details: null, createdAt: "2026-06-01T12:00:00.000Z",
+  choices: ["Yes", "No"], multiSelect: false, recommended: "No", images: [{ id: "img_1", width: 400, height: 120 }], actionUrl: "https://example.com/preview", replies: [], threadId: null, t3Url: null, branch: null,
+} as unknown as Extract<NeedsYouItem, { kind: "post" }>;
+
+test("a tap doesn't count right after anything on its card has changed, and not only when words were added", () => {
+  const before = asShown(card);
+  expect(asShown({ ...card })).toBe(before);
+  // What nobody sees there
+  expect(asShown({ ...card, rexSession: "s2", provider: "claude", branch: "main" })).toBe(before);
+  const changes: Array<Partial<typeof card>> = [
+    { images: [] },
+    { images: [{ ...card.images[0]!, id: "img_2" }] },
+    { images: [{ ...card.images[0]!, height: 300 }] },
+    { actionUrl: null },
+    { actionUrl: "https://example.org/other" },
+    { message: "Run all of it?" },
+    { details: "All 1,204 of them." },
+    { choices: ["No", "Yes"] },
+    { recommended: "Yes" },
+    { actor: "somebody" },
+    { state: "blocked" },
+    { unreachable: true },
+    { askedAnyway: "it deletes something" },
+    { replies: [{ id: "r1", message: "Hm", source: "agent", author: "release", createdAt: card.createdAt } as never] },
+  ];
+  for (const change of changes) expect([change, asShown({ ...card, ...change } as Card)]).not.toEqual([change, before]);
 });
