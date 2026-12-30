@@ -15,7 +15,7 @@ function makePost(id: string, overrides: Partial<Post> = {}): Post {
     createdAt: "2026-12-20T23:00:00.000Z",
     agent: "board-orchestrator",
     source: "mcp",
-    host: "mac-studio",
+    host: "studio",
     repo: "board",
     branch: "main",
     topic: "wal-fix",
@@ -44,7 +44,7 @@ function makePost(id: string, overrides: Partial<Post> = {}): Post {
 function makeThread(id: string): T3Thread {
   return {
     id,
-    host: "mac-studio",
+    host: "studio",
     t3Url: null,
     projectId: "proj-1",
     projectTitle: "board",
@@ -68,7 +68,7 @@ function makeState(overrides: Partial<BoardState> = {}): BoardState {
     generatedAt: "2026-12-20T23:00:00.000Z",
     boardUrl: "https://board.example.ts.net",
     mcpUrl: "https://board.example.ts.net/mcp",
-    hubHost: "mac-studio",
+    hubHost: "studio",
     needsYou: [],
     todos: [makePost("todo_1", { state: "todo", resolvedAt: null })],
     now: {
@@ -79,7 +79,7 @@ function makeState(overrides: Partial<BoardState> = {}): BoardState {
     undelivered: [],
     nodes: [
       {
-        host: "mac-studio",
+        host: "studio",
         t3Url: null,
         relayUrl: null,
         syncedAt: "2026-12-20T23:00:00.000Z",

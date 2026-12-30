@@ -9,7 +9,7 @@ function makeDualBoard() {
     port: 0,
     hostname: "127.0.0.1",
     dbPath: ":memory:",
-    hubHost: "mac-studio",
+    hubHost: "studio",
     boardUrl: "https://board.example.ts.net",
     scopedListeners: [
       {
@@ -17,7 +17,7 @@ function makeDualBoard() {
         port: 0,
         hostname: "127.0.0.1",
         url: "https://board-work.work-example.ts.net",
-        hosts: ["mbp-16", "mac-mini", "orders-linux"],
+        hosts: ["laptop", "mini", "orders-linux"],
         repos: ["orders", "web", "docs", "billing"],
       },
     ],
@@ -59,38 +59,38 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
     try {
       const post = (url: string, body: unknown, headers = {}) =>
         fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
-      const node = { host: "mbp-16", t3Url: "https://mbp-16.example.ts.net", relayUrl: "http://mbp-16.example.ts.net:3334", signIn: { state: "on" } };
+      const node = { host: "laptop", t3Url: "https://laptop.example.ts.net", relayUrl: "http://laptop.example.ts.net:3334", signIn: { state: "on" } };
       const nodes = async (base: string) => ((await (await fetch(`${base}/api/state`)).json()) as BoardState).nodes;
 
       // The primary board shows it, and this one doesn't
       await post(`${primary}/api/nodes/sync`, node);
       expect((await nodes(primary))[0]!.signIn).toEqual({ state: "on" });
-      expect((await nodes(work))[0]).toMatchObject({ host: "mbp-16" });
+      expect((await nodes(work))[0]).toMatchObject({ host: "laptop" });
       expect((await nodes(work))[0]!.signIn).toBeUndefined();
       // A machine that joined here can't be allowed at all
       await post(`${work}/api/nodes/sync`, node);
       expect((await nodes(primary))[0]!.signIn).toBeUndefined();
 
       const opened = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate" };
-      for (const path of ["/api/t3/signin?host=mbp-16", "/api/t3/signin/back?state=s&code=c"]) {
+      for (const path of ["/api/t3/signin?host=laptop", "/api/t3/signin/back?state=s&code=c"]) {
         expect((await fetch(`${work}${path}`, { headers: opened, redirect: "manual" })).status).toBe(403);
       }
       for (const [path, body] of [
-        ["/api/t3/signin/remove", { host: "mbp-16" }],
+        ["/api/t3/signin/remove", { host: "laptop" }],
         ["/api/settings", { whenBusy: "now" }],
       ] as const) {
         expect([path, (await post(`${work}${path}`, body, { origin: work })).status]).toEqual([path, 403]);
       }
-      expect((await post(`${work}/api/t3/action`, { action: "send", host: "mbp-16", threadId: "t1", message: "Now", mode: "steer" })).status).toBe(400);
+      expect((await post(`${work}/api/t3/action`, { action: "send", host: "laptop", threadId: "t1", message: "Now", mode: "steer" })).status).toBe(400);
       expect(running.hub.whenBusy()).toBe("wait");
 
       // A machine that joined here can only make sure of what goes to its own threads, once. Asking for more uses nothing up
       const confirm = async (host: string, request: object, ticket: string) =>
         ((await (await post(`${work}/api/t3/confirm`, { ticket, is: ticketFor(host, request) })).json()) as { ok: boolean }).ok;
       const { signIns } = running.hub;
-      const send = signIns.ticket("mbp-16", { action: "send" });
-      expect([await confirm("mbp-16", { action: "send" }, send), await confirm("mbp-16", { action: "send" }, send)]).toEqual([true, false]);
-      for (const [host, request] of [["mbp-16", { step: "remove" }], ["home-mac", { action: "send" }]] as const) {
+      const send = signIns.ticket("laptop", { action: "send" });
+      expect([await confirm("laptop", { action: "send" }, send), await confirm("laptop", { action: "send" }, send)]).toEqual([true, false]);
+      for (const [host, request] of [["laptop", { step: "remove" }], ["home-mac", { action: "send" }]] as const) {
         const ticket = signIns.ticket(host, request);
         expect(await confirm(host, request, ticket)).toBe(false);
         expect(signIns.confirm(ticket, ticketFor(host, request))).toBe(true);
@@ -106,7 +106,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       // Seed personal data on primary board (including a personal post on repo "orders"!)
       const personalGarden = running.hub.createPost({
         agent: "garden-orchestrator",
-        host: "mac-studio",
+        host: "studio",
         repo: "garden",
         state: "needs-you",
         message: "SECRET_PERSONAL_GARDEN_QUESTION",
@@ -119,21 +119,21 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       );
       const personalTodo = running.hub.createPost({
         agent: "msa-1",
-        host: "mac-studio",
+        host: "studio",
         repo: "fleet",
         state: "todo",
         message: "SECRET_PERSONAL_TODO",
       });
       const personalOnOrdersRepo = running.hub.createPost({
         agent: "msa-1",
-        host: "mac-studio",
+        host: "studio",
         repo: "orders",
         state: "note",
         message: "SECRET_MAC_STUDIO_NOTE_ABOUT_OS",
       });
       const legacyPersonalOnMbp16 = running.hub.createPost({
         agent: "coin-bot",
-        host: "mbp-16",
+        host: "laptop",
         repo: "coin",
         state: "working",
         message: "SECRET_LEGACY_COIN_ON_MBP16",
@@ -147,15 +147,15 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
 
       // Seed personal and work T3 nodes
       running.hub.syncT3Node({
-        host: "mac-studio",
-        t3Url: "https://mac-studio.example.ts.net",
+        host: "studio",
+        t3Url: "https://studio.example.ts.net",
         relayUrl: null,
         projects: [{ id: "proj-garden", title: "garden", workspaceRoot: "/Users/you/Projects/garden" }],
         threads: [
           {
             id: "thr-personal-1",
-            host: "mac-studio",
-            t3Url: "https://mac-studio.example.ts.net/t/1",
+            host: "studio",
+            t3Url: "https://studio.example.ts.net/t/1",
             projectId: "proj-garden",
             projectTitle: "garden",
             title: "SECRET_PERSONAL_T3_THREAD",
@@ -175,15 +175,15 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       });
 
       running.hub.syncT3Node({
-        host: "mbp-16",
-        t3Url: "https://mbp-16.work-example.ts.net",
-        relayUrl: "http://mbp-16.work-example.ts.net:3334",
+        host: "laptop",
+        t3Url: "https://laptop.work-example.ts.net",
+        relayUrl: "http://laptop.work-example.ts.net:3334",
         projects: [{ id: "proj-orders", title: "orders", workspaceRoot: "/Users/you/projects/orders" }],
         threads: [
           {
             id: "thr-work-1",
-            host: "mbp-16",
-            t3Url: "https://mbp-16.work-example.ts.net/t/1",
+            host: "laptop",
+            t3Url: "https://laptop.work-example.ts.net/t/1",
             projectId: "proj-orders",
             projectTitle: "orders",
             title: "WORK_ORDERS_THREAD",
@@ -205,7 +205,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       // Seed a legacy work post and a scoped work post
       const legacyWork = running.hub.createPost({
         agent: "orders-orchestrator",
-        host: "mac-mini",
+        host: "mini",
         repo: "orders",
         state: "note",
         message: "VISIBLE_LEGACY_WORK_POST",
@@ -216,7 +216,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "orders-orchestrator",
-          host: "mbp-16",
+          host: "laptop",
           repo: "orders",
           state: "needs-you",
           message: "VISIBLE_SCOPED_WORK_QUESTION",
@@ -238,7 +238,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       });
       expect(answerRes.status).toBe(201);
 
-      // 1. /api/health hides mac-studio and advertises board-work URL
+      // 1. /api/health hides studio and advertises board-work URL
       const health = (await (await fetch(`${work}/api/health`)).json()) as Record<string, unknown>;
       expect(health).toEqual({
         ok: true,
@@ -253,12 +253,12 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect(workState.hubHost).toBe("work");
       expect(workState.boardUrl).toBe("https://board-work.work-example.ts.net");
       expect(workState.hooks).toBeUndefined();
-      expect(workState.nodes.map((n) => n.host)).toEqual(["mbp-16"]);
+      expect(workState.nodes.map((n) => n.host)).toEqual(["laptop"]);
       expect(workState.now.t3Threads.map((t) => t.id)).toEqual(["thr-work-1"]);
       expect(workStateStr).toContain("VISIBLE_SCOPED_WORK_QUESTION");
       expect(workStateStr).toContain("VISIBLE_LEGACY_WORK_POST");
       expect(workStateStr).not.toContain("SECRET_");
-      expect(workStateStr).not.toContain("mac-studio");
+      expect(workStateStr).not.toContain("studio");
       expect(workStateStr).not.toContain("hooks.personal.example");
       expect(workStateStr).not.toContain(personalGarden.id);
       expect(workStateStr).not.toContain(personalTodo.id);
@@ -270,14 +270,14 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       const primaryStr = JSON.stringify(primaryState);
       expect(primaryStr).toContain("SECRET_PERSONAL_GARDEN_QUESTION");
       expect(primaryStr).toContain("VISIBLE_SCOPED_WORK_QUESTION");
-      expect(primaryState.nodes.map((n) => n.host).sort()).toEqual(["mac-studio", "mbp-16"]);
+      expect(primaryState.nodes.map((n) => n.host).sort()).toEqual(["laptop", "studio"]);
 
       // 3. /api/read?full=true and /api/read?decisions=true and /api/decisions
       const readFull = await (await fetch(`${work}/api/read?full=true&for=shared-agent`)).text();
       expect(readFull).toContain("https://board-work.work-example.ts.net");
       expect(readFull).toContain("VISIBLE_LEGACY_WORK_POST");
       expect(readFull).not.toContain("SECRET_");
-      expect(readFull).not.toContain("mac-studio");
+      expect(readFull).not.toContain("studio");
 
       const readDecisions = await (await fetch(`${work}/api/read?decisions=true`)).text();
       expect(readDecisions).toContain("VISIBLE_WORK_HUMAN_ANSWER");
@@ -304,7 +304,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect(mcpRead.isError).toBeFalsy();
       expect(mcpRead.text).toContain("VISIBLE_WORK_HUMAN_ANSWER");
       expect(mcpRead.text).not.toContain("SECRET_");
-      expect(mcpRead.text).not.toContain("mac-studio");
+      expect(mcpRead.text).not.toContain("studio");
 
       const mcpResRead = await fetch(`${work}/mcp`, {
         method: "POST",
@@ -321,8 +321,8 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect(mcpResText).not.toContain("SECRET_");
 
       const mcpT3List = await mcpCall(work, "board_t3", { action: "list_projects" });
-      expect(mcpT3List.text).toContain("mbp-16");
-      expect(mcpT3List.text).not.toContain("mac-studio");
+      expect(mcpT3List.text).toContain("laptop");
+      expect(mcpT3List.text).not.toContain("studio");
       expect(mcpT3List.text).not.toContain("proj-garden");
     } finally {
       running.stop();
@@ -358,7 +358,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "orders-agent",
-          host: "mbp-16",
+          host: "laptop",
           repo: "orders",
           message: "steal image",
           images: [personalImg.id],
@@ -369,7 +369,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       // Personal post on primary
       const personalPost = running.hub.createPost({
         agent: "msa-1",
-        host: "mac-studio",
+        host: "studio",
         repo: "garden",
         state: "needs-you",
         message: "Personal decision",
@@ -411,7 +411,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
           await fetch(`${work}/api/posts`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ agent: "a", host: "mac-studio", repo: "orders", message: "bad host" }),
+            body: JSON.stringify({ agent: "a", host: "studio", repo: "orders", message: "bad host" }),
           })
         ).status
       ).toBe(403);
@@ -420,7 +420,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
           await fetch(`${work}/api/posts`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ agent: "a", host: "mbp-16", repo: "garden", message: "bad repo" }),
+            body: JSON.stringify({ agent: "a", host: "laptop", repo: "garden", message: "bad repo" }),
           })
         ).status
       ).toBe(403);
@@ -431,7 +431,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               agent: "a",
-              host: "mbp-16",
+              host: "laptop",
               repo: "orders",
               message: "ssrf",
               callbackUrl: "https://example.com/hook",
@@ -446,7 +446,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               agent: "you",
-              host: "mbp-16",
+              host: "laptop",
               repo: "orders",
               source: "human",
               message: "forged human post",
@@ -463,7 +463,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               agent: "msa-1",
-              host: "mbp-16",
+              host: "laptop",
               repo: "orders",
               message: "hijack",
               supersedes: personalPost.id,
@@ -479,7 +479,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             agent: "orders-orchestrator",
-            host: "mbp-16",
+            host: "laptop",
             repo: "orders",
             state: "needs-you",
             message: "Ship?",
@@ -519,7 +519,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
         ).status
       ).toBe(403);
       expect((await fetch(`${work}/api/push`)).status).toBe(403);
-      expect((await fetch(`${work}/api/items/t3stop:mac-studio:1/dismiss`, { method: "POST" })).status).toBe(403);
+      expect((await fetch(`${work}/api/items/t3stop:studio:1/dismiss`, { method: "POST" })).status).toBe(403);
 
       // /api/nodes/sync rejects disallowed hosts AND SSRF relayUrls, accepts valid work host
       expect(
@@ -527,7 +527,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
           await fetch(`${work}/api/nodes/sync`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ host: "mac-studio", projects: [], threads: [], workflowQuestions: [] }),
+            body: JSON.stringify({ host: "studio", projects: [], threads: [], workflowQuestions: [] }),
           })
         ).status
       ).toBe(403);
@@ -537,7 +537,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              host: "mac-mini",
+              host: "mini",
               relayUrl: "http://127.0.0.1:3333",
               projects: [],
               threads: [],
@@ -552,8 +552,8 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              host: "mac-mini",
-              relayUrl: "http://mac-studio.example.ts.net:3334",
+              host: "mini",
+              relayUrl: "http://studio.example.ts.net:3334",
               projects: [],
               threads: [],
               workflowQuestions: [],
@@ -567,8 +567,8 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              host: "mac-mini",
-              relayUrl: "http://mac-mini.work-example.ts.net:3334",
+              host: "mini",
+              relayUrl: "http://mini.work-example.ts.net:3334",
               projects: [],
               threads: [],
               workflowQuestions: [],
@@ -577,7 +577,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
         ).status
       ).toBe(200);
 
-      // /api/t3/action and MCP board_t3 reject omitted host (never defaults to mac-studio!) and personal host
+      // /api/t3/action and MCP board_t3 reject omitted host (never defaults to studio!) and personal host
       expect(
         (
           await fetch(`${work}/api/t3/action`, {
@@ -592,7 +592,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
           await fetch(`${work}/api/t3/action`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ action: "show", host: "mac-studio", threadId: "t1" }),
+            body: JSON.stringify({ action: "show", host: "studio", threadId: "t1" }),
           })
         ).status
       ).toBe(403);
@@ -607,7 +607,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
   test("the human's words on a task can't be written, sent or repeated from a scoped listener", async () => {
     const { running, primary, work } = makeDualBoard();
     try {
-      const { id } = running.hub.createPost({ agent: "worker", host: "mbp-16", repo: "orders", state: "todo", message: "Pick a colour" });
+      const { id } = running.hub.createPost({ agent: "worker", host: "laptop", repo: "orders", state: "todo", message: "Pick a colour" });
       const send = (base: string, path: string, body: unknown = {}) =>
         fetch(`${base}${path}`, {
           method: "POST",
@@ -627,7 +627,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect((await send(work, `/api/posts/${id}/nudge`)).status).toBe(403);
 
       // What is still on its way shows on both, as far as each can see the post
-      const other = running.hub.createPost({ agent: "worker", host: "mac-studio", repo: "shop", state: "todo", message: "Pick a font" });
+      const other = running.hub.createPost({ agent: "worker", host: "studio", repo: "shop", state: "todo", message: "Pick a font" });
       await send(primary, `/api/posts/${other.id}/replies`, { ...reply, resolve: false, source: "human" });
       const undelivered = async (base: string) =>
         ((await (await fetch(`${base}/api/state`)).json()) as BoardState).undelivered.map((p) => p.id);
@@ -640,7 +640,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect((await fetch(`${work}/api/sent/${key}`)).status).toBe(404);
       expect(await (await fetch(`${primary}/api/sent/${key}`)).json()).toEqual({ sent: true });
       running.hub.syncT3Node({
-        host: "mbp-16", t3Url: null, relayUrl: null, projects: [], threads: [],
+        host: "laptop", t3Url: null, relayUrl: null, projects: [], threads: [],
         workflowQuestions: [{ runId: "w1", waitName: "plan", workflowName: "Launch", prompt: "Which?", choices: [], createdAt: "2026-01-02T12:00:00Z" }],
       });
       const cards = async (base: string) =>
@@ -690,7 +690,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       // Emit a personal post + handoff first (must NOT appear on work streams)
       running.hub.createPost({
         agent: "msa-1",
-        host: "mac-studio",
+        host: "studio",
         repo: "garden",
         to: "shared-agent",
         state: "note",
@@ -699,7 +699,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       // Then emit a work post + handoff (MUST appear on work streams)
       running.hub.createPost({
         agent: "orders-orchestrator",
-        host: "mbp-16",
+        host: "laptop",
         repo: "orders",
         to: "shared-agent",
         state: "note",
@@ -725,7 +725,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       // Personal monitor post + personal open question + personal T3 thread
       const personalMon = running.hub.createPost({
         agent: "ops-agent",
-        host: "mac-studio",
+        host: "studio",
         repo: "garden",
         state: "working",
         replaceKey: "heartbeat",
@@ -733,21 +733,21 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       });
       const personalAsk = running.hub.createPost({
         agent: "ops-agent",
-        host: "mac-studio",
+        host: "studio",
         repo: "garden",
         state: "needs-you",
         message: "PERSONAL_ASK_POST",
         choices: ["A", "B"],
       });
       running.hub.syncT3Node({
-        host: "mac-studio",
-        t3Url: "https://mac-studio.example.ts.net",
+        host: "studio",
+        t3Url: "https://studio.example.ts.net",
         relayUrl: null,
         projects: [{ id: "p1", title: "garden", workspaceRoot: "/tmp/garden" }],
         threads: [
           {
-            id: "thr-mac-studio-secret",
-            host: "mac-studio",
+            id: "thr-studio-secret",
+            host: "studio",
             t3Url: null,
             projectId: "p1",
             projectTitle: "garden",
@@ -773,7 +773,7 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "ops-agent",
-          host: "mbp-16",
+          host: "laptop",
           repo: "orders",
           state: "working",
           replaceKey: "heartbeat",
@@ -783,13 +783,13 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect(workMon.status).toBe(201);
       expect(running.db.getPost(personalMon.id)).not.toBeNull();
 
-      // work agent posting `done` cannot resolve personal question or clear mac-studio presence
+      // work agent posting `done` cannot resolve personal question or clear studio presence
       const workDone = await fetch(`${work}/api/posts`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "ops-agent",
-          host: "mbp-16",
+          host: "laptop",
           repo: "orders",
           state: "done",
           message: "Finished work task",
@@ -799,15 +799,15 @@ describe("scoped listener (board-work) fail-closed isolation", () => {
       expect(running.db.getPost(personalAsk.id)?.resolvedAt).toBeNull();
       expect(running.db.listActivePresence(60).some((p) => p.postId === personalAsk.id)).toBe(true);
 
-      // work agent cannot bind a post to a mac-studio threadId
+      // work agent cannot bind a post to a studio threadId
       const hijackThread = await fetch(`${work}/api/posts`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "ops-agent",
-          host: "mbp-16",
+          host: "laptop",
           repo: "orders",
-          threadId: "thr-mac-studio-secret",
+          threadId: "thr-studio-secret",
           message: "hijack thread",
         }),
       });

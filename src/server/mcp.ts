@@ -1273,7 +1273,7 @@ If a response to a post has "answers", they are replies to your earlier posts. E
 The board is read on a phone in 2 seconds, not like a git log:
 
 - **Lead with the human outcome.** Commit SHAs, test counts (\`18/18\`), cleanup notes and raw status codes go in "details".
-- **Name what shipped, not bare IDs.** Write \`Fax button in Documents toolbar is live (GO 267, #2265).\` instead of \`GO 267: #2265 live and clean.\`
+- **Name what shipped, not bare IDs.** Write \`Saved cards at checkout are live (#132).\` instead of \`#132 live and clean.\`
 - **Attach "actionUrl" and/or "images" on visual or live web ships** so the human can tap straight to the result.
 
 ## Asking the human

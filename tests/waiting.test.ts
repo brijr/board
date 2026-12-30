@@ -95,7 +95,7 @@ test("splitQuestion keeps short asks whole and splits long reports into question
   expect(split.details).not.toContain("Want me to apply any of these");
 
   const withTrailingChoices = [
-    "Finished auditing all 5 services and verified each rollout path across mac-studio, mbp-16, and linux-ops with zero pending errors or dirty branches.",
+    "Finished auditing all 5 services and verified each rollout path across studio, laptop, and server with zero pending errors or dirty branches.",
     "Migration notes and smoke receipts are saved under ~/.matteros-ops/audit-20261215 with full logs.",
     "",
     "Which option do you want?",
@@ -243,7 +243,7 @@ test("refersToBoard identifies messages that point at the board", () => {
 
 test("snippet strips markdown link URLs and closingSentences never glues across a snippet ellipsis", () => {
   const full = [
-    "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos orchestrator](t3-thread://v2/740cc563-58fe-41e6-abb9-000000000000/thread-1) stalled.",
+    "Yep — **Fable hit 100% on both `laptop` accounts** overnight, which is why [🎻 mos orchestrator](t3-thread://v2/740cc563-58fe-41e6-abb9-000000000000/thread-1) stalled.",
     "",
     "- Move `mos-orchestrator` onto Sonnet",
     "- Move `shape-orchestrator` onto Codex",
@@ -263,7 +263,7 @@ test("snippet strips markdown link URLs and closingSentences never glues across 
   expect(closed).toEndWith("Want me to make those swaps now?");
   expect(
     closingSentences(
-      "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos … Want me to make those swaps now?"
+      "Yep — **Fable hit 100% on both `laptop` accounts** overnight, which is why [🎻 mos … Want me to make those swaps now?"
     )
   ).toBe("…Want me to make those swaps now?");
 });

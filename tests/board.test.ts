@@ -71,7 +71,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
             name: "board_post",
             arguments: {
               agent: "claude",
-              host: "mbp-16",
+              host: "laptop",
               repo: "shape",
               branch: "ui-polish",
               to: "codex",
@@ -101,7 +101,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
             name: "board_post",
             arguments: {
               agent: "codex",
-              host: "mac-mini",
+              host: "mini",
               repo: "shape",
               branch: "ui-polish",
               state: "working",
@@ -169,7 +169,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           agent: "claude",
-          host: "mbp-16",
+          host: "laptop",
           repo: "board",
           branch: "feat/a",
           state: "blocked",
@@ -571,7 +571,7 @@ describe("board server, REST API, and Streamable HTTP MCP", () => {
 
       // Minimal call: only question + choices + repo, with an overlong question auto-split into message + details
       const longContext = [
-        "Audited all 7 scheduled tasks on mbp-16 and reviewed every open PR.",
+        "Audited all 7 scheduled tasks on laptop and reviewed every open PR.",
         "### 1. Cap review loops on UI PRs — PR #2372 hit 33 review rounds.",
         "### 2. Rotate large append-only ledgers — monitor-ledger.md is 11 MB and read every 15 minutes.",
         "### 3. Drain 16 clean open PRs sitting in the backlog with zero conflicts.",

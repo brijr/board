@@ -652,7 +652,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
     const hub = new BoardHub(db, { hubHost: "studio", boardUrl: "http://127.0.0.1:3333" });
     try {
       const context = [
-        "Yep — **Fable hit 100% on both `mbp-16` accounts** overnight, which is why [🎻 mos orchestrator](t3-thread://v2/env-1/t-mos) stalled.",
+        "Yep — **Fable hit 100% on both `laptop` accounts** overnight, which is why [🎻 mos orchestrator](t3-thread://v2/env-1/t-mos) stalled.",
         "",
         "- Swap `mos-orchestrator` onto Sonnet",
         "- Swap `shape-orchestrator` onto Codex",
@@ -784,14 +784,14 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
       const twoHoursAgo = new Date(now - 2 * 3600_000).toISOString();
       const sevenHoursAgo = new Date(now - 7 * 3600_000).toISOString();
       hub.syncT3Node({
-        host: "mbp-16",
+        host: "laptop",
         t3Url: null,
         relayUrl: null,
         projects: [],
         workflowQuestions: [],
         threads: [
           makeThread("fork-2h", {
-            host: "mbp-16",
+            host: "laptop",
             isSubagent: false,
             parentThreadId: "mos-orch",
             runStatus: "completed",
@@ -802,7 +802,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
             updatedAt: twoHoursAgo,
           }),
           makeThread("subagent-2h", {
-            host: "mbp-16",
+            host: "laptop",
             isSubagent: true,
             parentThreadId: "mos-orch",
             runStatus: "completed",
@@ -813,7 +813,7 @@ describe("T3LocalReader direct-human detection and stable stop fields", () => {
             updatedAt: twoHoursAgo,
           }),
           makeThread("fork-7h-expired", {
-            host: "mbp-16",
+            host: "laptop",
             isSubagent: false,
             parentThreadId: "mos-orch",
             runStatus: "completed",

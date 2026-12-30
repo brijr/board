@@ -186,13 +186,13 @@ test("only what the human typed on the board is sent to T3, and a failure leaves
 test("posts name the machine, repo and thread they really come from", async () => {
   const peers = new PeerLookup(async () => new Map([
     ["100.64.0.1", { name: "studio", self: true }],
-    ["100.64.0.2", { name: "mbp-16", self: false }],
+    ["100.64.0.2", { name: "laptop", self: false }],
     ["100.64.0.3", { name: "nas", self: false }],
   ]));
   const b = start({ peers });
   try {
     b.sync("studio", [b.thread("t1")]);
-    b.sync("laptop", [b.thread("t2", { projectTitle: "docs" }), b.thread("thread:delegated:x")], "http://mbp-16.example.ts.net:3334");
+    b.sync("laptop", [b.thread("t2", { projectTitle: "docs" }), b.thread("thread:delegated:x")], "http://laptop.example.ts.net:3334");
     const from = async (ip: string | null, body = {}) => {
       const p = await b.http<Post>("POST", "/api/posts", { agent: "claude", state: "note", message: "hi", ...body }, ip ? { "x-forwarded-for": ip } : {});
       return [p.host, p.repo, p.threadId];
@@ -205,7 +205,7 @@ test("posts name the machine, repo and thread they really come from", async () =
     // A client can't put itself elsewhere: the proxy adds the real caller last
     expect(await from("100.64.0.2, 100.64.0.1", { host: "mac" })).toEqual(["studio", null, null]);
     // A machine we know may be named by another one
-    expect(await from("100.64.0.1", { host: "MBP-16.example.ts.net" })).toEqual(["laptop", null, null]);
+    expect(await from("100.64.0.1", { host: "LAPTOP.example.ts.net" })).toEqual(["laptop", null, null]);
     // Unknown callers are taken at their word
     expect(await from(null, { host: "mac" })).toEqual(["mac", null, null]);
     // From outside the tailnet they need a key
