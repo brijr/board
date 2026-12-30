@@ -3,8 +3,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import type { AccessState } from "../src/shared/access";
+import { setupPrompt } from "../src/shared/prompt";
 import { isOnlyHere } from "../src/web/access";
-import { Ready } from "../src/web/components/FirstScreen";
+import { lineToPaste, Ready } from "../src/web/components/FirstScreen";
 import { codeRows, IphoneApp } from "../src/web/components/IphoneApp";
 import { type AppOffer, findOffer, GET_APP } from "../src/web/iphone";
 
@@ -24,33 +25,44 @@ describe("a board that nobody has used yet", () => {
     text(renderToString(createElement(Ready, { boardUrl, access: access && { addresses: [], you: null, entries: [], ...access }, onConnect: () => {} })));
   const ONLY = "Only this computer can open Board so far.";
 
-  test("on a tailnet it asks for the agents there", () => {
+  test("on a tailnet it asks for an agent on your computers, without that word", () => {
     const said = says("https://studio.example.ts.net");
-    expect(said).toContain("Point any agent on your tailnet at it, and updates, active T3 threads and decisions needing your input appear here live.");
+    expect(said).toContain("Paste one line into any agent on your computers. Its updates and questions then show up here.");
     expect(said).not.toContain(ONLY);
+    expect(said).not.toMatch(/tailnet|T3/);
   });
 
   test("on this computer alone it says so, and what changes that", () => {
     openedAt("http://localhost:3333");
     for (const access of [{}, null]) {
       const said = says("http://127.0.0.1:3333", access);
-      expect(said).toContain("Point any agent on this computer at it");
+      expect(said).toContain("Paste one line into any agent on this computer.");
       expect(said).toContain(ONLY);
       expect(said).toMatch(/start Tailscale and restart Board, or .* Other networks\./);
-      expect(said).not.toContain("tailnet");
+      expect(said).not.toMatch(/tailnet|T3/);
     }
   });
 
   test("open to another network it says neither", () => {
     openedAt("http://127.0.0.1:3333");
     const lan = ["https://192.0.2.10:3333"];
+    // The line without a key only works on this computer
+    expect(says("http://127.0.0.1:3333", { addresses: lan })).toContain("any agent on this computer.");
+    expect(says(lan[0]!, { addresses: lan, you: "d1" })).toContain("any agent on your network.");
     for (const said of [says("http://127.0.0.1:3333", { addresses: lan }), says(lan[0]!, { addresses: lan, you: "d1" })]) {
-      expect(said).toContain("Point any agent on your network at it");
       expect(said).not.toContain(ONLY);
     }
     // Something in front of it that Board doesn't know of
     openedAt("https://board.example.com");
     expect(says("http://127.0.0.1:3333")).not.toContain(ONLY);
+  });
+
+  test("copies the line that Settings copies, unless it needs a key", () => {
+    openedAt("http://localhost:3333");
+    const access: AccessState = { addresses: ["https://192.0.2.10:3333"], you: null, entries: [] };
+    expect(lineToPaste("https://studio.example.ts.net", null)).toBe(setupPrompt("https://studio.example.ts.net"));
+    expect(lineToPaste("http://127.0.0.1:3333", access)).toBe(setupPrompt("http://localhost:3333"));
+    expect(lineToPaste("https://192.0.2.10:3333", { ...access, you: "d1" })).toBeNull();
   });
 
   test("knows an address of its own computer in every way it is written", () => {
