@@ -3,10 +3,11 @@ import { cn } from "cn";
 import type { DevicesState } from "../../shared/devices";
 import { setupPrompt } from "../../shared/prompt";
 import type { BoardSettings, BoardState } from "../../shared/types";
-import { useAccess } from "../access";
+import { addressOf, isOnlyHere, useAccess } from "../access";
 import { changeSettings, errorText } from "../api";
 import { useDevices } from "../device";
 import { haptic } from "../haptics";
+import { useAppOffer } from "../iphone";
 import { say } from "../notices";
 import { inApp, tellApp } from "../native";
 import { SETTINGS_PAGES, type SettingsPageId } from "../pages";
@@ -95,36 +96,24 @@ function ThemePicker() {
   );
 }
 
-/** Whether this is an iPhone that could have the app, on a board that can reach it. */
-function useOffersApp(): boolean {
-  const [offers, setOffers] = useState(false);
-  useEffect(() => {
-    if (inApp() || !/iPhone/.test(navigator.userAgent)) return;
-    fetch("/api/push", { cache: "no-store" })
-      .then((res) => res.json())
-      .then(({ app }: { app?: boolean }) => setOffers(app === true))
-      .catch(() => {});
-  }, []);
-  return offers;
-}
-
 /**
  * Settings, and the pages inside it. Those under the one that shows stay as they are, out of sight, so going
  * back finds everything in its place.
  */
 export function SettingsPage(props: SettingsPageProps) {
   const { state, version, path, onOpen, onUp, onBack, onRefresh } = props;
-  const boardUrl = (
-    state.boardUrl.startsWith("http://127.0.0.1") ? window.location.origin : state.boardUrl
-  ).replace(/\/$/, "");
+  const boardUrl = addressOf(state.boardUrl);
   const prompt = setupPrompt(boardUrl);
   const hooks = state.hooks ?? [];
   const refresh = () => void onRefresh();
-  const offersApp = useOffersApp();
+  const app = useAppOffer();
   const { access, refresh: refreshAccess } = useAccess();
   const { devices, refresh: refreshDevices } = useDevices(state.confirm, !state.demo);
   // From another network the lines without a key don't work
   const needsKey = Boolean(access?.you);
+  const onlyHere = isOnlyHere(boardUrl);
+  // Another computer gets in from another network then, if at all
+  const joinUrl = needsKey || (onlyHere && access?.addresses.length) ? null : boardUrl;
 
   // Moves at once, and back if Board didn't take it
   const [picked, setPicked] = useState<Partial<BoardSettings>>({});
@@ -155,7 +144,7 @@ export function SettingsPage(props: SettingsPageProps) {
     approvals: <AlwaysYes rules={state.alwaysYes ?? []} onRefresh={refresh} />,
     devices: devices && <YourDevices devices={devices} onRefresh={refreshDevices} />,
     computers: (
-      <Computers {...computers} joinUrl={needsKey ? null : boardUrl} onRefresh={onRefresh} onOpen={onOpen} />
+      <Computers {...computers} joinUrl={joinUrl} onlyHere={onlyHere} onRefresh={onRefresh} onOpen={onOpen} />
     ),
     advanced: (
       <Advanced
@@ -165,14 +154,15 @@ export function SettingsPage(props: SettingsPageProps) {
         linkPreviews={settings.linkPreviews}
         onLinkPreviews={(linkPreviews) => void change({ linkPreviews })}
         demo={state.demo === true}
-        offersApp={offersApp}
+        app={app}
+        boardUrl={boardUrl}
         version={version}
         onOpen={onOpen}
       />
     ),
     hooks: <Webhooks hooks={hooks} onRefresh={refresh} />,
     manual: <ByHand prompt={prompt} boardUrl={boardUrl} />,
-    networks: access && <OtherNetworks access={access} onRefresh={refreshAccess} />,
+    networks: access && <OtherNetworks access={access} onlyHere={onlyHere} onRefresh={refreshAccess} />,
     ...(state.demo && inDemo(props)),
   };
 

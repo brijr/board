@@ -1,6 +1,7 @@
 /** Who may use the board from other networks, and what this device does when it may not. */
 import { useCallback, useEffect, useState } from "react";
 import type { AccessState, Invite } from "../shared/access";
+import { bareIp, isLoopback } from "../shared/addresses";
 import { post } from "./api";
 import { inApp } from "./native";
 
@@ -12,6 +13,16 @@ export async function checkSignedIn(): Promise<void> {
   if (inApp()) return;
   const res = await fetch("/api/access", { cache: "no-store" }).catch(() => null);
   if (res?.status === 401) askToSignIn();
+}
+
+/** Where to reach a board. One that knows no address but its own computer's is wherever this page came from. */
+export const addressOf = (boardUrl: string): string =>
+  (boardUrl.startsWith("http://127.0.0.1") ? window.location.origin : boardUrl).replace(/\/$/, "");
+
+/** Whether that is an address only the computer it runs on can open. */
+export function isOnlyHere(address: string): boolean {
+  const { hostname } = new URL(address);
+  return hostname === "localhost" || isLoopback(bareIp(hostname));
 }
 
 /** Who has access, or null while that isn't known. A scoped board doesn't say. */

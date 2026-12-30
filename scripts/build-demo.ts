@@ -67,8 +67,8 @@ const ICONS = ["server", "shopping-bag"];
 
 if (import.meta.main) {
   await rm(demoDir, { recursive: true, force: true });
-  await buildWeb(site);
-  // Without it a visitor always has the newest page
+  await buildWeb(site, { demo: true });
+  // Its page doesn't ask for it
   await rm(path.join(site, "sw.js"));
 
   const text = (name: string) => Bun.file(path.join(site, name)).text();

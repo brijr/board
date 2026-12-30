@@ -47,7 +47,7 @@ export async function stampRelease(dir: string): Promise<string> {
   return version;
 }
 
-export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Promise<void> {
+export async function buildWeb(outDir: string, opts: { dev?: boolean; /** The one that anybody can try. */ demo?: boolean } = {}): Promise<void> {
   await mkdir(outDir, { recursive: true });
 
   await Promise.all([
@@ -60,6 +60,7 @@ export async function buildWeb(outDir: string, opts: { dev?: boolean } = {}): Pr
         sourcemap: opts.dev ? "inline" : "none",
         naming: "[name].[ext]",
         define: {
+          __BOARD_DEMO__: JSON.stringify(opts.demo === true),
           __BOARD_BUILD__: JSON.stringify(opts.dev ? "dev" : UNSTAMPED),
           // React's own build for real use is several times faster, which a long feed needs
           "process.env.NODE_ENV": JSON.stringify(opts.dev ? "development" : "production"),

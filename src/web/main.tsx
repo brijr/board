@@ -15,6 +15,9 @@ if (rootEl) {
   );
 }
 
-if ("serviceWorker" in navigator && window.isSecureContext) {
+declare const __BOARD_DEMO__: boolean;
+
+// The demo has none, so a visitor always has the newest page
+if (!__BOARD_DEMO__ && "serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }

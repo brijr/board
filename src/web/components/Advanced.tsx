@@ -2,11 +2,12 @@ import React from "react";
 import { cn } from "cn";
 import type { AccessState } from "../../shared/access";
 import type { AgentHookSummary } from "../../shared/types";
+import type { AppOffer } from "../iphone";
 import type { SettingsPageId } from "../pages";
 import { CodeSnippet } from "./CodeSnippet";
+import { IphoneApp } from "./IphoneApp";
 import { LinkPreviewsSetting } from "./LinkPreviewsSetting";
 import { SettingGroup, SettingLink, SettingRow, settingNote } from "./SettingRow";
-import { Button } from "./ui/button";
 
 interface AdvancedProps {
   hooks: AgentHookSummary[];
@@ -19,14 +20,15 @@ interface AdvancedProps {
   onLinkPreviews: (on: boolean) => void;
   /** Its previews are made up. */
   demo?: boolean;
-  /** This is an iPhone that could have the app. */
-  offersApp: boolean;
+  /** Null where there is none to get. */
+  app: AppOffer | null;
+  boardUrl: string;
   version: string;
   onOpen: (id: SettingsPageId) => void;
 }
 
 /** What most people never need, and nobody needs often. */
-export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, demo, offersApp, version, onOpen }: AdvancedProps) {
+export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, demo, app, boardUrl, version, onOpen }: AdvancedProps) {
   const failed = hooks.filter((h) => h.lastError).length;
   return (
     <SettingGroup>
@@ -40,22 +42,7 @@ export function Advanced({ hooks, access, byHand, linkPreviews, onLinkPreviews, 
       {byHand && <SettingLink to="manual" onOpen={onOpen} />}
       {access && <SettingLink to="networks" value={access.addresses.length > 0 ? "Open" : "Closed"} onOpen={onOpen} />}
       <LinkPreviewsSetting on={linkPreviews} onChange={onLinkPreviews} demo={demo} />
-      {offersApp && (
-        <SettingRow
-          title="Board for iPhone"
-          hint="If you have built the app, this opens it on this board."
-          control={
-            // The app's links keep its first name, which copies already on a phone know
-            <Button
-              variant="outline"
-              size="sm"
-              render={<a href={`bodo://connect?url=${encodeURIComponent(window.location.origin)}`} />}
-            >
-              Open
-            </Button>
-          }
-        />
-      )}
+      {app && <IphoneApp offer={app} boardUrl={boardUrl} />}
       <SettingRow title="Version" control={<span className="text-[15px] text-muted-foreground tabular-nums">{version}</span>} />
     </SettingGroup>
   );

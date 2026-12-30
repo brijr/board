@@ -16,11 +16,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 
 interface OtherNetworksProps {
   access: AccessState;
+  /** There is no tailnet that reaches it either. */
+  onlyHere?: boolean;
   onRefresh: () => Promise<void>;
 }
 
 /** The board on networks where being there isn't enough: who has a key, and giving somebody one. */
-export function OtherNetworks({ access, onRefresh }: OtherNetworksProps) {
+export function OtherNetworks({ access, onlyHere, onRefresh }: OtherNetworksProps) {
   const { you, entries } = access;
   // However they got here works, also when that is a name the board doesn't know of
   const addresses = [...new Set([...(you ? [location.origin] : []), ...access.addresses])];
@@ -29,9 +31,9 @@ export function OtherNetworks({ access, onRefresh }: OtherNetworksProps) {
     return (
       <div className="mt-5 flex flex-col gap-4">
         <p className={settingNote}>
-          Closed. Only this computer and your tailnet reach Board. You can open it to your home or office network, another
-          VPN, or containers. Everyone from there needs a key, which you give out here. This computer and your tailnet stay
-          as they are.
+          Closed. Only this computer {onlyHere ? "reaches" : "and your tailnet reach"} Board. You can open it to your home
+          or office network, {onlyHere ? "a" : "another"} VPN, or containers. Everyone from there needs a key, which you give
+          out here. This computer {onlyHere ? "stays as it is" : "and your tailnet stay as they are"}.
         </p>
         <CodeSnippet title="Run this on the computer Board runs on" code="board network on" />
       </div>

@@ -260,7 +260,7 @@
 }
 
 [data-motion] {
-  /* A little past the edges, for focus rings and shadows */
+  /* A little past the edges, for focus rings and shadows. BoardMotion takes it back while a row slides in */
   clip-path: inset(calc(var(--clip-top) - 6px) -20px calc(var(--clip-bottom) - 6px));
 }
 

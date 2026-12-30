@@ -45,6 +45,8 @@ const EASING = CSS.supports("transition-timing-function", "linear(0, 1)")
     }).join(", ")})`
   : "cubic-bezier(0.4, 0, 0.1, 1)";
 const HIGHLIGHT_MS = 5000;
+/** How far past its edges a row may paint while it is still, as in styles.css. */
+const PAST_EDGE = 6;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -329,11 +331,12 @@ export class BoardMotion extends React.Component<BoardMotionProps> {
         );
       }
       if (slides) {
-        // Out from under whatever is above, in step with the rows below
+        // Out from under whatever is above, in step with the rows below, and never over it
+        const edge = stack ? 0 : PAST_EDGE;
         glide(
           el,
-          { transform: `translateY(${travel}px)`, "--clip-top": `${-travel}px` },
-          { transform: "translateY(0)", "--clip-top": "0px" }
+          { transform: `translateY(${travel}px)`, "--clip-top": `${edge - travel}px` },
+          { transform: "translateY(0)", "--clip-top": `${edge}px` }
         );
       }
     }

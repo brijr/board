@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { BoardMotion } from "../src/web/components/BoardMotion";
+
+const styles = readFileSync(path.join(import.meta.dir, "../src/web/styles.css"), "utf8");
 
 // No browser here: rows that only know where they are, and write down how they are moved.
 const ROW = 44;
@@ -151,5 +155,7 @@ test("one that comes in along with your change slides in with the rows it pushes
   const change = board(true);
   change(() => rows.unshift(new Row("new")));
   expect(rows.map((r) => r.sent("transform"))).toEqual([-ROW, -ROW, -ROW, -ROW, -ROW]);
-  expect(row("new").sent("--clip-top")).toBe(ROW);
+  // What a row may paint past its edge while it is still is cut off too, or it would cover the end of the one above
+  const PAST_EDGE = Number(/clip-path: inset\(calc\(var\(--clip-top\) - (\d+)px\)/.exec(styles)![1]);
+  expect(row("new").sent("--clip-top") - PAST_EDGE).toBe(ROW);
 });
