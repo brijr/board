@@ -7,6 +7,7 @@ import { MAX_SEARCH } from "../shared/search";
 import { keptName, whyNotBoards } from "../shared/reserved-names";
 import { linkTitle, readTask } from "../shared/links";
 import { DONE, isOwnTask, isQuestion, isTask, NOT_DONE } from "../shared/tasks";
+import { named, oneLine, quoted, words } from "../shared/words";
 import type {
   AgentEvent,
   BoardState,
@@ -348,15 +349,15 @@ export async function handleApiRequest(
       return json({ agent: target, answered, handoffs, ...(waited.length > 0 && { waited }), ...(unclaimed.length > 0 && { unclaimed }) });
     }
 
-    const lines: string[] = [`Board inbox for ${target} (${effectiveBoardUrl}):`];
+    const lines: string[] = [`Board inbox for ${oneLine(target)} (${effectiveBoardUrl}):`];
     if (answered.length > 0) {
       lines.push("", `ANSWERS (${answered.length}):`, ...formatAnswers(answered));
     }
     if (handoffs.length > 0) {
       lines.push("", `HANDOFFS (${handoffs.length}):`);
       for (const p of handoffs) {
-        lines.push(`- [${p.state}] ${p.agent} → @${target}: ${p.message} [post:${p.id}]`);
-        if (p.details) lines.push(p.details.replace(/^/gm, "    "));
+        lines.push(`- [${p.state}] ${named(p.agent)} → @${target}: ${words(p.message)} [post:${p.id}]`);
+        if (p.details) lines.push(quoted(p.details));
       }
     }
     lines.push(...formatNotices(notices));

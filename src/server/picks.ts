@@ -1,6 +1,6 @@
 import { ticks } from "../shared/choices";
 import type { Post } from "../shared/types";
-import { oneLine } from "./handoffs";
+import { oneLine } from "../shared/words";
 
 /**
  * What the human left out when they last picked from several, as a line for an agent, or nothing. It stays

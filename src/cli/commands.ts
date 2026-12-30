@@ -3,10 +3,12 @@ import { setting } from "../shared/home";
 import { validRexBlock } from "../shared/rex";
 import type { RexDelivery, AgentEvent, BoardState, NeedsYouItem, Post, PostAnswer, Reply, WorkState } from "../shared/types";
 import { getLocalHostname, getTailscaleInfo } from "../shared/tailscale";
+import { named, oneLine, words } from "../shared/words";
 import { boardFetch } from "./board-fetch";
 import { configToChange, inferGitContext, resolveHubUrl, saveConfig } from "./config";
 import {
   ansi,
+  BELOW,
   clockNow,
   formatNeedsYouAlert,
   formatPostEvent,
@@ -113,8 +115,8 @@ export async function runPost(opts: {
   const noRoom = noRoomNote(opts.choices, created);
   if (noRoom) console.log(noRoom);
   for (const a of created.answers ?? []) {
-    console.log(`\nYou asked: ${a.question}`);
-    for (const r of a.replies) console.log(`${ansi.cyan("↳")} ${ansi.dim(r.author)} ${r.message}`);
+    console.log(`\nYou asked: ${words(a.question)}`);
+    for (const r of a.replies) console.log(`${ansi.cyan("↳")} ${ansi.dim(named(r.author))} ${words(r.message)}`);
     if (a.dismissed) console.log(ansi.dim(a.meaning ?? "Dismissed without an answer. This is not a yes."));
     else if (a.replies.length === 0) console.log(ansi.dim("Closed without a reply."));
     else if (a.meaning) console.log(ansi.dim(a.meaning));
@@ -183,15 +185,15 @@ export async function runTail(opts: {
         ? `(${p.branch})`
         : null;
     const where = [repoPart, p.host].filter(Boolean).join(" · ");
-    const toTag = p.to ? ` → @${p.to}` : "";
+    const toTag = p.to ? ` → @${named(p.to)}` : "";
     console.log(
-      `  ${stateBadge(p.state)}  ${ansi.bold(p.agent)}${ansi.dim(toTag)} ${ansi.dim(where)} ${ansi.gray(
+      `  ${stateBadge(p.state)}  ${ansi.bold(named(p.agent))}${ansi.dim(toTag)} ${ansi.dim(oneLine(where))} ${ansi.gray(
         `${timeAgoShort(p.createdAt)} · ${p.id}`
       )}`
     );
-    console.log(`     ${p.message}`);
+    console.log(`     ${words(p.message, BELOW)}`);
     for (const r of p.replies) {
-      console.log(`     ${ansi.cyan("↳")} ${ansi.bold(r.author)} ${r.message}`);
+      console.log(`     ${ansi.cyan("↳")} ${ansi.bold(named(r.author))} ${words(r.message, BELOW)}`);
     }
     if (p.dismissed) console.log(`     ${ansi.dim("Dismissed without an answer")}`);
     if (p.meaning) console.log(`     ${ansi.dim(p.meaning)}`);
@@ -413,15 +415,15 @@ async function runAgentWatch(opts: {
             : ansi.green("TODO DONE");
       const preview =
         ev.event === "reply" && ev.reply
-          ? `${ev.reply.author}: ${ev.reply.message}`
-          : `${ev.post.agent}: ${ev.post.message}`;
+          ? `${named(ev.reply.author)}: ${words(ev.reply.message)}`
+          : `${named(ev.post.agent)}: ${words(ev.post.message)}`;
       console.log(`${ansi.gray(clockNow())}  ${label}  ${ansi.dim(ev.post.id)}  ${preview}`);
     }
 
     if (opts.exec) {
-      const words = { EVENT: ev.event, AGENT: ev.agent, POST_ID: ev.post.id, TEXT: ev.text };
+      const env = { EVENT: ev.event, AGENT: ev.agent, POST_ID: ev.post.id, TEXT: ev.text };
       // Handlers written before the app was renamed read the old names
-      const told = Object.fromEntries(Object.entries(words).flatMap(([k, v]) => [[`BOARD_${k}`, v], [`BODO_${k}`, v]]));
+      const told = Object.fromEntries(Object.entries(env).flatMap(([k, v]) => [[`BOARD_${k}`, v], [`BODO_${k}`, v]]));
       try {
         const proc = Bun.spawn(["sh", "-c", opts.exec], {
           stdin: new Response(raw),

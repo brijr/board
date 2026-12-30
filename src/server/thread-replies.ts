@@ -1,6 +1,7 @@
 import { isHumansName } from "../shared/reserved-names";
 import type { Post, Reply } from "../shared/types";
-import { MAX_TEXT, NO_THANKS, NOT_PERMISSION, oneLine, type WakeRoute } from "./handoffs";
+import { oneLine, quoted } from "../shared/words";
+import { MAX_TEXT, NO_THANKS, NOT_PERMISSION, type WakeRoute } from "./handoffs";
 import { notPicked } from "./picks";
 import { summarizeReply, type WebhookPayload } from "./webhook";
 
@@ -57,7 +58,6 @@ export const isClosingNote = (was: Post, author: string, resolve: boolean) =>
 const isFor = (post: Post, takenBy: string | null, agent: string) =>
   same(post.agent, agent) || (isHumans(post) && (same(post.to, agent) || same(takenBy, agent)));
 
-export const quoted = (text: string) => text.replace(/^/gm, "> ");
 export const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…\n(The rest is on Board.)` : text);
 
 /**

@@ -12,6 +12,7 @@ import type {
   T3Thread,
   T3WorkflowQuestion,
 } from "../shared/types";
+import { oneLine } from "../shared/words";
 
 export function defaultT3Home(): string {
   return process.env.T3CODE_HOME || path.join(os.homedir(), ".t3");
@@ -537,10 +538,7 @@ function putInTurn(db: Database, runId: string, messageId: string): { status: st
 /** One line of at most ~220 characters: the start, and the last sentence when the message is longer. */
 export function snippet(text: string, max = 220): string {
   // Collapse markdown links to their visible label so slicing never leaves a half-cut `[label](url`
-  const flat = text
-    .replace(/\[([^\]\n]+)\]\((?:https?|t3-thread|t3code):\/\/[^\s)]+\)/g, "$1")
-    .trim()
-    .replace(/\s+/g, " ");
+  const flat = oneLine(text.replace(/\[([^\]\n]+)\]\((?:https?|t3-thread|t3code):\/\/[^\s)]+\)/g, "$1"));
   if (flat.length <= max) return flat;
   // The last sentence is where an agent asks, so it gets most of the room, cut only between words
   const room = max - 40;

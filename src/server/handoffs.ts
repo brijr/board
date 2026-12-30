@@ -1,4 +1,5 @@
 import type { Post } from "../shared/types";
+import { oneLine, quoted } from "../shared/words";
 
 /** Names many agents answer to at once. Nobody can tell which of them a handoff is for. */
 export const SHARED_NAME = /^(claude|codex|antigravity|cursor|assistant|agent)$/i;
@@ -60,8 +61,6 @@ export function threadOwner(agent: string, posters: { agent: string; posts: numb
   return is(latest) || is(most) ? null : most.agent;
 }
 
-export const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
 /**
  * The message that wakes an agent. What the other agent wrote is quoted line by line, so nothing in
  * it can pass for Board, or for the human's answer.
@@ -77,7 +76,7 @@ export function handoffText(post: Post, opts: { byHuman: boolean; boardUrl: stri
   const id = `post_id="${post.id}"`;
   return [
     `[Board handoff post:${post.id}] ${from} ${did} on Board${where ? ` (${where})` : ""}.`,
-    said.replace(/^/gm, "> "),
+    quoted(said),
     ...(opts.byHuman
       ? post.unknownDevice
         ? ["It says it is from the human, but it isn't from a device that Board knows as theirs."]

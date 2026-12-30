@@ -1,4 +1,8 @@
 import type { BoardState, NeedsYouItem, Post, Reply, WorkState } from "../shared/types";
+import { named, oneLine, words } from "../shared/words";
+
+/** Begins each further line of what somebody wrote, under the first one. */
+export const BELOW = "     > ";
 
 const colorEnabled =
   !process.env.NO_COLOR &&
@@ -122,7 +126,7 @@ export function kvLine(key: string, value: string): string {
 
 function formatWhere(repo: string | null, branch: string | null, host: string): string {
   const repoPart = repo ? (branch ? `${repo} (${branch})` : repo) : branch ? `(${branch})` : null;
-  return [repoPart, host].filter(Boolean).join(" · ");
+  return oneLine([repoPart, host].filter(Boolean).join(" · "));
 }
 
 export function formatPostEvent(p: Post): string {
@@ -135,22 +139,22 @@ export function formatPostEvent(p: Post): string {
         : p.state === "blocked"
           ? ansi.red("✖")
           : ansi.gray("·");
-  const subject = p.repo || p.agent;
-  const actor = p.repo ? ansi.dim(` ${p.agent}`) : "";
-  return `  ${ts}  ${dot} ${ansi.bold(subject)}${actor}  ${ansi.dim("—")} ${p.message}`;
+  const subject = named(p.repo || p.agent);
+  const actor = p.repo ? ansi.dim(` ${named(p.agent)}`) : "";
+  return `  ${ts}  ${dot} ${ansi.bold(subject)}${actor}  ${ansi.dim("—")} ${words(p.message, BELOW)}`;
 }
 
 export function formatReplyEvent(r: Reply): string {
   const ts = ansi.gray(clockNow(r.createdAt));
   const audit = [r.postId, r.via || r.source].filter(Boolean).join(" · ");
-  return `  ${ts}  ${ansi.cyan("↳")} ${ansi.bold(r.author)}  ${r.message}  ${ansi.dim(`(${audit})`)}`;
+  return `  ${ts}  ${ansi.cyan("↳")} ${ansi.bold(named(r.author))}  ${words(r.message, BELOW)}  ${ansi.dim(`(${audit})`)}`;
 }
 
 export function formatNeedsYouAlert(item: NeedsYouItem): string {
   const ts = ansi.gray(clockNow(item.createdAt));
   const dot = item.state === "blocked" ? ansi.red("✖") : ansi.yellow("▲");
-  const subject = item.repo || item.actor;
-  return `  ${ts}  ${dot} ${ansi.bold(subject)}  ${item.message}`;
+  const subject = named(item.repo || item.actor);
+  return `  ${ts}  ${dot} ${ansi.bold(subject)}  ${words(item.message, BELOW)}`;
 }
 
 export function formatT3Log(host: string, detail: string): string {
@@ -167,9 +171,9 @@ export function renderActiveSnapshot(state: BoardState): string {
       const where = formatWhere(item.repo, item.branch, item.host);
       const idRef = item.kind === "post" ? ` ${ansi.gray(item.postId)}` : "";
       lines.push(
-        `  ${stateBadge(item.state)}  ${ansi.bold(item.actor)} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(item.createdAt))}${idRef}`
+        `  ${stateBadge(item.state)}  ${ansi.bold(named(item.actor))} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(item.createdAt))}${idRef}`
       );
-      lines.push(`     ${item.message}`);
+      lines.push(`     ${words(item.message, BELOW)}`);
     }
     lines.push("");
   }
@@ -193,16 +197,16 @@ export function renderActiveSnapshot(state: BoardState): string {
     for (const a of state.now.agents) {
       const where = formatWhere(a.repo, a.branch, a.host);
       lines.push(
-        `  ${a.quiet ? ansi.gray("quiet") : stateBadge(a.state)}  ${ansi.bold(a.agent)} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(a.updatedAt))}`
+        `  ${a.quiet ? ansi.gray("quiet") : stateBadge(a.state)}  ${ansi.bold(named(a.agent))} ${ansi.dim(where)} ${ansi.gray(timeAgoShort(a.updatedAt))}`
       );
-      lines.push(`     ${ansi.dim(a.message)}`);
+      lines.push(`     ${ansi.dim(words(a.message, BELOW))}`);
     }
     for (const t of activeT3) {
       const pr = t.pullRequests[0] ? ansi.green(` PR #${t.pullRequests[0].number}`) : "";
       lines.push(
-        `  ${stateBadge(t.runStatus)}  ${ansi.bold(t.title)} ${ansi.dim(`${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} · ${t.host} · T3/${t.provider}`)}${pr} ${ansi.gray(timeAgoShort(t.updatedAt))}`
+        `  ${stateBadge(t.runStatus)}  ${ansi.bold(oneLine(t.title))} ${ansi.dim(oneLine(`${t.projectTitle}${t.branch ? ` (${t.branch})` : ""} · ${t.host} · T3/${t.provider}`))}${pr} ${ansi.gray(timeAgoShort(t.updatedAt))}`
       );
-      if (t.post) lines.push(`     ${ansi.dim(t.post.message)}`);
+      if (t.post) lines.push(`     ${ansi.dim(words(t.post.message, BELOW))}`);
     }
   }
 

@@ -1,6 +1,5 @@
 import type { Post } from "../shared/types";
-import { oneLine } from "./handoffs";
-import { quoted } from "./thread-replies";
+import { oneLine, quoted } from "../shared/words";
 import { short, type NoticeItem } from "./waits";
 
 const MINUTE = 60_000;

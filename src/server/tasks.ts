@@ -3,6 +3,7 @@ import { linksOf } from "../shared/links";
 import { isHumansName } from "../shared/reserved-names";
 import { DONE, isOwnTask, isTask } from "../shared/tasks";
 import type { CreatePostInput, Post, PostLink, PostSource } from "../shared/types";
+import { named } from "../shared/words";
 import type { Who } from "./access";
 import { taskStatus, type BoardHub } from "./hub";
 import type { ScopeContext } from "./scope";
@@ -64,7 +65,7 @@ export function whyNotClose(hub: BoardHub, post: Post, agent: string | null | un
   if (hub.watch.refuses && agent && isHumansName(agent)) return "Only the human closes things under that name. Use your own agent name.";
   if (!isTask(post)) return null;
   if (!agent) return "Only the agent that left a task can close it, so say who you are: send your agent name as `author`.";
-  return isTheirs(hub, post, { agent, who }) ? null : `This is ${post.agent}'s task. Only they and the human can close it.`;
+  return isTheirs(hub, post, { agent, who }) ? null : `This is ${named(post.agent)}'s task. Only they and the human can close it.`;
 }
 
 /** Why an agent's new post can't take the place of the one it names, which would close that, or null. */

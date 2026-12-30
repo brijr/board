@@ -1,8 +1,9 @@
 import { isHumansName } from "../shared/reserved-names";
 import { DONE, isQuestion, YOU_DO_IT } from "../shared/tasks";
 import type { Post, Reply } from "../shared/types";
-import { MAX_TEXT, NO_THANKS, NOT_PERMISSION, oneLine, SHARED_NAME, UNKNOWN_AGENT, type WakeRoute } from "./handoffs";
-import { cut, quoted } from "./thread-replies";
+import { MAX_TEXT, NO_THANKS, NOT_PERMISSION, SHARED_NAME, UNKNOWN_AGENT, type WakeRoute } from "./handoffs";
+import { oneLine, quoted } from "../shared/words";
+import { cut } from "./thread-replies";
 
 /** Work that nobody said is finished counts as gone quiet after this long without a word. An overnight run is shorter. */
 export const QUIET_HOURS = 12;

@@ -69,6 +69,7 @@ import { executeLocalT3Action, t3Action } from "../t3/actions";
 import type { T3SignIn } from "../t3/signin";
 import type { PushSender } from "./push";
 import { notPicked } from "./picks";
+import { named, oneLine, words } from "../shared/words";
 import { isNight, quietAt, QuietHeld, type Reach } from "./quiet";
 import {
   isAnswerTo,
@@ -180,8 +181,8 @@ const NOT_A_YES =
 /** How an agent is told that its question was closed without an answer. `before` is what they had written on it until then. */
 const dismissedText = (post: Post, at: string, before: Reply[] = []): string[] => [
   `[Board reply to post:${post.id}] The human dismissed your question on Board.`,
-  `You asked: ${post.message}`,
-  ...before.map((r) => `They had written: ${r.message}`),
+  `You asked: ${words(post.message)}`,
+  ...before.map((r) => `They had written: ${words(r.message)}`),
   NOT_A_YES,
   `Dismissed by the human (source: human) at ${at}.`,
 ];
@@ -196,7 +197,7 @@ export function taskStatus(post: Post): string[] {
 function lastWordMeans(post: Post): string[] {
   const said = lastWord(post)?.message;
   if (post.state !== "todo" || !said) return [];
-  const reply = `board_reply(post_id="${post.id}", message="…", author="${post.agent}")`;
+  const reply = `board_reply(post_id="${post.id}", message="…", author="${oneLine(post.agent)}")`;
   if (post.resolvedAt) {
     if (said === DONE) return ["They did it, so this is finished."];
     if (said === YOU_DO_IT) return ["They want you to do it yourself. That is their OK for what it says and nothing more. It is closed now."];
@@ -207,7 +208,7 @@ function lastWordMeans(post: Post): string[] {
   }
   if (said === STILL_NEEDED) {
     return [
-      `They want to know whether this is still needed. If it isn't, close it: board_reply(post_id="${post.id}", action="resolve", author="${post.agent}"). If it is, write back on the same post with where things stand, in a line or two: ${reply}.`,
+      `They want to know whether this is still needed. If it isn't, close it: board_reply(post_id="${post.id}", action="resolve", author="${oneLine(post.agent)}"). If it is, write back on the same post with where things stand, in a line or two: ${reply}.`,
     ];
   }
   return [`It is still open on their board. If this needs an answer, write back on the same post: ${reply}.`];
@@ -819,7 +820,7 @@ export class BoardHub {
       if (a.postId === self?.postId) continue;
       if (a.repo?.toLowerCase() !== repoLower) continue;
       if (!branch || !a.branch || a.branch === branch) {
-        hits.push(`${a.agent} on ${a.host}${a.branch ? ` (${a.branch})` : ""}: "${a.message.slice(0, 70)}"`);
+        hits.push(`${named(a.agent)} on ${oneLine(a.host)}${a.branch ? ` (${oneLine(a.branch)})` : ""}: "${oneLine(a.message).slice(0, 70)}"`);
       }
     }
 
@@ -830,7 +831,7 @@ export class BoardHub {
       const on = t.post?.branch ?? t.branch;
       if (!branch || !on || on === branch) {
         const who = t.post?.agent ?? `T3/${t.provider}`;
-        hits.push(`${who} on ${t.host}${on ? ` (${on})` : ""}: "${t.post?.message.slice(0, 70) ?? t.title}"`);
+        hits.push(`${named(who)} on ${oneLine(t.host)}${on ? ` (${oneLine(on)})` : ""}: "${t.post ? oneLine(t.post.message).slice(0, 70) : oneLine(t.title)}"`);
       }
     }
     return hits;
@@ -860,7 +861,7 @@ export class BoardHub {
       if (a.postId === self.postId || (self.threadId && a.threadId === self.threadId)) continue;
       const theirs = this.db.getPost(a.postId)?.touches ?? [];
       const shared = theirs.filter((t) => touches.some((mine) => sameTouch(mine, t)));
-      if (shared.length > 0) hits.push(`${a.agent} on ${a.host} is changing ${shared.join(", ")}`);
+      if (shared.length > 0) hits.push(`${named(a.agent)} on ${oneLine(a.host)} is changing ${shared.map(oneLine).join(", ")}`);
     }
     return hits;
   }
@@ -1768,12 +1769,12 @@ export class BoardHub {
     if (!res) return null;
     this.failedDeliveries.delete(input.postId);
     if (res.reply.author.toLowerCase() !== res.post.agent.toLowerCase()) {
-      const words = replyWords(res.post);
+      const said = replyWords(res.post);
       const text = [
-        `[Board reply to post:${res.post.id}] ${byHuman(res.reply) ? "The human" : `${res.reply.author}, an agent,`} ${words.did} on Board.`,
-        `${words.about}: ${res.post.message}`,
-        `${words.reply}: ${res.reply.message}`,
-        `Answered by ${res.reply.author} (source: ${res.reply.source}) at ${res.reply.createdAt}.${whichDevice(res.reply)}`,
+        `[Board reply to post:${res.post.id}] ${byHuman(res.reply) ? "The human" : `${named(res.reply.author)}, an agent,`} ${said.did} on Board.`,
+        `${said.about}: ${words(res.post.message)}`,
+        `${said.reply}: ${words(res.reply.message)}`,
+        `Answered by ${named(res.reply.author)} (source: ${res.reply.source}) at ${res.reply.createdAt}.${whichDevice(res.reply)}`,
         ...(byHuman(res.reply) ? taskStatus(res.post) : notPicked(res.post)),
       ].join("\n\n");
       this.emitAgentEvent({
@@ -2315,7 +2316,7 @@ export class BoardHub {
       claim,
       replyIds: new Set(unhad.map((r) => r.id)),
     });
-    const words = replyWords(post);
+    const said = replyWords(post);
     const newest = this.db.lastByHuman(postId)!;
     const written = unhad.filter((r) => !r.dismissed);
     const formattedMessage = [
@@ -2325,10 +2326,10 @@ export class BoardHub {
             `[Board reply to post:${post.id}] ${
               isAlwaysYes(latest)
                 ? "The human always says yes to this kind of question here, so Board answered it for them."
-                : `The human ${words.did} on Board.`
+                : `The human ${said.did} on Board.`
             }`,
-            `${words.about}: ${post.message}`,
-            ...written.map((r) => `${words.reply}: ${r.message}`),
+            `${said.about}: ${words(post.message)}`,
+            ...written.map((r) => `${said.reply}: ${words(r.message)}`),
             // Who and when make it a record the agent can act on
             `Answered by the human (source: ${latest.source}) at ${latest.createdAt}.${whichDevice(latest)}`,
           ]),
