@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs Board, the agent server for your own network: https://board.systems
 # Usage:
+#   curl -fsSL https://board.systems/install | sh -s up
 #   curl -fsSL https://board.systems/install | sh
 #   curl -fsSL https://raw.githubusercontent.com/brijr/board/main/install.sh | sh
 #
@@ -115,6 +116,69 @@ choose_bin_dir() {
   printf '%s\n' "$HOME/.local/bin"
 }
 
+# Adds $1 to the user's shell profile if it is not already there, so new terminals find `board`.
+# Sets PROFILE_READY=1 when new terminals will have $1 on PATH, and PATH_HINT to the command for this shell.
+ensure_profile_path() {
+  dir="$1"
+  PROFILE_READY=0
+  PATH_HINT="export PATH=\"$dir:\$PATH\""
+
+  case "${SHELL:-}" in
+    */fish | fish)
+      profile="$HOME/.config/fish/config.fish"
+      line="fish_add_path \"$dir\""
+      PATH_HINT="$line"
+      ;;
+    */zsh | zsh)
+      profile="$HOME/.zshrc"
+      line="export PATH=\"$dir:\$PATH\""
+      ;;
+    */bash | bash)
+      if [ "$os" = "Darwin" ]; then
+        profile="$HOME/.bash_profile"
+      else
+        profile="$HOME/.bashrc"
+      fi
+      line="export PATH=\"$dir:\$PATH\""
+      ;;
+    *)
+      profile="$HOME/.profile"
+      line="export PATH=\"$dir:\$PATH\""
+      ;;
+  esac
+
+  if [ -f "$profile" ]; then
+    if grep -Fq "$dir" "$profile" 2>/dev/null; then
+      PROFILE_READY=1
+      return
+    fi
+    if [ "$dir" = "$HOME/.bun/bin" ] && grep -Eq '(\$HOME|~|\$\{?BUN_INSTALL\}?)/\.bun/bin|BUN_INSTALL/bin' "$profile" 2>/dev/null; then
+      PROFILE_READY=1
+      return
+    fi
+  fi
+
+  if mkdir -p "$(dirname "$profile")" 2>/dev/null && printf '\n# Board\n%s\n' "$line" >>"$profile" 2>/dev/null; then
+    PROFILE_READY=1
+  fi
+}
+
+print_path_note() {
+  if ! in_path "$BIN_DIR"; then
+    say ""
+    if [ "${PROFILE_READY:-0}" = "1" ]; then
+      printf '%sNote:%s Run %s to use `%s` in this terminal (new terminal windows already have it).\n' \
+        "$YELLOW" "$RESET" "$PATH_HINT" "$COMMAND"
+    else
+      printf '%sNote:%s Add %s to your shell profile and run it here to use `%s`.\n' \
+        "$YELLOW" "$RESET" "$PATH_HINT" "$COMMAND"
+    fi
+  elif [ -n "$existing" ] && [ "$existing" != "$BIN_DIR/$COMMAND" ]; then
+    say ""
+    printf '%sNote:%s Another copy of Board comes earlier on PATH: %s\n' "$YELLOW" "$RESET" "$existing"
+  fi
+}
+
 # Whether a command is Board's own: one that this script wrote, or one from `bun link`
 is_ours() {
   case "$(readlink "$1" 2>/dev/null || true)" in
@@ -197,6 +261,15 @@ download_source() {
 }
 
 main() {
+  start_up=0
+  if [ "$#" -gt 0 ]; then
+    if [ "$1" = "up" ]; then
+      start_up=1
+    else
+      fail "Unknown argument: $1 (use: curl -fsSL https://board.systems/install | sh -s up)"
+    fi
+  fi
+
   os="$(uname -s 2>/dev/null || echo unknown)"
   case "$os" in
     Darwin|Linux) ;;
@@ -254,13 +327,25 @@ main() {
 
   existing="$(command -v "$COMMAND" 2>/dev/null || true)"
   if ! in_path "$BIN_DIR"; then
-    say ""
-    printf '%sNote:%s %s is not in your PATH yet. Add this to your shell profile:\n' "$YELLOW" "$RESET" "$BIN_DIR"
-    say "  export PATH=\"$BIN_DIR:\$PATH\""
-  elif [ -n "$existing" ] && [ "$existing" != "$BIN_DIR/$COMMAND" ]; then
-    say ""
-    printf '%sNote:%s Another copy of Board comes earlier on PATH: %s\n' "$YELLOW" "$RESET" "$existing"
+    ensure_profile_path "$BIN_DIR"
   fi
+
+  if [ "$start_up" = "1" ]; then
+    rc=0
+    interrupted=0
+    trap 'interrupted=1' INT
+    if [ ! -t 0 ] && [ -t 1 ] && ( : </dev/tty ) 2>/dev/null; then
+      "$BIN_DIR/$COMMAND" "$@" </dev/tty || rc=$?
+    else
+      "$BIN_DIR/$COMMAND" "$@" || rc=$?
+    fi
+    trap - INT
+    print_path_note
+    [ "$interrupted" = "1" ] && exit 0
+    exit "$rc"
+  fi
+
+  print_path_note
 
   say ""
   say "Next steps:"
