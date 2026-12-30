@@ -1,5 +1,5 @@
 import { answerTarget, type AnswerTarget } from "./answer";
-import { endsItself, partsOf } from "./plain";
+import { inOneLine, partsOf } from "./plain";
 import type { NeedsYouItem } from "./types";
 
 /** What a notification says. */
@@ -35,13 +35,8 @@ const clean = (text: string) => text.replace(/(?!\u200d)[\p{Cc}\p{Cf}]/gu, " ");
 
 /** Markdown as a person would read it out, on one line. Code blocks and tables are left for the board. */
 export function spoken(markdown: string): string {
-  let line = "";
-  for (const { text, from, goesOn } of partsOf(markdown)) {
-    const words = from === "code" || from === "table" ? "" : clean(text).replace(/\s+/g, " ").trim();
-    if (!words) continue;
-    line += `${!line ? "" : goesOn || endsItself(line) ? " " : ". "}${words}`;
-  }
-  return line;
+  const parts = partsOf(markdown).filter(({ from }) => from === "text");
+  return inOneLine(parts.map((part) => ({ ...part, text: clean(part.text).replace(/\s+/g, " ").trim() })).filter(({ text }) => text));
 }
 
 /** What T3 is asking to be allowed to do. Its own words can be a whole command, with anything in it. */

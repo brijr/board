@@ -255,10 +255,12 @@ describe("one line of it", () => {
       "`bun test` passes",
     ].join("\n");
     expect(plainText(text)).toBe(
-      "Release notes · Shipped to staging: Passkeys · on every phone · Old sign-in · It works · Plan, Users · Free, 1,200 · bun test passes".replaceAll(" ·", "\u00a0·")
+      "Release notes. Shipped to staging: Passkeys. on every phone. Old sign-in. It works. Plan, Users. Free, 1,200. bun test passes"
     );
-    expect(plainText("1. Sign in\n2. Tap **Agree**.\n\nThen wait")).toBe("1. Sign in\u00a0· 2. Tap Agree. Then wait");
-    expect(plainText("One line\nand another\n\nand more")).toBe("One line and another and more");
+    expect(plainText("1. Sign in\n2. Tap **Agree**.\n\nThen wait")).toBe("1. Sign in. 2. Tap Agree. Then wait");
+    expect(plainText("One line\nand another\n\nAnd more")).toBe("One line and another. And more");
+    // What ends itself gets no second full stop, and a dot somebody typed is theirs
+    expect(plainText("- Is it?\n- \"Yes.\"\n- (Or so…)\n- a · b")).toBe('Is it? "Yes." (Or so…) a · b');
     expect(plainText("```sh\nbun test\n```")).toBe("bun test");
   });
 

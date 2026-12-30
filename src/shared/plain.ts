@@ -3,27 +3,25 @@ import { type Block, type Inline, readMarkdown, wordsOf } from "./markdown";
 /** A stretch of words, out of whatever it was in. */
 interface Words {
   text: string;
-  from: "text" | "heading" | "item" | "table" | "code";
+  from: "text" | "table" | "code";
   /** A further line of what came before it. */
   goesOn: boolean;
 }
 
 /** `lead` is for what is in a list: the number before its first words, or nothing. */
-function* wordsIn(blocks: Block[], lead?: string): Generator<Words> {
+function* wordsIn(blocks: Block[], lead = ""): Generator<Words> {
   for (const block of blocks) {
-    const from = lead === undefined ? "text" : "item";
-    const before = lead ?? "";
     switch (block.kind) {
       case "text":
         for (const [i, line] of linesOf(block.inside).entries()) {
-          yield { text: (i === 0 ? before : "") + wordsOf(line), from, goesOn: i > 0 };
+          yield { text: (i === 0 ? lead : "") + wordsOf(line), from: "text", goesOn: i > 0 };
         }
         break;
       case "heading":
-        yield { text: before + wordsOf(block.inside), from: "heading", goesOn: false };
+        yield { text: lead + wordsOf(block.inside), from: "text", goesOn: false };
         break;
       case "code":
-        yield { text: before + block.text, from: "code", goesOn: false };
+        yield { text: lead + block.text, from: "code", goesOn: false };
         break;
       case "quote":
         yield* wordsIn(block.blocks, lead);
@@ -36,7 +34,7 @@ function* wordsIn(blocks: Block[], lead?: string): Generator<Words> {
           yield { text: row.map(wordsOf).filter((w) => w.trim()).join(", "), from: "table", goesOn: false };
         }
     }
-    lead = undefined;
+    lead = "";
   }
 }
 
@@ -61,23 +59,23 @@ export function partsOf(text: string): Words[] {
   return parts;
 }
 
-/** Whether a sentence or a list can go on after it without anything in between. */
-export const endsItself = (text: string): boolean => /[.!?:;,…]$/.test(text);
+/** Whether something else can come right after it: it ends a sentence, or leads up to what comes. */
+const endsItself = (text: string): boolean => /[.!?:;,…]["'”’»)\]]*$/.test(text);
 
-/** One line of plain text for dense rows: the same message without its markup. */
-export function plainText(text: string): string {
+/** Parts of a message one after the other, as sentences. */
+export function inOneLine(parts: Words[]): string {
   let line = "";
-  let last: Words["from"] | null = null;
-  for (const { text: words, from, goesOn } of partsOf(text)) {
-    const apart = last && !goesOn && !(isProse(last) && isProse(from)) && !endsItself(line);
-    // The dot stays with what is before it, so that no line starts with one
-    line += `${last ? (apart ? "\u00a0· " : " ") : ""}${words}`;
-    last = from;
+  let before = "";
+  for (const { text, goesOn } of parts) {
+    if (before) line += goesOn || endsItself(before) ? " " : ". ";
+    line += text;
+    before = text;
   }
   return line;
 }
 
-const isProse = (from: Words["from"]): boolean => from === "text" || from === "code";
+/** One line of plain text for dense rows: the same message without its markup. */
+export const plainText = (text: string): string => inOneLine(partsOf(text));
 
 /** The first line of it that says something. */
 export const firstLine = (text: string): string => partsOf(text)[0]?.text ?? "";
@@ -88,5 +86,5 @@ const TITLE = 80;
 export function firstWords(text: string): string {
   if (text.length <= TITLE) return text;
   const cut = text.slice(0, TITLE);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), TITLE / 2)).replace(/[\s,;:.·–—-]+$/, "")}…`;
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), TITLE / 2)).replace(/[\s,;:.–—-]+$/, "")}…`;
 }
