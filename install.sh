@@ -147,20 +147,33 @@ ensure_profile_path() {
       ;;
   esac
 
-  if [ -f "$profile" ]; then
-    if grep -Fq "$dir" "$profile" 2>/dev/null; then
-      PROFILE_READY=1
-      return
-    fi
-    if [ "$dir" = "$HOME/.bun/bin" ] && grep -Eq '(\$HOME|~|\$\{?BUN_INSTALL\}?)/\.bun/bin|BUN_INSTALL/bin' "$profile" 2>/dev/null; then
-      PROFILE_READY=1
-      return
-    fi
-  fi
-
-  if mkdir -p "$(dirname "$profile")" 2>/dev/null && printf '\n# Board\n%s\n' "$line" >>"$profile" 2>/dev/null; then
+  if [ -f "$profile" ] && {
+    grep -Fq "$dir" "$profile" 2>/dev/null \
+      || { [ "$dir" = "$HOME/.bun/bin" ] && grep -Eq '(\$HOME|~|\$\{?BUN_INSTALL\}?)/\.bun/bin|BUN_INSTALL/bin' "$profile" 2>/dev/null; }
+  }; then
+    PROFILE_READY=1
+  elif mkdir -p "$(dirname "$profile")" 2>/dev/null && printf '\n# Board\n%s\n' "$line" >>"$profile" 2>/dev/null; then
     PROFILE_READY=1
   fi
+
+  # On Linux, `bash -l` reads ~/.bash_profile or ~/.profile rather than ~/.bashrc directly
+  case "${SHELL:-}" in
+    */bash | bash)
+      if [ "$os" = "Linux" ]; then
+        login_profile="$HOME/.profile"
+        [ -f "$HOME/.bash_profile" ] && login_profile="$HOME/.bash_profile"
+        if [ -f "$login_profile" ]; then
+          if ! grep -Fq "$dir" "$login_profile" 2>/dev/null \
+            && ! grep -Fq ".bashrc" "$login_profile" 2>/dev/null \
+            && ! { [ "$dir" = "$HOME/.bun/bin" ] && grep -Eq '(\$HOME|~|\$\{?BUN_INSTALL\}?)/\.bun/bin|BUN_INSTALL/bin' "$login_profile" 2>/dev/null; }; then
+            printf '\n# Board\n%s\n' "$line" >>"$login_profile" 2>/dev/null || true
+          fi
+        else
+          printf '\n# Board\n%s\n' "$line" >>"$login_profile" 2>/dev/null || true
+        fi
+      fi
+      ;;
+  esac
 }
 
 print_path_note() {

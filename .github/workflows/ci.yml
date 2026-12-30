@@ -28,3 +28,90 @@ jobs:
         run: |
           go vet ./...
           go build ./...
+
+  install:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install and start Board like a new user
+        env:
+          BOARD_REPO: ${{ github.repository }}
+          BOARD_REF: ${{ github.sha }}
+        run: |
+          set -eu
+          LOG="$(mktemp "${TMPDIR:-/tmp}/board-install.XXXXXX.log")"
+          SECOND_LOG="$(mktemp "${TMPDIR:-/tmp}/board-second.XXXXXX.log")"
+          PID=""
+          cleanup() {
+            status=$?
+            if [ -n "$PID" ]; then
+              pkill -TERM -P "$PID" 2>/dev/null || true
+              kill -TERM "$PID" 2>/dev/null || true
+              wait "$PID" 2>/dev/null || true
+            fi
+            echo "=== install + board up output ==="
+            cat "$LOG" 2>/dev/null || true
+            if [ -s "$SECOND_LOG" ]; then
+              echo "=== second run output ==="
+              cat "$SECOND_LOG" 2>/dev/null || true
+            fi
+            rm -f "$LOG" "$SECOND_LOG"
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          sh -s up < install.sh >"$LOG" 2>&1 &
+          PID=$!
+
+          ok=0
+          i=0
+          while [ "$i" -lt 120 ]; do
+            if curl -sf http://127.0.0.1:3333/api/health >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            if ! kill -0 "$PID" 2>/dev/null; then
+              echo "Installer exited before http://127.0.0.1:3333/api/health became ready." >&2
+              exit 1
+            fi
+            i=$((i + 1))
+            sleep 1
+          done
+          [ "$ok" = "1" ] || { echo "Timed out waiting for http://127.0.0.1:3333/api/health" >&2; exit 1; }
+
+          # Check / serves the web page
+          curl -sf http://127.0.0.1:3333/ | grep -qi "<title>.*Board"
+
+          # Check an agent can ask a question and read it back
+          curl -sf -X POST http://127.0.0.1:3333/api/posts \
+            -H 'content-type: application/json' \
+            -d '{"agent":"ci-agent","state":"needs-you","message":"Ship the release?","choices":["Yes","Wait"],"recommended":"Yes"}' \
+            | grep -q '"id":"post_'
+          curl -sf "http://127.0.0.1:3333/api/read?for=ci-agent" | grep -q "Ship the release?"
+
+          # Check a new login shell finds `board`
+          login_shell="${SHELL:-/bin/sh}"
+          if [ "${RUNNER_OS:-}" = "macOS" ]; then
+            login_shell="/bin/zsh"
+          fi
+          "$login_shell" -lic 'command -v board'
+
+          # Running the same line again while Board is running reports the taken port cleanly
+          set +e
+          sh -s up < install.sh >"$SECOND_LOG" 2>&1
+          rc=$?
+          set -e
+          [ "$rc" -ne 0 ] || { echo "Expected second run to exit non-zero while port 3333 is taken" >&2; exit 1; }
+          grep -q "Board is already running on port 3333" "$SECOND_LOG"
+          if grep -q "at startBoardServer" "$SECOND_LOG"; then
+            echo "Unexpected stack trace on second run" >&2
+            exit 1
+          fi
