@@ -121,7 +121,7 @@ const title: Field = {
 };
 const taskFields: Spec = {
   title,
-  instructions: { type: "string", max: TASK_LIMITS.instructions, description: "How to do it: steps or background, shown when they open it. Self-contained; lists and Markdown links work." },
+  instructions: { type: "string", max: TASK_LIMITS.instructions, description: "How to do it: steps or background, shown when they open it. Self-contained. Markdown works: headings, nested lists, links and small tables (3 columns at most fit a phone)." },
   links: {
     type: "links",
     description: "What they need for it, up to 10, each with a short `name`: a web page, a pull request, a post on this board (post:post_abc123) or a T3 thread (thread:$T3CODE_THREAD_ID).",
