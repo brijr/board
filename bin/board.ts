@@ -105,7 +105,7 @@ function printHelp() {
   console.log(`  ${ansi.dim("--db <path>")}         Custom SQLite path ${ansi.dim("(default ~/.board/board.sqlite)")}`);
   console.log("");
   console.log(sectionLabel("Post Options"));
-  console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | done | note`);
+  console.log(`  ${ansi.dim("--state <state>")}     working | blocked | needs-you | todo | done | note`);
   console.log(`  ${ansi.dim("--choices <a,b>")}     Comma-separated quick-tap choices (for needs-you)`);
   console.log(`  ${ansi.dim("--multi-select")}      The human may pick several choices`);
   console.log(`  ${ansi.dim("--recommended <a>")}   The choice you would pick`);
@@ -219,13 +219,13 @@ switch (cmd) {
   case "post": {
     const message = positional.slice(1).join(" ").trim();
     if (!message) {
-      console.error('Usage: board post "<message>" [--state working|blocked|needs-you|done|note]');
+      console.error('Usage: board post "<message>" [--state working|blocked|needs-you|todo|done|note]');
       process.exit(1);
     }
     const rawState = strFlag(flags, "state") || "note";
     if (!isValidWorkState(rawState)) {
       console.error(
-        `Invalid --state "${rawState}". Expected one of: working, blocked, needs-you, done, note.`
+        `Invalid --state "${rawState}". Expected one of: working, blocked, needs-you, todo, done, note.`
       );
       process.exit(1);
     }
@@ -327,6 +327,23 @@ switch (cmd) {
     }
     break;
   }
+
+  case "down":
+  case "stop":
+    console.error(
+      "Press q or Ctrl+C in the window where `board up` runs (on macOS with a background service, run `board service uninstall`)."
+    );
+    process.exit(1);
+
+  case "update":
+    console.error("To update Board, run: curl -fsSL https://board.systems/install | sh");
+    process.exit(1);
+
+  case "uninstall":
+    console.error(
+      "To uninstall Board, stop it and remove ~/.board (or ~/.bodo) and the `board` command (on macOS, run `board service uninstall` first)."
+    );
+    process.exit(1);
 
   default:
     console.error(`Unknown command: ${cmd}`);

@@ -188,42 +188,59 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
   guard.sweep();
   const handler = createFetchHandler(hub, peers, web);
 
-  const server = Bun.serve({
-    port,
-    hostname,
-    idleTimeout: 120,
-    fetch: guard.wrap(handler),
-  });
-  if (opts.network) {
-    network = new NetworkListeners({
-      port: server.port ?? port,
-      ...opts.network,
-      fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert || opts.network.certKey) }),
-    });
-  }
-
+  let server: ReturnType<typeof Bun.serve> | null = null;
   const scoped: RunningScopedListener[] = [];
-  for (const cfg of opts.scopedListeners ?? []) {
-    const scopeHost = cfg.hostname ?? "127.0.0.1";
-    const initialUrl = (cfg.url || "").trim().replace(/\/$/, "") || `http://127.0.0.1:${cfg.port}`;
-    const scope = createScopeContext(cfg, initialUrl);
-    hub.addScope(scope);
-    const scopedServer = Bun.serve({
-      port: cfg.port,
-      hostname: scopeHost,
+  const stopAll = () => {
+    maintenance?.stop();
+    network?.stop();
+    guard.stop();
+    hub.stop();
+    for (const s of scoped) s.stop();
+    server?.stop(true);
+    access.close();
+    db.close();
+  };
+
+  try {
+    server = Bun.serve({
+      port,
+      hostname,
       idleTimeout: 120,
-      fetch: guard.wrap(createFetchHandler(hub, peers, web, scope), { scope }),
+      fetch: guard.wrap(handler),
     });
-    if (!cfg.url && cfg.port === 0) {
-      scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;
+    if (opts.network) {
+      network = new NetworkListeners({
+        port: server.port ?? port,
+        ...opts.network,
+        fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert || opts.network.certKey) }),
+      });
     }
-    scoped.push({
-      name: scope.policy.name,
-      config: cfg,
-      scope,
-      server: scopedServer,
-      stop: () => scopedServer.stop(true),
-    });
+
+    for (const cfg of opts.scopedListeners ?? []) {
+      const scopeHost = cfg.hostname ?? "127.0.0.1";
+      const initialUrl = (cfg.url || "").trim().replace(/\/$/, "") || `http://127.0.0.1:${cfg.port}`;
+      const scope = createScopeContext(cfg, initialUrl);
+      hub.addScope(scope);
+      const scopedServer = Bun.serve({
+        port: cfg.port,
+        hostname: scopeHost,
+        idleTimeout: 120,
+        fetch: guard.wrap(createFetchHandler(hub, peers, web, scope), { scope }),
+      });
+      if (!cfg.url && cfg.port === 0) {
+        scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;
+      }
+      scoped.push({
+        name: scope.policy.name,
+        config: cfg,
+        scope,
+        server: scopedServer,
+        stop: () => scopedServer.stop(true),
+      });
+    }
+  } catch (err) {
+    stopAll();
+    throw err;
   }
 
   return {
@@ -235,15 +252,6 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     names,
     helper,
     network,
-    stop: () => {
-      maintenance?.stop();
-      network?.stop();
-      guard.stop();
-      hub.stop();
-      for (const s of scoped) s.stop();
-      server.stop(true);
-      access.close();
-      db.close();
-    },
+    stop: stopAll,
   };
 }

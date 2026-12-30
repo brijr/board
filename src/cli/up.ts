@@ -81,6 +81,42 @@ async function tailscaleFor(bind?: string): Promise<TailscaleInfo> {
   return ts;
 }
 
+/** Whether an error from Bun.serve means the TCP port is already in use. */
+export function isPortInUseError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; errno?: unknown; message?: unknown };
+  if (e.code === "EADDRINUSE" || e.errno === -98 || e.errno === -48) return true;
+  return typeof e.message === "string" && /EADDRINUSE|port \d+.*in use|address already in use/i.test(e.message);
+}
+
+/** One plain line explaining a port conflict: whether Board itself is already there, or how to pick another port. */
+export async function describePortConflict(port: number, hostname = "127.0.0.1"): Promise<string> {
+  const probeHost = !hostname || hostname === "0.0.0.0" || hostname === "::" ? "127.0.0.1" : hostname;
+  const bracketed = probeHost.includes(":") && !probeHost.startsWith("[") ? `[${probeHost}]` : probeHost;
+  try {
+    const res = await fetch(`http://${bracketed}:${port}/api/health`, {
+      signal: AbortSignal.timeout(1000),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { ok?: unknown; mcpUrl?: unknown };
+      if (data.ok === true && typeof data.mcpUrl === "string" && data.mcpUrl.endsWith("/mcp")) {
+        const uiUrl = data.mcpUrl.replace(/\/mcp$/, "");
+        return `Board is already running on port ${port} (${uiUrl}).`;
+      }
+    }
+  } catch {
+    // Not Board, or not an HTTP server
+  }
+  const nextPort = port < 65535 ? port + 1 : 3334;
+  return `Port ${port} is already in use by another program. Try \`board up --port ${nextPort}\`.`;
+}
+
+/** One plain line for a single-computer board explaining how to reach it from a phone. */
+export function localOnlyPhoneHint(boardUrl: string, hasNetwork: boolean): string | null {
+  if (hasNetwork || !boardUrl.startsWith("http://127.0.0.1")) return null;
+  return "Only this computer can reach it. For your phone, install Tailscale or run `board network on`.";
+}
+
 export async function runUp(flags: UpFlags): Promise<void> {
   await ensureWebBuilt();
 
@@ -161,6 +197,12 @@ export async function runUp(flags: UpFlags): Promise<void> {
                 console.log("");
                 console.log(kvLine("UI", link(uiUrl)));
                 console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
+                if (localOnlyPhoneHint(uiUrl, Boolean(flags.network || cfg.network))) {
+                  console.log("");
+                  console.log(
+                    `  ${ansi.dim("Only this computer can reach it. For your phone, install Tailscale or run")} ${ansi.bold("board network on")}${ansi.dim(".")}`
+                  );
+                }
                 console.log("");
                 console.log(
                   `  ${ansi.dim("Manage with")} ${ansi.bold("board service status")} ${ansi.dim("/")} ${ansi.bold(
@@ -237,18 +279,27 @@ export async function runUp(flags: UpFlags): Promise<void> {
     console.error("Until that is changed, only this computer and your tailnet reach Board.");
   }
 
-  const running = startBoardServer({
-    port: flags.port,
-    hostname: listening.hostname,
-    network: listening.network,
-    dbPath: flags.dbPath,
-    hubHost,
-    boardUrl,
-    notifyMacos: flags.notify,
-    scopedListeners: configuredScopes,
-    push: { apple: loadAppleKey(), relay: relayFrom() },
-    previews: {},
-  });
+  let running: ReturnType<typeof startBoardServer>;
+  try {
+    running = startBoardServer({
+      port: flags.port,
+      hostname: listening.hostname,
+      network: listening.network,
+      dbPath: flags.dbPath,
+      hubHost,
+      boardUrl,
+      notifyMacos: flags.notify,
+      scopedListeners: configuredScopes,
+      push: { apple: loadAppleKey(), relay: relayFrom() },
+      previews: {},
+    });
+  } catch (err) {
+    if (isPortInUseError(err)) {
+      console.error(await describePortConflict(flags.port, listening.hostname));
+      process.exit(1);
+    }
+    throw err;
+  }
 
   for (const name of names) running.names.add(name);
   // Tailscale can have given it another name than it was asked for
@@ -418,6 +469,12 @@ export async function runUp(flags: UpFlags): Promise<void> {
   console.log("");
   console.log(kvLine("UI", link(running.hub.boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
+  if (!flags.service && localOnlyPhoneHint(running.hub.boardUrl, Boolean(running.network))) {
+    console.log("");
+    console.log(
+      `  ${ansi.dim("Only this computer can reach it. For your phone, install Tailscale or run")} ${ansi.bold("board network on")}${ansi.dim(".")}`
+    );
+  }
   if (running.network) {
     await running.network.ready;
     const [first, ...others] = running.network.addresses();
