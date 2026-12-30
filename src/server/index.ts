@@ -210,6 +210,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
     });
   } catch (err) {
     stopAll();
+    if (err && typeof err === "object") Object.assign(err, { listenPort: port, listenHost: hostname });
     throw err;
   }
   if (opts.network) {
@@ -235,6 +236,7 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       });
     } catch (err) {
       stopAll();
+      if (err && typeof err === "object") Object.assign(err, { listenPort: cfg.port, listenHost: scopeHost, listenScope: cfg.name });
       throw err;
     }
     if (!cfg.url && cfg.port === 0) {

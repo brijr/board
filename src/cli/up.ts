@@ -89,8 +89,22 @@ export function isPortInUseError(err: unknown): boolean {
   return typeof e.message === "string" && /EADDRINUSE|port \d+.*in use|address already in use/i.test(e.message);
 }
 
+/** Which port and host failed to bind, preferring the listener that actually threw. */
+export function portConflictTarget(
+  err: unknown,
+  fallbackPort: number,
+  fallbackHost = "127.0.0.1"
+): { port: number; hostname: string; scope?: string } {
+  const e = err && typeof err === "object" ? (err as { listenPort?: unknown; listenHost?: unknown; listenScope?: unknown }) : {};
+  return {
+    port: typeof e.listenPort === "number" ? e.listenPort : fallbackPort,
+    hostname: typeof e.listenHost === "string" ? e.listenHost : fallbackHost,
+    scope: typeof e.listenScope === "string" ? e.listenScope : undefined,
+  };
+}
+
 /** One plain line explaining a port conflict: whether Board itself is already there, or how to pick another port. */
-export async function describePortConflict(port: number, hostname = "127.0.0.1"): Promise<string> {
+export async function describePortConflict(port: number, hostname = "127.0.0.1", scope?: string): Promise<string> {
   const probeHost = !hostname || hostname === "0.0.0.0" || hostname === "::" ? "127.0.0.1" : hostname;
   const bracketed = probeHost.includes(":") && !probeHost.startsWith("[") ? `[${probeHost}]` : probeHost;
   try {
@@ -106,6 +120,9 @@ export async function describePortConflict(port: number, hostname = "127.0.0.1")
     }
   } catch {
     // Not Board, or not an HTTP server
+  }
+  if (scope) {
+    return `Port ${port} (for scope "${scope}") is already in use by another program. Change its port in config.json.`;
   }
   const nextPort = port < 65535 ? port + 1 : 3334;
   return `Port ${port} is already in use by another program. Try \`board up --port ${nextPort}\`.`;
@@ -197,12 +214,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
                 console.log("");
                 console.log(kvLine("UI", link(uiUrl)));
                 console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
-                if (localOnlyPhoneHint(uiUrl, Boolean(flags.network || cfg.network))) {
-                  console.log("");
-                  console.log(
-                    `  ${ansi.dim("Only this computer can reach it. For your phone, install Tailscale or run")} ${ansi.bold("board network on")}${ansi.dim(".")}`
-                  );
-                }
+                const phoneHint = localOnlyPhoneHint(uiUrl, Boolean(flags.network || cfg.network));
+                if (phoneHint) console.log(`\n  ${ansi.dim(phoneHint)}`);
                 console.log("");
                 console.log(
                   `  ${ansi.dim("Manage with")} ${ansi.bold("board service status")} ${ansi.dim("/")} ${ansi.bold(
@@ -295,7 +308,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
     });
   } catch (err) {
     if (isPortInUseError(err)) {
-      console.error(await describePortConflict(flags.port, listening.hostname));
+      const target = portConflictTarget(err, flags.port, listening.hostname);
+      console.error(await describePortConflict(target.port, target.hostname, target.scope));
       process.exit(1);
     }
     throw err;
@@ -469,12 +483,8 @@ export async function runUp(flags: UpFlags): Promise<void> {
   console.log("");
   console.log(kvLine("UI", link(running.hub.boardUrl)));
   console.log(kvLine("MCP", ansi.cyan(link(mcpUrl))));
-  if (!flags.service && localOnlyPhoneHint(running.hub.boardUrl, Boolean(running.network))) {
-    console.log("");
-    console.log(
-      `  ${ansi.dim("Only this computer can reach it. For your phone, install Tailscale or run")} ${ansi.bold("board network on")}${ansi.dim(".")}`
-    );
-  }
+  const phoneHint = !flags.service ? localOnlyPhoneHint(running.hub.boardUrl, Boolean(running.network)) : null;
+  if (phoneHint) console.log(`\n  ${ansi.dim(phoneHint)}`);
   if (running.network) {
     await running.network.ready;
     const [first, ...others] = running.network.addresses();

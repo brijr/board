@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { describePortConflict, isPortInUseError, localOnlyPhoneHint } from "../src/cli/up";
+import { describePortConflict, isPortInUseError, localOnlyPhoneHint, portConflictTarget } from "../src/cli/up";
 import { startBoardServer } from "../src/server";
 
 const cli = path.resolve(import.meta.dir, "..", "bin", "board.ts");
@@ -116,12 +116,49 @@ describe("board up messages", () => {
         caught = err;
       }
       expect(isPortInUseError(caught)).toBe(true);
-      const line = await describePortConflict(other.port!, "127.0.0.1");
+      const target = portConflictTarget(caught, 3333, "127.0.0.1");
+      expect(target).toEqual({ port: other.port!, hostname: "127.0.0.1", scope: undefined });
+      const line = await describePortConflict(target.port, target.hostname, target.scope);
       expect(line.split("\n")).toHaveLength(1);
       expect(line).toContain(`Port ${other.port} is already in use by another program.`);
       expect(line).toContain(`--port ${other.port! + 1}`);
     } finally {
       other.stop(true);
+    }
+  });
+
+  test("a taken scoped listener port reports the scoped port rather than the main port", async () => {
+    const busy = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response("busy"),
+    });
+    const scopedPort = busy.port!;
+    try {
+      let caught: unknown = null;
+      try {
+        startBoardServer({
+          port: 0,
+          hostname: "127.0.0.1",
+          dbPath: ":memory:",
+          hubHost: "studio",
+          maintenance: false,
+          scopedListeners: [
+            { name: "work", port: scopedPort, hostname: "127.0.0.1", hosts: ["laptop"], repos: ["orders"] },
+          ],
+        });
+      } catch (err) {
+        caught = err;
+      }
+      expect(isPortInUseError(caught)).toBe(true);
+      const target = portConflictTarget(caught, 3333, "127.0.0.1");
+      expect(target).toEqual({ port: scopedPort, hostname: "127.0.0.1", scope: "work" });
+      const line = await describePortConflict(target.port, target.hostname, target.scope);
+      expect(line).toContain(`Port ${scopedPort}`);
+      expect(line).toContain('scope "work"');
+      expect(line).not.toContain("3333");
+    } finally {
+      busy.stop(true);
     }
   });
 });
