@@ -208,39 +208,45 @@ export function startBoardServer(opts: StartServerOptions): RunningBoardServer {
       idleTimeout: 120,
       fetch: guard.wrap(handler),
     });
-    if (opts.network) {
-      network = new NetworkListeners({
-        port: server.port ?? port,
-        ...opts.network,
-        fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert || opts.network.certKey) }),
-      });
-    }
+  } catch (err) {
+    stopAll();
+    throw err;
+  }
+  if (opts.network) {
+    network = new NetworkListeners({
+      port: server.port ?? port,
+      ...opts.network,
+      fetch: guard.wrap(handler, { network: true, secure: Boolean(opts.network.cert || opts.network.certKey) }),
+    });
+  }
 
-    for (const cfg of opts.scopedListeners ?? []) {
-      const scopeHost = cfg.hostname ?? "127.0.0.1";
-      const initialUrl = (cfg.url || "").trim().replace(/\/$/, "") || `http://127.0.0.1:${cfg.port}`;
-      const scope = createScopeContext(cfg, initialUrl);
-      hub.addScope(scope);
-      const scopedServer = Bun.serve({
+  for (const cfg of opts.scopedListeners ?? []) {
+    const scopeHost = cfg.hostname ?? "127.0.0.1";
+    const initialUrl = (cfg.url || "").trim().replace(/\/$/, "") || `http://127.0.0.1:${cfg.port}`;
+    const scope = createScopeContext(cfg, initialUrl);
+    hub.addScope(scope);
+    let scopedServer: ReturnType<typeof Bun.serve>;
+    try {
+      scopedServer = Bun.serve({
         port: cfg.port,
         hostname: scopeHost,
         idleTimeout: 120,
         fetch: guard.wrap(createFetchHandler(hub, peers, web, scope), { scope }),
       });
-      if (!cfg.url && cfg.port === 0) {
-        scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;
-      }
-      scoped.push({
-        name: scope.policy.name,
-        config: cfg,
-        scope,
-        server: scopedServer,
-        stop: () => scopedServer.stop(true),
-      });
+    } catch (err) {
+      stopAll();
+      throw err;
     }
-  } catch (err) {
-    stopAll();
-    throw err;
+    if (!cfg.url && cfg.port === 0) {
+      scope.boardUrl = `http://127.0.0.1:${scopedServer.port}`;
+    }
+    scoped.push({
+      name: scope.policy.name,
+      config: cfg,
+      scope,
+      server: scopedServer,
+      stop: () => scopedServer.stop(true),
+    });
   }
 
   return {
