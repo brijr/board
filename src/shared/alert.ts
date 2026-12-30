@@ -1,5 +1,5 @@
 import { answerTarget, type AnswerTarget } from "./answer";
-import { plainText } from "./plain";
+import { endsItself, partsOf } from "./plain";
 import type { NeedsYouItem } from "./types";
 
 /** What a notification says. */
@@ -35,25 +35,13 @@ const clean = (text: string) => text.replace(/(?!\u200d)[\p{Cc}\p{Cf}]/gu, " ");
 
 /** Markdown as a person would read it out, on one line. Code blocks and tables are left for the board. */
 export function spoken(markdown: string): string {
-  const blocks: string[] = [];
-  let joins = false;
-  const lines = markdown.replace(/```[\s\S]*?(?:```|$)/g, "\n\n").split("\n");
-  for (const raw of lines) {
-    const line = raw.replace(/^[\s>]+/, "");
-    const plain = /^(?:\||(?:[-*_]\s*){3,}$)/.test(line)
-      ? ""
-      : clean(plainText(line.replace(/^(?:#{1,6}|[-*+])\s+(?:\[[ xX]\]\s+)?/, "")))
-          .replace(/\[([^\]]+)\]\([^\s)]+\)/g, "$1")
-          .replace(/(^|[^\p{L}\p{N}*_~])(\*\*?|__?|~~)(?=\S)([^*_~]*[^\s*_~])\2(?![\p{L}\p{N}*_~])/gu, "$1$3")
-          .replace(/\s+/g, " ")
-          .trim();
-    const starts = /^(?:#{1,6}|[-*+]|\d+[.)])\s/.test(line);
-    if (plain && joins && !starts) blocks.push(`${blocks.pop()} ${plain}`);
-    else if (plain) blocks.push(plain);
-    // A heading ends with its line
-    joins = Boolean(plain) && !line.startsWith("#");
+  let line = "";
+  for (const { text, from, goesOn } of partsOf(markdown)) {
+    const words = from === "code" || from === "table" ? "" : clean(text).replace(/\s+/g, " ").trim();
+    if (!words) continue;
+    line += `${!line ? "" : goesOn || endsItself(line) ? " " : ". "}${words}`;
   }
-  return blocks.map((b, i) => (i < blocks.length - 1 && !/[.!?:;,…]$/.test(b) ? `${b}.` : b)).join(" ");
+  return line;
 }
 
 /** What T3 is asking to be allowed to do. Its own words can be a whole command, with anything in it. */

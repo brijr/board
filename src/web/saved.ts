@@ -1,5 +1,5 @@
 import { linkedPost, linkTitle, readTask } from "../shared/links";
-import { firstWords, plainText } from "../shared/plain";
+import { firstLine, firstWords, plainText } from "../shared/plain";
 import { isOwnTask } from "../shared/tasks";
 import type { Post } from "../shared/types";
 import { newSendKey } from "./api";
@@ -13,8 +13,7 @@ const SENTENCE = /^.{12,}?[.!?](?=\s)/;
 
 /** What a post is called on your own list: its first sentence, as far as that fits, without addresses. */
 export function savedTitle({ message, agent }: Pick<Post, "message" | "agent">): string {
-  const line = message.split("\n").map(plainText).find(Boolean) ?? "";
-  const { title, links } = readTask(line);
+  const { title, links } = readTask(firstLine(message));
   const words = title ?? (links[0] ? linkTitle(links[0]) : `Post from ${agent}`);
   return firstWords((SENTENCE.exec(words)?.[0] ?? words).replace(/(?<!\.)\.$/, ""));
 }

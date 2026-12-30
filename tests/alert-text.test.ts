@@ -64,7 +64,7 @@ test("Markdown is read out, not shown", () => {
   ].join("\n");
   expect(post({ message, choices: ["**Ship** it", "`Hold`"] }).body).toBe(
     "Release. Ship the checkout fix to staging now, with snake_case_names and 2 * 3 * 4? Tests pass. " +
-      "Prod is touched quiet Quoted\nShip it / Hold"
+      "Prod is touched quiet. Quoted\nShip it / Hold"
   );
   expect(post({ message: "```\nonly code\n```" }).body).toBe("Has a question for you.");
   // Characters that reorder or hide text don't get to a lock screen
