@@ -1,8 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronRight, Copy } from "lucide-react";
 import { cn } from "cn";
 import { type Block, type Inline, type ListItem, readMarkdown, wordsOf } from "../../shared/markdown";
 import { plainText } from "../../shared/plain";
+import { type Column, columnOf, isShort, staysWhole } from "../columns";
 import { useEdges } from "../hooks";
 import { copyToClipboard, t3LinkProps } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
@@ -222,31 +223,51 @@ function List({ ordered, items }: { ordered: boolean; items: ListItem[] }) {
 const aligned = { left: "text-left", center: "text-center", right: "text-right" };
 
 /**
- * How narrow a column can get before its table scrolls instead, from its longest cell. Once it scrolls there is
- * room, and long cells take some, or what shows of the others would be mostly empty.
+ * How narrow a column can get. A table that is too wide first gives its text more lines (`data-narrow`), then its
+ * short words too (`data-tight`). Only then it scrolls (`data-roomy`): long text takes some of the room there is, but
+ * the first two columns stay in view together, since an amount is nothing without what it is for.
  */
-function columnClass(longest: number): string {
-  if (longest <= 16) return "whitespace-nowrap";
-  return cn("wrap-anywhere", longest <= 48 ? "min-w-32 in-data-roomy:min-w-52" : "min-w-48 in-data-roomy:min-w-72");
+function columnClass({ longest, most, breaks }: Column, c: number): string {
+  const long = longest > 48;
+  if (most === "short" && !breaks) return cn(longest > 16 && "min-w-32 in-data-narrow:min-w-0 in-data-roomy:min-w-0");
+  return cn(
+    breaks && "wrap-anywhere",
+    long ? "min-w-48" : "min-w-32",
+    most === "long" ? "in-data-narrow:min-w-[min(10rem,45cqw)]" : "in-data-narrow:min-w-[min(6rem,32cqw)]",
+    c === 0 && "in-data-roomy:min-w-[min(13rem,40cqw)]",
+    c === 1 && (long ? "in-data-roomy:min-w-[min(18rem,45cqw)]" : "in-data-roomy:min-w-[min(13rem,45cqw)]"),
+    c > 1 && (long ? "in-data-roomy:min-w-72" : "in-data-roomy:min-w-52")
+  );
 }
 
-/** One that doesn't fit scrolls by itself, and fades out on the side where there is more. */
+function cellClass(text: string, { most }: Column, c: number): string | false {
+  if (staysWhole(text)) return "whitespace-nowrap";
+  return most === "short" && isShort(text) && cn("whitespace-nowrap in-data-tight:whitespace-normal", c === 0 && "in-data-roomy:whitespace-normal");
+}
+
+/** One that can't be made to fit scrolls by itself. It fades out on the side where there is more, with a sign for it. */
 function Table({ table }: { table: Extract<Block, { kind: "table" }> }) {
   const box = useRef<HTMLDivElement>(null);
   const { edges, measure } = useEdges(box);
   const { align, head, rows } = table;
-  const columns = useMemo(
-    () => align.map((_, c) => columnClass(rows.reduce((most, row) => Math.max(most, row[c] ? wordsOf(row[c]).length : 0), 0))),
-    [align, rows]
-  );
+  const { texts, columns } = useMemo(() => {
+    const texts = rows.map((row) => row.map(wordsOf));
+    return { texts, columns: align.map((_, c) => columnOf(texts.map((row) => row[c] ?? ""))) };
+  }, [align, rows]);
   const scrolls = !edges.start || !edges.end;
   useLayoutEffect(() => {
     const el = box.current!;
+    const fits = (...marks: string[]) => {
+      for (const mark of ["narrow", "tight", "roomy"]) el.toggleAttribute(`data-${mark}`, marks.includes(mark));
+      return el.scrollWidth <= el.clientWidth + 1;
+    };
     const fit = () => {
       const { scrollLeft } = el;
-      el.removeAttribute("data-roomy");
-      el.toggleAttribute("data-roomy", el.scrollWidth > el.clientWidth + 1);
+      if (!fits() && !fits("narrow") && !fits("narrow", "tight")) fits("roomy");
       el.scrollLeft = scrollLeft;
+      const top = el.querySelector("thead");
+      if (top) el.parentElement!.style.setProperty("--head", `${top.offsetHeight}px`);
+      measure();
     };
     fit();
     let frame = 0;
@@ -260,44 +281,59 @@ function Table({ table }: { table: Extract<Block, { kind: "table" }> }) {
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [table]);
-  const cell = (c: number) => cn("px-2 py-1.5 first:pl-0 last:pr-0", aligned[align[c] ?? "left"]);
+  }, [table, measure]);
+  const cell = (c: number) => cn("px-2 py-1.5 first:pl-0 last:pr-0 in-data-tight:px-1.5 in-data-tight:first:pl-0 in-data-tight:last:pr-0", aligned[align[c] ?? "left"]);
   return (
-    <div
-      ref={box}
-      onScroll={measure}
-      {...(scrolls && { tabIndex: 0, role: "group", "aria-label": "Table, scrolls sideways" })}
-      className={cn(
-        "subtle-scroll overflow-x-auto overscroll-x-contain rounded-xs wrap-normal outline-none focus-visible:mask-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        scrolls &&
-          "mask-[linear-gradient(to_right,transparent,#000_var(--fade-start),#000_calc(100%-var(--fade-end)),transparent)]"
-      )}
-      style={{ "--fade-start": edges.start ? "0px" : "2rem", "--fade-end": edges.end ? "0px" : "2rem" } as React.CSSProperties}
-    >
-      <table className="min-w-full border-separate border-spacing-0 text-[0.9333em] leading-[1.45] tabular-nums [&>:first-child>:first-child>*]:border-t-0 [&>:first-child>:first-child>*]:pt-0 [&>:last-child>:last-child>*]:pb-0">
-        {head.some((h) => h.length > 0) && (
-          <thead>
-            <tr>
-              {head.map((h, c) => (
-                <th key={c} scope="col" className={cn(cell(c), "align-bottom font-medium text-muted-foreground")}>
-                  {renderInline(h)}
-                </th>
-              ))}
-            </tr>
-          </thead>
+    <div className="@container relative text-[0.9333em] leading-[1.45]">
+      <div
+        ref={box}
+        onScroll={measure}
+        {...(scrolls && { tabIndex: 0, role: "group", "aria-label": "Table, scrolls sideways" })}
+        className={cn(
+          "peer subtle-scroll overflow-x-auto overscroll-x-contain rounded-xs wrap-normal outline-none focus-visible:mask-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          scrolls &&
+            "mask-[linear-gradient(to_right,transparent,#000_var(--fade-start),#000_calc(100%-var(--fade-end)-var(--sign)),transparent_calc(100%-var(--sign)))]"
         )}
-        <tbody>
-          {rows.map((row, r) => (
-            <tr key={r}>
-              {row.map((d, c) => (
-                <td key={c} className={cn(cell(c), columns[c], "border-t-(length:--border-hairline) align-top")}>
-                  {renderInline(d)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+        style={{ "--fade-start": edges.start ? "0px" : "2rem", "--fade-end": edges.end ? "0px" : "2rem", "--sign": edges.end ? "0px" : "0.75rem" } as React.CSSProperties}
+      >
+        <table className="min-w-full border-separate border-spacing-0 text-wrap tabular-nums [&>:first-child>:first-child>*]:border-t-0 [&>:first-child>:first-child>*]:pt-0 [&>:last-child>:last-child>*]:pb-0">
+          {head.some((h) => h.length > 0) && (
+            <thead>
+              <tr>
+                {head.map((h, c) => (
+                  <th key={c} scope="col" className={cn(cell(c), "align-bottom font-medium text-muted-foreground")}>
+                    {renderInline(h)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+          )}
+          <tbody>
+            {rows.map((row, r) => (
+              <tr key={r}>
+                {row.map((d, c) => (
+                  <td
+                    key={c}
+                    className={cn(cell(c), columnClass(columns[c]!, c), cellClass(texts[r]![c]!, columns[c]!, c), "border-t-(length:--border-hairline) align-top")}
+                  >
+                    {renderInline(d)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {/* What is cut off can be empty right there, and then there is nothing to fade */}
+      {!edges.end && (
+        <span
+          data-more=""
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 -right-1 flex h-(--head) min-h-[calc(1.45em+0.375rem)] items-end pb-1.5 text-muted-foreground peer-focus-visible:hidden"
+        >
+          <ChevronRight className="h-[1.45em] w-3.5" />
+        </span>
+      )}
     </div>
   );
 }
