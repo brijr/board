@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -820,6 +821,29 @@ export function usePullToRefresh(onRefresh: () => Promise<void>, enabled: boolea
   }, [enabled]);
 
   return { pullPx, refreshing, ready: pullPx >= PTR_THRESHOLD, threshold: PTR_THRESHOLD };
+}
+
+/** Whether a row that can scroll sideways is at its start and at its end, and so whether there is more on either side. */
+export function useEdges(row: RefObject<HTMLElement | null>, count?: number) {
+  const [edges, setEdges] = useState({ start: true, end: true });
+  const measure = useCallback(() => {
+    const el = row.current;
+    if (!el) return;
+    const start = el.scrollLeft < 4;
+    const end = el.scrollLeft + el.clientWidth > el.scrollWidth - 4;
+    setEdges((was) => (was.start === start && was.end === end ? was : { start, end }));
+  }, [row]);
+  useLayoutEffect(measure, [measure, count]);
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    // What is in it can get wider by itself, as once its font is there
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [measure, row]);
+  return { edges, measure };
 }
 
 /**

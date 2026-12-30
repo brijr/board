@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, XIcon } from "lucide-react";
 import { Dialog, DialogContent, DialogOverlay, DialogTitle } from "./ui/dialog";
 import { cn } from "cn";
 import type { PostImage } from "../../shared/types";
 import { haptic } from "../haptics";
+import { useEdges } from "../hooks";
 import { useCover } from "../tabs";
 import { type Zoom, ZOOM_EASING, watchZoom } from "../zooming";
 
@@ -87,21 +88,7 @@ export function Gallery({
   const [viewing, setViewing] = useState<number | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const frames = useRef<Array<HTMLButtonElement | null>>([]);
-  const [edges, setEdges] = useState({ start: true, end: true });
-
-  const measure = useCallback(() => {
-    const el = strip.current;
-    if (!el) return;
-    setEdges({ start: el.scrollLeft < 4, end: el.scrollLeft + el.clientWidth > el.scrollWidth - 4 });
-  }, []);
-  useLayoutEffect(measure, [measure, images.length]);
-  useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [measure]);
+  const { edges, measure } = useEdges(strip, images.length);
 
   if (images.length === 0) return null;
   const open = (i: number) => (e: React.MouseEvent) => {

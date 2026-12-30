@@ -34,10 +34,10 @@ export function goesBack(x: number, velocity: number, width: number): boolean {
   return x + projectDistance(velocity, RATE) > width / 2;
 }
 
-/** What a touch on `target` would scroll sideways within `page`, such as a row of pictures. */
+/** What a touch on `target` would scroll sideways within `page`, such as a row of pictures or a wide table. */
 function sidewaysRow(target: Element, page: Element): HTMLElement | null {
   for (let el: Element | null = target; el && el !== page; el = el.parentElement) {
-    if (el instanceof HTMLElement && el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return el;
+    if (el instanceof HTMLElement && el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return el;
   }
   return null;
 }
@@ -304,7 +304,7 @@ export function useSwipeBack(enabled: boolean, behind: () => BoardCopy | null, o
       if (!main.contains(target) || innerWidth >= 640) return;
       const edge = t.clientX < EDGE;
       if (!edge) {
-        if (target.closest("[data-gallery], input, textarea, select, [role=radiogroup]")) return;
+        if (target.closest("[data-gallery], input, textarea, select, [role=radiogroup]") || sidewaysRow(target, main)) return;
         // Something else in the page that moves sideways
         for (let el: Element | null = target; el && el !== main; el = el.parentElement) {
           if (getComputedStyle(el).touchAction.includes("pan-y")) return;

@@ -1,7 +1,9 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { cn } from "cn";
+import { type Block, type Inline, type ListItem, readMarkdown, wordsOf } from "../../shared/markdown";
 import { plainText } from "../../shared/plain";
+import { useEdges } from "../hooks";
 import { copyToClipboard, t3LinkProps } from "../utils";
 import { useAnimateLayout } from "./BoardMotion";
 import { Button } from "./ui/button";
@@ -122,7 +124,7 @@ export function CopyTextButton({
 
 function CodeBlock({ code }: { code: string }) {
   return (
-    <div className="relative my-1.5">
+    <div className="relative">
       <pre className="subtle-scroll overflow-x-auto rounded-md bg-foreground/6 py-2 pr-18 pl-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
         {code}
       </pre>
@@ -130,14 +132,6 @@ function CodeBlock({ code }: { code: string }) {
     </div>
   );
 }
-
-/**
- * The small subset of Markdown agents use in status updates: fenced code,
- * inline code, bold, links, bare URLs and lists. Builds React nodes, so
- * message text can never inject HTML.
- */
-const INLINE =
-  /(`+)([^`\n]+?)\1(?!`)|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(((?:https?:\/\/|t3-thread:\/\/|t3code:\/\/)[^\s)]+)\)|\[([^\]\n]+)\]\((?:file:\/\/\/|\/)[^\s)]+\)|(https?:\/\/[^\s<>"'`]+)/g;
 
 function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
   const props =
@@ -154,100 +148,230 @@ function ExternalLink({ href, children }: { href: string; children: React.ReactN
   );
 }
 
-function renderInline(text: string): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(INLINE)) {
-    let end = m.index + m[0].length;
-    const key = m.index;
-    if (m.index > last) out.push(text.slice(last, m.index));
-    if (m[2] !== undefined) {
-      out.push(
-        <code
-          key={key}
-          className="rounded-sm bg-foreground/6 px-1 py-px font-mono text-[0.92em] text-foreground box-decoration-clone"
-        >
-          {m[2]}
-        </code>
-      );
-    } else if (m[3] !== undefined) {
-      out.push(
-        <strong key={key} className="font-semibold text-foreground">
-          {renderInline(m[3])}
-        </strong>
-      );
-    } else if (m[4] !== undefined) {
-      out.push(
-        <ExternalLink key={key} href={m[5]!}>
-          {m[4]}
-        </ExternalLink>
-      );
-    } else if (m[6] !== undefined) {
-      // Local filesystem links (`[BOARD.md](/Users/...)`) can't open on phones: show just the clean label.
-      out.push(
-        <code
-          key={key}
-          className="rounded-sm bg-foreground/6 px-1 py-px font-mono text-[0.92em] text-foreground box-decoration-clone"
-        >
-          {m[6]}
-        </code>
-      );
-    } else {
-      // Trailing punctuation belongs to the sentence, and ")" only when unbalanced.
-      let url = m[7]!.replace(/[.,;:!?*]+$/, "");
-      if (url.endsWith(")") && !url.includes("(")) url = url.slice(0, -1);
-      end = m.index + url.length;
-      out.push(
-        <ExternalLink key={key} href={url}>
-          {url.replace(/^https?:\/\/(www\.)?/, "")}
-        </ExternalLink>
-      );
+function renderInline(parts: Inline[]): React.ReactNode[] {
+  return parts.map((part, i) => {
+    if (typeof part === "string") return part;
+    switch (part.kind) {
+      case "break":
+        return <br key={i} />;
+      case "code":
+        return (
+          <code
+            key={i}
+            className="rounded-sm bg-foreground/6 px-1 py-px font-mono text-[0.92em] text-foreground box-decoration-clone"
+          >
+            {part.text}
+          </code>
+        );
+      case "strong":
+        return (
+          <strong key={i} className="font-semibold text-foreground">
+            {renderInline(part.inside)}
+          </strong>
+        );
+      case "em":
+        return <em key={i}>{renderInline(part.inside)}</em>;
+      case "del":
+        return (
+          <del key={i} className="decoration-foreground/40">
+            {renderInline(part.inside)}
+          </del>
+        );
+      case "link":
+        return (
+          <ExternalLink key={i} href={part.href}>
+            {renderInline(part.inside)}
+          </ExternalLink>
+        );
     }
-    last = end;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+  });
 }
 
+/** Its box, only to look at. */
+function Tick({ checked }: { checked: boolean }) {
+  return (
+    <span role="img" aria-label={checked ? "Done" : "Not done"} className="flex h-[1lh] shrink-0 items-center">
+      <svg viewBox="0 0 16 16" aria-hidden="true" className={cn("size-[0.95em]", !checked && "text-foreground/45")} fill="none" stroke="currentColor" strokeWidth="1.25">
+        <rect x="1.25" y="1.25" width="13.5" height="13.5" rx="4" className={cn(checked && "opacity-35")} />
+        {checked && <path d="M4.5 8.25L7 10.75L11.5 5.5" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />}
+      </svg>
+    </span>
+  );
+}
+
+function List({ ordered, items }: { ordered: boolean; items: ListItem[] }) {
+  // The text of 9. and 10. starts at the same place
+  const digits = ordered ? items.reduce((most, it) => Math.max(most, String(it.number).length), 0) : 0;
+  const rows = items.map((it, i) => (
+    <li key={i} value={it.number ?? undefined} className={cn("flex gap-1.5", i > 0 && (it.gap ? "mt-[0.5em]" : "mt-[0.2em]"))}>
+      {(ordered || it.checked === null) && (
+        <span className="shrink-0 tabular-nums" style={digits > 1 ? { minWidth: `${digits + 0.5}ch` } : undefined}>
+          {ordered ? `${it.number}.` : "•"}
+        </span>
+      )}
+      {it.checked !== null && <Tick checked={it.checked} />}
+      <div className="min-w-0 flex-1">
+        <Blocks of={it.blocks} />
+      </div>
+    </li>
+  ));
+  // Safari takes a list without its own marks for no list, unless it is told
+  return ordered ? <ol role="list">{rows}</ol> : <ul role="list">{rows}</ul>;
+}
+
+const aligned = { left: "text-left", center: "text-center", right: "text-right" };
+
+/**
+ * How narrow a column can get before its table scrolls instead, from its longest cell. Once it scrolls there is
+ * room, and long cells take some, or what shows of the others would be mostly empty.
+ */
+function columnClass(longest: number): string {
+  if (longest <= 16) return "whitespace-nowrap";
+  return cn("wrap-anywhere", longest <= 48 ? "min-w-32 in-data-roomy:min-w-52" : "min-w-48 in-data-roomy:min-w-72");
+}
+
+/** One that doesn't fit scrolls by itself, and fades out on the side where there is more. */
+function Table({ table }: { table: Extract<Block, { kind: "table" }> }) {
+  const box = useRef<HTMLDivElement>(null);
+  const { edges, measure } = useEdges(box);
+  const { align, head, rows } = table;
+  const columns = useMemo(
+    () => align.map((_, c) => columnClass(rows.reduce((most, row) => Math.max(most, row[c] ? wordsOf(row[c]).length : 0), 0))),
+    [align, rows]
+  );
+  const scrolls = !edges.start || !edges.end;
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const fit = () => {
+      const { scrollLeft } = el;
+      el.removeAttribute("data-roomy");
+      el.toggleAttribute("data-roomy", el.scrollWidth > el.clientWidth + 1);
+      el.scrollLeft = scrollLeft;
+    };
+    fit();
+    let frame = 0;
+    // Not while the browser is still telling who changed size, since this changes it again
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [table]);
+  const cell = (c: number) => cn("px-2 py-1.5 first:pl-0 last:pr-0", aligned[align[c] ?? "left"]);
+  return (
+    <div
+      ref={box}
+      onScroll={measure}
+      {...(scrolls && { tabIndex: 0, role: "group", "aria-label": "Table, scrolls sideways" })}
+      className={cn(
+        "subtle-scroll overflow-x-auto overscroll-x-contain rounded-xs wrap-normal outline-none focus-visible:mask-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        scrolls &&
+          "mask-[linear-gradient(to_right,transparent,#000_var(--fade-start),#000_calc(100%-var(--fade-end)),transparent)]"
+      )}
+      style={{ "--fade-start": edges.start ? "0px" : "2rem", "--fade-end": edges.end ? "0px" : "2rem" } as React.CSSProperties}
+    >
+      <table className="min-w-full border-separate border-spacing-0 text-[0.9333em] leading-[1.45] tabular-nums [&>:first-child>:first-child>*]:border-t-0 [&>:first-child>:first-child>*]:pt-0 [&>:last-child>:last-child>*]:pb-0">
+        {head.some((h) => h.length > 0) && (
+          <thead>
+            <tr>
+              {head.map((h, c) => (
+                <th key={c} scope="col" className={cn(cell(c), "align-bottom font-medium text-muted-foreground")}>
+                  {renderInline(h)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r}>
+              {row.map((d, c) => (
+                <td key={c} className={cn(cell(c), columns[c], "border-t-(length:--border-hairline) align-top")}>
+                  {renderInline(d)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The room above a block. A heading keeps to what it is about. */
+function above(block: Block, before: Block | undefined): string | false {
+  if (!before) return false;
+  if (before.kind === "heading") return block.kind === "table" ? "mt-[0.5em]" : "mt-[0.25em]";
+  if (block.kind === "heading") return "mt-[1.25em]";
+  if (block.kind === "rule" || before.kind === "rule" || before.kind === "table") return "mt-[1em]";
+  if (block.kind === "table" || block.kind === "quote" || before.kind === "quote") return "mt-[0.75em]";
+  if (block.kind === "code" || before.kind === "code") return "mt-1.5";
+  if (block.gap || before.kind === "list") return "mt-[0.5em]";
+  return block.kind === "list" && "mt-[0.2em]";
+}
+
+/** `top` is the highest level of heading in the text, which comes right under those of the page. */
+function Blocks({ of, top = 1 }: { of: Block[]; top?: number }) {
+  return of.map((block, i) => {
+    const room = above(block, of[i - 1]);
+    switch (block.kind) {
+      case "text":
+        return (
+          <p key={i} className={cn(room)}>
+            {renderInline(block.inside)}
+          </p>
+        );
+      case "heading": {
+        const depth = block.level - top;
+        const Heading = (["h3", "h4", "h5"] as const)[depth] ?? "h6";
+        return (
+          // The page's own headings can't be selected on a phone, but this is part of what somebody wrote
+          <Heading key={i} className={cn(room, "font-semibold text-foreground select-text", depth === 0 && "text-[1.0667em]")}>
+            {renderInline(block.inside)}
+          </Heading>
+        );
+      }
+      case "code":
+        return (
+          <div key={i} className={cn(room)}>
+            <CodeBlock code={block.text} />
+          </div>
+        );
+      case "list":
+        return (
+          <div key={i} className={cn(room)}>
+            <List ordered={block.ordered} items={block.items} />
+          </div>
+        );
+      case "quote":
+        return (
+          <blockquote key={i} className={cn(room, "border-l-2 border-foreground/15 pl-3")}>
+            <Blocks of={block.blocks} />
+          </blockquote>
+        );
+      case "table":
+        return (
+          <div key={i} className={cn(room)}>
+            <Table table={block} />
+          </div>
+        );
+      case "rule":
+        return <hr key={i} className={cn(room, "border-t-(length:--border-hairline)")} />;
+    }
+  });
+}
+
+/** What an agent or a person wrote. Made of our own elements, so none of it can become HTML. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
-  const blocks = text.trim().split(/^```[^\n]*\n([\s\S]*?)(?:\n```[ \t]*$|$(?![\s\S]))/m);
+  const blocks = useMemo(() => readMarkdown(text), [text]);
+  const top = blocks.reduce((level, b) => (b.kind === "heading" ? Math.min(level, b.level) : level), 6);
   return (
     <div className={cn("wrap-anywhere", className)}>
-      {blocks.map((block, i) => {
-        if (i % 2 === 1) {
-          return <CodeBlock key={i} code={block} />;
-        }
-        const body = block.replace(/^\n+|\n+$/g, "");
-        if (!body) return null;
-        return (
-          <React.Fragment key={i}>
-            {body.split("\n").map((line, j) => {
-              const item = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line);
-              if (item) {
-                return (
-                  <div key={j} className="flex gap-1.5">
-                    <span className="shrink-0 tabular-nums">{item[1] ? `${item[1]}.` : "•"}</span>
-                    <span className="min-w-0">{renderInline(item[2]!)}</span>
-                  </div>
-                );
-              }
-              const heading = /^#{1,4}\s+(.*)$/.exec(line);
-              if (heading) {
-                return (
-                  <div key={j} className="font-semibold text-foreground">
-                    {renderInline(heading[1]!)}
-                  </div>
-                );
-              }
-              return line.trim() ? (
-                <div key={j}>{renderInline(line)}</div>
-              ) : (
-                <div key={j} className="h-[0.5em]" />
-              );
-            })}
-          </React.Fragment>
-        );
-      })}
+      <Blocks of={blocks} top={top} />
     </div>
   );
 }
