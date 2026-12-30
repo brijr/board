@@ -13,6 +13,8 @@ const saved = (hash) => `/_saved/${hash}`;
 /** Belong to one release, so they are only ever asked for by its version. */
 const VERSIONED = new Set(["/main.js", "/styles.css"]);
 const PAGE_WAIT_MS = 8_000;
+/** When there is one to show without the network. */
+const SOON_MS = 3_000;
 const CHECK_WAIT_MS = 10_000;
 const FILE_WAIT_MS = 60_000;
 
@@ -56,6 +58,12 @@ async function sha256(data) {
   return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** What a page may do and where it may be shown, which Board says along with it and the browser only knows from there. */
+const RULES = ["content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy", "x-robots-tag"];
+const rulesOf = ({ headers }) => Object.fromEntries(RULES.filter((name) => headers.has(name)).map((name) => [name, headers.get(name)]));
+/** Workers before this one saved the page without them. */
+const hasRules = (res) => res.headers.has("content-security-policy");
+
 async function download(path, version, hash) {
   const url = `${path}?v=${version}`;
   // The browser may have it already, unless what it has is wrong
@@ -64,7 +72,7 @@ async function download(path, version, hash) {
     if (!res.ok) throw new Error(`${url}: ${res.status}`);
     const body = await res.arrayBuffer();
     if ((await sha256(body)) !== hash) continue;
-    return new Response(body, { headers: { "content-type": res.headers.get("content-type") ?? "" } });
+    return new Response(body, { headers: { ...rulesOf(res), "content-type": res.headers.get("content-type") ?? "" } });
   }
   throw new Error(`${url} is from another release`);
 }
@@ -81,7 +89,8 @@ async function update() {
   const current = await currentRelease(cache);
   await Promise.all(
     Object.entries(files).map(async ([path, hash]) => {
-      if (await cache.match(saved(hash))) return;
+      const had = await cache.match(saved(hash));
+      if (had && (path !== "/index.html" || hasRules(had))) return;
       await cache.put(saved(hash), await download(path, version, hash));
     })
   );
@@ -96,7 +105,7 @@ async function update() {
   }
 }
 
-/** Opens as a page of its own only, like what Board itself sends. What is saved doesn't say so. */
+/** Opens as a page of its own only, like what Board itself sends, also when nothing is known of what else it may do. */
 const PAGE = {
   "content-type": "text/html; charset=utf-8",
   "x-frame-options": "DENY",
@@ -138,23 +147,24 @@ const unreachable = () =>
     { status: 503, headers: PAGE }
   );
 
-/** The saved page at once, with a look for a newer one behind it. */
+/** The saved page at once, with a look for a newer one behind it. Without its rules only when Board can't be reached. */
 async function openApp(event, url) {
   const newer = refresh().catch(() => {});
   event.waitUntil(newer);
   const page = await fromSaved("/index.html");
-  if (page) return new Response(page.body, { headers: PAGE });
+  const show = () => new Response(page.body, { headers: { ...PAGE, ...rulesOf(page) } });
+  if (page && hasRules(page)) return show();
   try {
-    const signal = AbortSignal.timeout(PAGE_WAIT_MS);
+    const signal = AbortSignal.timeout(page ? SOON_MS : PAGE_WAIT_MS);
     const res = await fetch(url.pathname, { cache: "no-cache", signal });
-    if (res.status >= 500) return unreachable();
+    if (res.status >= 500) return page ? show() : unreachable();
     // From another network, without a key: the page that asks for a code, in answer to what the browser itself sent
     if (res.status === 401) return fetch(event.request);
     // All of it, or it could stop halfway
-    const headers = { ...PAGE, "content-type": res.headers.get("content-type") ?? "" };
+    const headers = { ...PAGE, ...rulesOf(res), "content-type": res.headers.get("content-type") ?? "" };
     return new Response(await res.blob(), { status: res.status, headers });
   } catch {
-    return unreachable();
+    return page ? show() : unreachable();
   }
 }
 

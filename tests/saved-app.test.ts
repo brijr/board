@@ -27,6 +27,12 @@ async function build(name: string, stamp = true): Promise<string> {
   return stamp ? stampRelease(dir) : "";
 }
 
+/** What Board sends along with everything, and all that it could say there. */
+const RULES = { "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'" };
+const MORE = {
+  "content-security-policy": "default-src 'none'; script-src 'self'; frame-ancestors 'none'", "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-robots-tag": "noindex",
+};
 const get = (web: WebFiles, url: string, headers: Record<string, string> = {}) =>
   web.respond(new Request(`https://board.test${url}`, { headers }), new URL(url, "https://board.test"));
 
@@ -174,6 +180,7 @@ async function phone(caches = cacheStorage()) {
   const line = {
     state: "ok" as "ok" | "off" | "silent",
     asked: [] as string[],
+    says: RULES as Record<string, string>,
     tamper: (_path: string, res: Response) => res,
   };
   const fetch = async (input: string | { url: string }, init: { signal?: AbortSignal } = {}) => {
@@ -187,7 +194,9 @@ async function phone(caches = cacheStorage()) {
     }
     if (url.pathname.startsWith("/api/images/gone")) return new Response("", { status: 404 });
     if (/^\/api\/(images|icons)\//.test(url.pathname)) return new Response(url.pathname);
-    return line.tamper(url.pathname, web.respond(new Request(url), url) ?? new Response("", { status: 404 }));
+    const res = web.respond(new Request(url), url) ?? new Response("", { status: 404 });
+    for (const [name, value] of Object.entries(line.says)) res.headers.set(name, value);
+    return line.tamper(url.pathname, res);
   };
   // Waits are cut short, so a silent server costs the test nothing
   const AbortSignal = { timeout: () => globalThis.AbortSignal.timeout(20) };
@@ -329,6 +338,7 @@ describe("the app on a phone", () => {
     await build("one");
     const p = await phone();
     // From Board, which says so itself, or says nothing in this test
+    p.line.says = {};
     const fresh = await p.open();
     expect([fresh.status, fresh.text.includes("one"), ...alone(fresh)]).toEqual([200, true, ...expected]);
     await fresh.settled();
@@ -343,6 +353,44 @@ describe("the app on a phone", () => {
     p.caches.all.clear();
     const nothing = await p.open();
     expect([nothing.status, ...alone(nothing)]).toEqual([503, ...expected]);
+  });
+
+  test("what Board lets the page do is saved along with it", async () => {
+    await build("one");
+    const p = await phone();
+    p.line.says = MORE;
+    for (const state of ["ok", "off"] as const) {
+      p.line.state = state;
+      const page = await p.open();
+      expect(page.text).toContain("one");
+      expect(Object.fromEntries([...page.headers].filter(([name]) => name in MORE))).toEqual(MORE);
+      await page.settled();
+    }
+  });
+
+  test("a page that was saved without it is asked for again, and is there without the network all the same", async () => {
+    const version = await build("one");
+    const p = await phone();
+    p.line.says = {};
+    await p.install();
+    p.line.says = MORE;
+    // No newer release, and no network at first
+    for (const state of ["off", "silent"] as const) {
+      p.line.state = state;
+      const page = await p.open();
+      expect([page.status, page.text.includes("one"), page.headers.get("content-security-policy")]).toEqual([200, true, "frame-ancestors 'none'"]);
+      await page.settled();
+    }
+    p.line.state = "ok";
+    p.line.asked = [];
+    const page = await p.open();
+    expect([page.status, page.text.includes("one"), page.headers.get("content-security-policy")]).toEqual([200, true, MORE["content-security-policy"]]);
+    await page.settled();
+    expect(await p.saved()).toBe(version);
+    // Only the page itself came again
+    expect(p.line.asked.filter((a) => a !== "/version.json")).toEqual(["/", `/index.html?v=${version}`]);
+    p.line.state = "off";
+    expect((await p.open()).headers.get("content-security-policy")).toBe(MORE["content-security-policy"]);
   });
 
   test("a release where only the worker is new reaches a page that is open", async () => {
