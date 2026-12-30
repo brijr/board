@@ -216,6 +216,15 @@ describe("computers", () => {
     expect(look(plain).join(" ")).not.toMatch(warning);
   });
 
+  test("where only this computer can open the board, no other is told to join", () => {
+    const at = (onlyHere: boolean) =>
+      renderToString(createElement(Computers, { nodes: [], whenBusy: "wait", joinUrl: "http://127.0.0.1:3333", onlyHere, onRefresh: async () => {}, onOpen: nothing }));
+    expect(words(at(true)).join(" ")).toContain("Only this computer can open Board so far.");
+    expect(at(true)).not.toContain("board join");
+    expect(opens(at(true))).toEqual(["networks"]);
+    expect(at(false)).toContain("board join http://127.0.0.1:3333");
+  });
+
   test("a new one needs a key when you are on another network yourself", () => {
     expect(words(list("now"))).toContain("board join https://board.example.ts.net");
     const away = list("now", null);
@@ -248,6 +257,10 @@ describe("other networks", () => {
   test("say how to open them, and then who has access", () => {
     const page = (access: AccessState) => look(createElement(OtherNetworks, { access, onRefresh: async () => {} }));
     expect(page(away({ addresses: [] }))).toContain("board network on");
+    const closed = (onlyHere: boolean) => look(createElement(OtherNetworks, { access: away({ addresses: [] }), onlyHere, onRefresh: async () => {} })).join(" ");
+    expect(closed(false)).toContain("Only this computer and your tailnet reach Board.");
+    expect(closed(true)).toContain("Closed. Only this computer reaches Board.");
+    expect(closed(true)).not.toContain("tailnet");
     const open = page(away({ entries: [{ id: "a1", name: "ci", kind: "agent", createdAt: past, usedAt: null, usedFrom: null }] }));
     expect(open).toEqual(expect.arrayContaining(["Add an agent", "Add a device", "Add a computer", "Who has access", "ci", "Remove", "Addresses"]));
     expect(page(away())).toContain("Nobody yet. This computer and your tailnet need no key.");

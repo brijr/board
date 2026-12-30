@@ -8,6 +8,7 @@ import { say } from "../notices";
 import type { SettingsPageId } from "../pages";
 import { ago } from "../utils";
 import { CodeSnippet } from "./CodeSnippet";
+import { OnlyHere } from "./OnlyHere";
 import { SettingGroup, SettingLink, settingLine, settingNote } from "./SettingRow";
 import { Button } from "./ui/button";
 
@@ -41,12 +42,14 @@ interface ComputersProps extends Pick<BoardState, "nodes"> {
   whenBusy: WhenBusy;
   /** Where a new one joins, or null from another network, where it needs a key first. Undefined where none can. */
   joinUrl: string | null | undefined;
+  /** No other computer can open that address. */
+  onlyHere?: boolean;
   onRefresh: () => Promise<unknown>;
   onOpen: (id: SettingsPageId) => void;
 }
 
 /** Every computer once: how it is, and whether busy agents there can be told something right away. */
-export function Computers({ nodes, whenBusy, joinUrl, onRefresh, onOpen }: ComputersProps) {
+export function Computers({ nodes, whenBusy, joinUrl, onlyHere, onRefresh, onOpen }: ComputersProps) {
   const sorted = nodes.toSorted((a, b) => Number(b.online) - Number(a.online) || a.host.localeCompare(b.host));
   const explains = nodes.some((n) => accessText(n, whenBusy));
   const noneAllowed = !nodes.some(isAllowed);
@@ -69,7 +72,14 @@ export function Computers({ nodes, whenBusy, joinUrl, onRefresh, onOpen }: Compu
       )}
       {joinUrl !== undefined && (
         <SettingGroup title="Add a computer">
-          {joinUrl ? (
+          {joinUrl && onlyHere ? (
+            <>
+              <p className={cn(settingNote, "py-2")}>
+                <OnlyHere orElse="or open it to your own network:" />
+              </p>
+              <SettingLink to="networks" value="Closed" onOpen={onOpen} />
+            </>
+          ) : joinUrl ? (
             <div className="pt-2">
               <p className={cn(settingNote, "mb-3")}>
                 Its T3 threads then show here, and you can answer them. It needs Tailscale and Board installed.

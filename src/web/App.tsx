@@ -36,6 +36,7 @@ import { showInTab } from "./tabIcon";
 import { FeedEnd } from "./components/FeedEnd";
 import { FeedMenu, type Pulse } from "./components/FeedMenu";
 import { HeaderLine } from "./components/HeaderLine";
+import { FirstScreen } from "./components/FirstScreen";
 import { HeldPreviews } from "./components/HeldPreviews";
 import { ProjectIconsContext, ProjectLogosContext } from "./components/Icons";
 import { NeedsYou, type CardsHandle } from "./components/NeedsYou";
@@ -52,13 +53,6 @@ import { TabBar } from "./components/TabBar";
 import { LostAnswers, WaitingAnswers } from "./components/WaitingAnswers";
 import { Button } from "./components/ui/button";
 import { Kbd } from "./components/ui/kbd";
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "./components/ui/empty";
 import {
   appAlerts,
   disablePush,
@@ -1410,21 +1404,8 @@ export function App() {
               <LostAnswers />
               <Tasks {...tasks} {...taskView} onBack={closePage} />
             </>
-          ) : isBrandNewEmpty ? (
-            <Empty variant="outline">
-              <EmptyHeader>
-                <EmptyTitle>Board is ready</EmptyTitle>
-                <EmptyDescription>
-                  Point any agent on your tailnet at it, and updates, active T3 threads and decisions needing your input
-                  appear here live.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button size="sm" onClick={() => selectTab("settings")}>
-                  Connect an agent
-                </Button>
-              </EmptyContent>
-            </Empty>
+          ) : isBrandNewEmpty && state ? (
+            <FirstScreen boardUrl={state.boardUrl} onConnect={() => selectTab("settings")} />
           ) : (
           <>
             {state?.demo && !hasSearch && !searchOpen && <DemoLine />}

@@ -10,7 +10,8 @@ import { Button } from "./ui/button";
 const GET_BOARD = "https://board.systems";
 /** Leads out of the demo, unlike what its agents link to. */
 const real = { "data-real": "", href: GET_BOARD, target: "_blank", rel: "noreferrer" };
-const linkClass =
+/** A link in a line of small text, with room to tap it. */
+export const linkClass =
   "relative cursor-pointer rounded-sm text-foreground underline decoration-foreground/30 underline-offset-3 transition-colors outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-3";
 
 /** On top of the board. In the app it leads to where you type in your own address, which says where to get one. */
