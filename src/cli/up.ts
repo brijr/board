@@ -61,12 +61,14 @@ export interface UpFlags {
   network?: string | true;
 }
 
-async function ensureWebBuilt(): Promise<void> {
-  const root = path.resolve(import.meta.dir, "..", "..");
+export async function ensureWebBuilt(root = path.resolve(import.meta.dir, "..", "..")): Promise<void> {
   const indexHtml = path.join(root, "dist", "web", "index.html");
   if (existsSync(indexHtml)) return;
-  const proc = Bun.spawn(["bun", "run", path.join(root, "scripts", "build-web.ts")], {
+  const bunDir = path.dirname(process.execPath);
+  const envPath = [bunDir, process.env.PATH].filter(Boolean).join(path.delimiter);
+  const proc = Bun.spawn([process.execPath, "run", path.join(root, "scripts", "build-web.ts")], {
     cwd: root,
+    env: { ...process.env, PATH: envPath },
     stdout: "ignore",
     stderr: "pipe",
   });

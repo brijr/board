@@ -273,3 +273,52 @@ raise SystemExit(p.returncode)
   expect(done.exitCode).toBe(0);
   expect(said).toContain("tty=yes ans=y");
 });
+
+test("real bun run build:web works when node is on PATH and bun is not, and the PATH note still shows", () => {
+  const realSource = path.join(root, "real-source");
+  write(
+    path.join(realSource, "package.json"),
+    JSON.stringify({ name: "board-test", scripts: { "build:web": "bun run scripts/build-web.ts" } })
+  );
+  write(path.join(realSource, "scripts", "build-web.ts"), 'console.log("built web ok");\n');
+  write(
+    path.join(realSource, "bin", "board.ts"),
+    'const p = Bun.spawnSync(["sh", "-c", "command -v bun"]); console.log("board-ran bun=" + p.stdout.toString().trim());\n'
+  );
+  for (const args of [
+    ["init", "--quiet", "--initial-branch=main"],
+    ["add", "-A"],
+    ["commit", "--quiet", "-m", "init"],
+  ]) {
+    const r = Bun.spawnSync(["git", "-C", realSource, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+    if (r.exitCode) throw new Error(r.stderr.toString());
+  }
+
+  const home = path.join(root, "with-node-no-bun");
+  const bunDir = path.join(home, ".bun", "bin");
+  const nodeDir = path.join(root, "node-only");
+  mkdirSync(bunDir, { recursive: true });
+  symlinkSync(process.execPath, path.join(bunDir, "bun"));
+  write(path.join(nodeDir, "node"), "#!/bin/sh\necho v22.0.0\n", 0o755);
+
+  const env = {
+    HOME: home,
+    SHELL: "/bin/zsh",
+    PATH: [nodeDir, "/usr/bin", "/bin"].join(":"),
+    TMPDIR: root,
+    BOARD_SOURCE_URL: `file://${realSource}`,
+  };
+  const done = Bun.spawnSync(["sh", "-s", "up"], { stdin: readFileSync(script), env });
+  const said = done.stdout.toString() + done.stderr.toString();
+  expect(done.exitCode, said).toBe(0);
+  expect(said).toContain("built web ok");
+  expect(said).toContain(`board-ran bun=${path.join(bunDir, "bun")}`);
+  // Original PATH did not have ~/.bun/bin, so the note must still be printed
+  expect(said).toContain(`export PATH="${bunDir}:$PATH"`);
+  expect(said).toContain("new terminal windows already have it");
+
+  // Running the installed `board` shim later without bun on PATH still exposes bun to child scripts
+  const later = Bun.spawnSync([path.join(bunDir, "board")], { env });
+  expect(later.exitCode).toBe(0);
+  expect(later.stdout.toString().trim()).toBe(`board-ran bun=${path.join(bunDir, "bun")}`);
+});

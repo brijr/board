@@ -138,14 +138,17 @@ export async function installLaunchdService(
   if (opts.dbPath) programArgs.push("--db", opts.dbPath);
 
   const envPath = [
-    path.join(home, ".bun", "bin"),
-    path.join(home, ".local", "bin"),
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    "/usr/bin",
-    "/bin",
-    "/usr/sbin",
-    "/sbin",
+    ...new Set([
+      path.dirname(bunBin),
+      path.join(home, ".bun", "bin"),
+      path.join(home, ".local", "bin"),
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ]),
   ].join(":");
 
   const logPath = ownFile(boardDir, "board.log");

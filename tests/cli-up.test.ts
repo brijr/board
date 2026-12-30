@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { describePortConflict, isPortInUseError, localOnlyPhoneHint, portConflictTarget } from "../src/cli/up";
+import { describePortConflict, ensureWebBuilt, isPortInUseError, localOnlyPhoneHint, portConflictTarget } from "../src/cli/up";
 import { startBoardServer } from "../src/server";
 
 const cli = path.resolve(import.meta.dir, "..", "bin", "board.ts");
@@ -159,6 +161,28 @@ describe("board up messages", () => {
       expect(line).not.toContain("3333");
     } finally {
       busy.stop(true);
+    }
+  });
+
+  test("ensureWebBuilt runs process.execPath even when bun is not on PATH", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "board-build-"));
+    const prevPath = process.env.PATH;
+    try {
+      mkdirSync(path.join(dir, "scripts"), { recursive: true });
+      writeFileSync(
+        path.join(dir, "scripts", "build-web.ts"),
+        `import { mkdirSync, writeFileSync } from "node:fs";
+mkdirSync("dist/web", { recursive: true });
+writeFileSync("dist/web/index.html", "ok");
+`
+      );
+      process.env.PATH = "/usr/bin:/bin";
+      await ensureWebBuilt(dir);
+      expect(existsSync(path.join(dir, "dist", "web", "index.html"))).toBe(true);
+      expect(readFileSync(path.join(dir, "dist", "web", "index.html"), "utf8")).toBe("ok");
+    } finally {
+      process.env.PATH = prevPath;
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

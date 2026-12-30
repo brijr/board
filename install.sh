@@ -78,7 +78,7 @@ need_cmd() {
 }
 
 in_path() {
-  case ":${PATH:-}:" in
+  case ":${2:-${PATH:-}}:" in
     *":$1:"*) return 0 ;;
     *) return 1 ;;
   esac
@@ -101,11 +101,11 @@ choose_bin_dir() {
     printf '%s\n' "${BOARD_BIN_DIR:-$BODO_BIN_DIR}"
     return
   fi
-  if in_path "$HOME/.local/bin"; then
+  if in_path "$HOME/.local/bin" "$ORIG_PATH"; then
     printf '%s\n' "$HOME/.local/bin"
     return
   fi
-  if in_path "$HOME/.bun/bin"; then
+  if in_path "$HOME/.bun/bin" "$ORIG_PATH"; then
     printf '%s\n' "$HOME/.bun/bin"
     return
   fi
@@ -177,7 +177,7 @@ ensure_profile_path() {
 }
 
 print_path_note() {
-  if ! in_path "$BIN_DIR"; then
+  if ! in_path "$BIN_DIR" "$ORIG_PATH"; then
     say ""
     if [ "${PROFILE_READY:-0}" = "1" ]; then
       printf '%sNote:%s Run %s to use `%s` in this terminal (new terminal windows already have it).\n' \
@@ -202,7 +202,7 @@ is_ours() {
 
 # Another program that is called $1 too, wherever it would run from
 somebody_elses() {
-  dirs="$BIN_DIR:${PATH:-}"
+  dirs="$BIN_DIR:${ORIG_PATH:-}"
   old_ifs="$IFS"
   IFS=:
   for dir in $dirs; do
@@ -222,6 +222,8 @@ write_command() {
 #!/bin/sh
 # Board, the agent server for your own network
 if [ -x "$BUN_BIN" ]; then
+  PATH="$BUN_DIR\${PATH:+:\$PATH}"
+  export PATH
   exec "$BUN_BIN" run "$INSTALL_DIR/bin/board.ts" "\$@"
 fi
 exec bun run "$INSTALL_DIR/bin/board.ts" "\$@"
@@ -274,6 +276,7 @@ download_source() {
 }
 
 main() {
+  ORIG_PATH="${PATH:-}"
   start_up=0
   if [ "$#" -gt 0 ]; then
     if [ "$1" = "up" ]; then
@@ -297,6 +300,10 @@ main() {
     curl -fsSL https://bun.sh/install | bash
     BUN_BIN="$(find_bun)" || fail "Bun installed, but could not find the bun binary."
   fi
+
+  BUN_DIR="$(dirname "$BUN_BIN")"
+  PATH="$BUN_DIR${PATH:+:$PATH}"
+  export PATH
 
   download_source
 
@@ -338,8 +345,8 @@ main() {
       ;;
   esac
 
-  existing="$(command -v "$COMMAND" 2>/dev/null || true)"
-  if ! in_path "$BIN_DIR"; then
+  existing="$(PATH="$ORIG_PATH" command -v "$COMMAND" 2>/dev/null || true)"
+  if ! in_path "$BIN_DIR" "$ORIG_PATH"; then
     ensure_profile_path "$BIN_DIR"
   fi
 
